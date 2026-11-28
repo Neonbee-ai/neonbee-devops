@@ -216,10 +216,12 @@ jobs:
       # job leaves prior_pass=false and the full gate runs. Re-runs never reuse. Squash merges whose base moved
       # have a different tree and simply run the gate. Uses only contents/actions read (default token).
       - id: prior
-        if: github.run_attempt == 1 && vars.NB_PR_REUSE == 'on' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        if: github.run_attempt == 1 && (vars.NB_PR_REUSE == 'on' || vars.NB_PR_REUSE == 'affected') && github.event_name == 'push' && github.ref == 'refs/heads/develop'
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
+          # 'affected' also reuses a PR run whose unit job ran only the affected tests (needs the nightly full suite)
+          AFFECTED_OK: ${{ vars.NB_PR_REUSE == 'affected' && 'true' || 'false' }}
           KIND: frontend
         run: |
           set +e
@@ -237,9 +239,14 @@ jobs:
               [ -n "$id" ] && [ -n "$s" ] || continue
               t=$(get "commits/$s" | jq -r '.commit.tree.sha // empty' 2>/dev/null)
               [ -n "$t" ] && [ "$t" = "$tree" ] || continue
-              ok=$(get "actions/runs/$id/jobs?filter=latest&per_page=100" | jq -r --argjson need "$need" '
-                [.jobs[] | {n: (.name | sub("^.* / "; "")), c: .conclusion}] as $j
-                | [$need[] as $x | [$j[] | select(.n == $x)] | (length > 0 and all(.c == "success"))] | all' 2>/dev/null)
+              # Job names: the PR gate calls them 'Unit tests' / 'Security' (case-insensitive, 'unit tests' = unit).
+              # A unit job that ran only the affected tests (step 'Run unit tests (affected only)') is not a full pass:
+              # reused only with NB_PR_REUSE=affected.
+              ok=$(get "actions/runs/$id/jobs?filter=latest&per_page=100" | jq -r --argjson need "$need" --argjson affok "${AFFECTED_OK:-false}" '
+                [.jobs[] | {n: (.name | sub("^.* / "; "") | ascii_downcase | if . == "unit tests" then "unit" else . end), c: .conclusion,
+                            a: ([.steps[]? | select(.name == "Run unit tests (affected only)" and .conclusion == "success")] | length > 0)}] as $j
+                | ([$need[] | ascii_downcase] as $nd | [$nd[] as $x | [$j[] | select(.n == $x)] | (length > 0 and all(.c == "success"))] | all)
+                  and ($affok or ([$j[] | select(.a)] | length == 0))' 2>/dev/null)
               if [ "$ok" = true ]; then out=true; why="PR run $id on $s passed $(jq -r 'join(", ")' <<<"$need") (tree $tree)"; break; fi
             done
           fi
