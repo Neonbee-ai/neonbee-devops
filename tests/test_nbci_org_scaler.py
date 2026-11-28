@@ -47,9 +47,9 @@ class MoonhiveClasses(unittest.TestCase):
         self.assertTrue(c['spot'])
         self.assertEqual(L.service_accounts(c, 'p'), [])
         self.assertEqual(c['priority'], 1)       # never takes Neonbee's deploy reserve
-        self.assertGreaterEqual(MH['quota']['reserve_deploy_vcpu'], MAIN['quota']['reserve_deploy_vcpu'])
-        self.assertTrue(L.may_start(c, 'ok', 20, MH['quota']['reserve_deploy_vcpu']))
-        self.assertFalse(L.may_start(c, 'ok', 19, MH['quota']['reserve_deploy_vcpu']))
+        self.assertLessEqual(c['vcpu'], 2)       # small: fits beside Neonbee CI in the shared 32 vCPU
+        self.assertTrue(L.may_start(c, 'ok', 4, MH['quota']['reserve_deploy_vcpu']))
+        self.assertFalse(L.may_start(c, 'ok', 3, MH['quota']['reserve_deploy_vcpu']))   # never the last vCPUs
         self.assertFalse(L.may_start(c, 'capped', 32, MH['quota']['reserve_deploy_vcpu']))
 
 

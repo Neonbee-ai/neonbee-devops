@@ -1,12 +1,12 @@
 {
-  "_doc": "Runner classes of the nbci org-scaler for GitHub org Moonhive-Pvt-Ltd (systemd nbci-moonhive, NBCI_LABELS_FILE). Moonhive workflows use runs-on [self-hosted, ci, moonhive]. Packed Spot VM (stock ubuntu + runner/image/provision.sh + slots.sh, per-slot tool cache), no service account, ephemeral IP, auto-delete disk, deleted after 3 idle minutes. reserve_deploy_vcpu keeps Neonbee's deploy reserve free: Moonhive VMs start only when 16 vCPU + its own stay free in the shared quota.",
+  "_doc": "Runner classes of the nbci org-scaler for GitHub org Moonhive-Pvt-Ltd (systemd nbci-moonhive, NBCI_LABELS_FILE). Moonhive workflows use runs-on [self-hosted, ci, moonhive]. Packed Spot VM (stock ubuntu + runner/image/provision.sh + slots.sh, per-slot tool cache), no service account, ephemeral IP, auto-delete disk, deleted after 3 idle minutes. reserve_deploy_vcpu 2: a Moonhive VM (2 vCPU) starts only while 4+ vCPU of the shared quota are free, so it never takes the last vCPUs from a Neonbee deploy. 2026-11-28: with 16 reserved it never started while Neonbee CI held 29 of 32 vCPU.",
   "ci_labels": [],
   "classes": [
     {
       "name": "moonhive",
-      "machine": "e2-standard-4",
-      "vcpu": 4,
-      "ram_gb": 16,
+      "machine": "e2-standard-2",
+      "vcpu": 2,
+      "ram_gb": 8,
       "slots": 2,
       "spot": true,
       "priority": 1,
@@ -18,7 +18,7 @@
         "ci",
         "moonhive"
       ],
-      "_doc": "Moonhive pr-checks / deploys (Node 20 via setup-node into the slot's tool cache, npm, gitleaks, outbound SSH). No sa: no access to Neonbee's npm-cache bucket."
+      "_doc": "Moonhive pr-checks / deploys (Node 20 via setup-node into the slot's tool cache, npm, gitleaks, outbound SSH). e2-standard-2 Spot, 2 slots (1 vCPU + 4 GB a slot, same as Neonbee legacy-s). No sa: no access to Neonbee's npm-cache bucket."
     }
   ],
   "prices_usd": {
@@ -41,7 +41,7 @@
   },
   "quota": {
     "max_vcpu": 32,
-    "reserve_deploy_vcpu": 16,
+    "reserve_deploy_vcpu": 2,
     "reserve_aqa": {
       "vcpu": 0,
       "ips": 0
