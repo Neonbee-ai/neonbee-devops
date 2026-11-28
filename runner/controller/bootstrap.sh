@@ -157,6 +157,53 @@ HOME=/var/lib/night-train
 ENV
 # Continuous merge train (nbci_train.py): metadata nbci-merge-train develop|off (default develop = ON for develop),
 # nbci-promote-main on|off (default off; develop->main only after a real Dev AutoQA pass for the exact sha).
+# Org-scaler for GitHub org Moonhive-Pvt-Ltd (nbci.py NBCI_ROLE=org-scaler): metadata nbci-moonhive on|dry|off (default
+# off). Its org-admin token lives in Secret Manager nbci-moonhive-gh-token (never on disk, never in git). Own stem nbmh,
+# state dir and labels file; the main nbci never touches nbmh-* VMs (label nbci=1 / name nbci-* only) and vice versa.
+NBMH=$(attr nbci-moonhive || echo off)
+cat > /etc/nbci-moonhive.env <<ENV
+GCP_PROJECT=$P
+ORG=Moonhive-Pvt-Ltd
+NBCI_ROLE=org-scaler
+NBCI_STEM=nbmh
+NBCI_DEFAULT_CLASS=moonhive
+NBCI_LABELS_FILE=/opt/nbci/src/ci/runner-labels-moonhive.json
+NBCI_POLL_WINDOW_H=$(attr nbci-moonhive-poll-h || echo 720)
+GH_TOKEN_SECRET=nbci-moonhive-gh-token
+STATE_FILE=/var/lib/nbci-moonhive/state.json
+HEARTBEAT_FILE=/var/lib/nbci-moonhive/heartbeat
+DRY_RUN=$([ "$NBMH" = on ] && echo 0 || echo 1)
+HANDS_OFF_LEGACY=0
+STALE_RUNNER_PREFIXES=nbmh-
+POLL_S=30
+RECONCILE_S=60
+NB_DAILY_CAP_USD=$(attr nbci-moonhive-daily-cap || echo 2)
+NB_DAILY_VM_MIN=$(attr nbci-moonhive-daily-vm-min || echo 1200)
+PULSE_MCP_URL=$(attr nbci-pulse-url || echo https://pulse.moonhive.in/mcp)
+NBCI_ALERT_TASK=$(attr nbci-moonhive-alert-task || attr nbci-alert-task || echo 71b8be5b)
+ENV
+cat > /etc/systemd/system/nbci-moonhive.service <<'U'
+[Unit]
+Description=nb-ci org-scaler for Moonhive-Pvt-Ltd (runner VMs only)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+[Service]
+Type=notify
+User=nbci
+EnvironmentFile=/etc/nbci-moonhive.env
+StateDirectory=nbci-moonhive
+RuntimeDirectory=nbci-moonhive
+ExecStart=/usr/bin/python3 /opt/nbci/src/runner/controller/nbci.py loop
+Restart=always
+RestartSec=10
+WatchdogSec=900
+NotifyAccess=main
+MemoryMax=200M
+CPUWeight=200
+[Install]
+WantedBy=multi-user.target
+U
 cat > /etc/merge-train.env <<ENV
 MT_TRAIN=$(attr nbci-merge-train || echo develop)
 MT_PROMOTE=$(attr nbci-promote-main || echo off)
@@ -248,6 +295,8 @@ if grep -qE "^NT_MODE=(dry|live)$" /etc/night-train.env; then systemctl enable -
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 &&
   { systemctl reload caddy || systemctl restart caddy; } || echo 'nbci: Caddyfile invalid - webhook down, polling only'
 systemctl restart nbci nbci-guard
+if [ "$NBMH" = on ] || [ "$NBMH" = dry ]; then systemctl enable nbci-moonhive >/dev/null 2>&1; systemctl restart nbci-moonhive
+else systemctl disable --now nbci-moonhive >/dev/null 2>&1 || true; fi
 
 # 2 controller-local runners for nb-ctl jobs (auto repos only; legacy nb-route runners are never shared) (route/notify: seconds of curl/jq). User ghr cannot
 # reach the metadata server, so job code can never use the controller's service account.

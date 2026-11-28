@@ -57,7 +57,16 @@ IDLE_S = int(E('IDLE_S', str(L.IDLE_S)))
 RUNNER_BOOT = E('RUNNER_BOOT', 'image')
 IMAGE_FAMILY, IMAGE_MAX_AGE_D = E('IMAGE_FAMILY', 'nb-ci-runner'), float(E('IMAGE_MAX_AGE_D', '7'))
 REPORT_HOUR = int(E('REPORT_HOUR_UTC', '3'))
-STEM = 'nbci'
+STEM = E('NBCI_STEM', 'nbci')
+# NBCI_ROLE=org-scaler: a second, scale-only instance for another GitHub org (systemd nbci-<org>, own env, state, stem,
+# labels file and GitHub token). It only buys/refills/deletes its own <stem>-* VMs for that org's queued jobs: no AQA,
+# no project-wide sweeper (it would see the main instance's nbci-* VMs as orphans), no merge train / release, no Pulse
+# failure reports, no webhook / DNS, no image build, no metrics upload and no org-variable writes.
+ROLE = E('NBCI_ROLE', 'main')
+SCALER = ROLE == 'org-scaler'
+LABELS_FILE = E('NBCI_LABELS_FILE', '')
+DEFAULT_CLS = E('NBCI_DEFAULT_CLASS', 'gate')     # class of a VM without an nb-class label (org-scaler: its only class)
+POLL_WINDOW_S = float(E('NBCI_POLL_WINDOW_H', '2')) * 3600    # repos pushed this recently are polled for queued jobs
 # HANDS_OFF_LEGACY=1 (default; canary): the controller only ever touches its own nbci-* VMs/runners. No legacy
 # runner deregistration, no fallback-Mini label changes, no org-variable writes. Set 0 once nb-ci owns the fleet.
 HANDS_OFF = E('HANDS_OFF_LEGACY', '1') == '1'
@@ -162,7 +171,7 @@ def queued_jobs(gh, recent=None):
     """Slow-poll truth for the job table (webhooks can be missed). Repos pushed in the last 2 h, plus repos with a
     webhook event in the last 2 h (recent: {repo: unix time}): a re-run or workflow_dispatch never moves pushed_at,
     and the poll used to drop such a queued job from the table (2026-11-27: help-fe build-deploy re-run waited, jobs=0)."""
-    out, since = {}, time.time() - 2 * 3600
+    out, since = {}, time.time() - POLL_WINDOW_S
     hot = {n for n, t in (recent or {}).items() if t >= since}
     for r in gh('orgs/%s/repos?sort=pushed&direction=desc&per_page=100' % ORG, cache=True):
         if r['archived'] or ((not r['pushed_at'] or ts(r['pushed_at']) < since) and r['name'] not in hot):
@@ -221,7 +230,7 @@ def our_vms(gcp):
         for v in gcp.compute('/zones/%s/instances?filter=labels.%s%%3D1' % (z, STEM)).get('items', []):
             lab = v.get('labels', {}); md = v.get('metadata', {}); items = md.get('items', [])
             vms.append({'name': v['name'], 'zone': z, 'status': v['status'], 'created': ts(v['creationTimestamp']),
-                        'cls': lab.get('nb-class', 'gate'), 'builder': lab.get('nb-role') == 'builder',
+                        'cls': lab.get('nb-class', DEFAULT_CLS), 'builder': lab.get('nb-role') == 'builder',
                         'vcpu': int(v['machineType'].rsplit('-', 1)[1]),
                         'jit': any(i['key'] == 'jit' for i in items),
                         'slots': int(lab.get('nb-slots', '1') or 1),
@@ -400,7 +409,7 @@ def sweep_disks(gcp):
     found = []
     for z in ZONES:
         for d in gcp.compute('/zones/%s/disks' % z).get('items', []):
-            if L.orphan_disk(d, time.time(), STEM):
+            if L.orphan_disk(d, time.time(), STEM) and (not SCALER or d.get('labels', {}).get(STEM) == '1'):
                 log('orphan disk', d['name'], d.get('sizeGb'), 'GB'); found.append((d['name'], d.get('sizeGb')))
                 if not DRY:
                     gcp.compute('/zones/%s/disks/%s' % (z, d['name']), 'DELETE')
@@ -411,7 +420,7 @@ def org_var(gh, name, value=None):
     if value is None:
         try: return gh('orgs/%s/actions/variables/%s' % (ORG, name), cache=True).get('value', '')
         except RuntimeError: return ''
-    if DRY or HANDS_OFF:
+    if DRY or HANDS_OFF or SCALER:
         return value
     try: gh('orgs/%s/actions/variables/%s' % (ORG, name), 'PATCH', {'value': value})
     except RuntimeError:
@@ -826,7 +835,7 @@ def emit_vm(st, name, byname, prices, now, lost=False, jobs=None):
         return
     em[name] = now
     if jobs is not None: vs['jobs'] = max(vs.get('jobs', 0), jobs)
-    METRICS.add(L.vm_metric(vs, name, byname.get(vs.get('cls'), byname['gate']), prices, now, lost), now)
+    METRICS.add(L.vm_metric(vs, name, byname.get(vs.get('cls'), byname[DEFAULT_CLS]), prices, now, lost), now)
 
 
 def notify(st, text, key=None, window_s=6 * 3600):
@@ -837,6 +846,8 @@ def notify(st, text, key=None, window_s=6 * 3600):
     if now - st['alerted'].get(k, 0) < window_s:
         return False
     st['alerted'][k] = now
+    if SCALER:
+        text = '[%s] %s' % (ORG, text)
     teams(text, DRY)
     if ALERT_TASK:
         st.setdefault('pulse', {}).setdefault('q', []).append(
@@ -852,7 +863,7 @@ def alert_once(st, now, text):
 # ── one reconcile pass ──────────────────────────────────────────────────────────────────────────────
 def tick(gh, gcp, st, mode='scale'):
     now = time.time(); today = time.strftime('%Y-%m-%d', time.gmtime(now))
-    cfg = L.load(os.path.join(CFG, 'runner-labels.json')); manifest = L.load(os.path.join(CFG, 'release-manifest.json'))
+    cfg = L.load(LABELS_FILE or os.path.join(CFG, 'runner-labels.json')); manifest = L.load(os.path.join(CFG, 'release-manifest.json'))
     classes = cfg['classes']; byname = {c['name']: c for c in classes + L.size_variants(classes)}; prices = cfg['prices_usd']
     alert = lambda t: notify(st, t)  # noqa: E731
     ci_mode = org_var(gh, 'NB_CI_MODE') or 'legacy'        # org default; repo variables override it
@@ -899,7 +910,7 @@ def tick(gh, gcp, st, mode='scale'):
         notify(st, 'daily VM-minutes at 80%%: %.0f of %.0f min used today' % (day['vm_min'], DAILY_VM_MIN), key='vm80' + today, window_s=86400)
     for v in vms:
         if v['status'] in ('RUNNING', 'STAGING', 'PROVISIONING'):
-            c = byname.get(v['cls'], byname['gate'])
+            c = byname.get(v['cls'], byname[DEFAULT_CLS])
             day['usd'] += L.hourly_usd(dict(c, vcpu=v['vcpu']), prices) * dt_h
             day['vcpu_h'][v['cls']] = day['vcpu_h'].get(v['cls'], 0) + v['vcpu'] * dt_h
     spend = L.spend_state(day['usd'], CAP_USD)
@@ -932,7 +943,7 @@ def tick(gh, gcp, st, mode='scale'):
             if mode == 'scale' and gce_ok and now - v['created'] > 7200 and not DRY:      # builder backstop (normal build < 40 min)
                 log('delete', v['name'], 'builder ' + L.LIFETIME); _safe(gcp.compute, '/zones/%s/instances/%s' % (v['zone'], v['name']), 'DELETE')
             continue
-        c_v = byname.get(v['cls'], byname['gate'])
+        c_v = byname.get(v['cls'], byname[DEFAULT_CLS])
         vs = st.setdefault('vmstat', {}).setdefault(v['name'], {'created': v['created'], 'slots': v.get('slots', 1), 'vcpu': v['vcpu'],
                                                                 'cls': v['cls'], 'busy_s': 0, 'idle_s': 0, 'jobs': 0})
         if v.get('slots', 1) > 1:            # packed VM: reused while jobs flow, deleted after IDLE_S idle
@@ -997,7 +1008,7 @@ def tick(gh, gcp, st, mode='scale'):
     pending = L.pending_by_class(single, rby, now, L.NO_JOB_STARTUP_S if RUNNER_BOOT == 'startup' else L.NO_JOB_S)
     for v in live:
         if v.get('slots', 1) > 1:
-            c_v = dict(byname.get(v['cls'], byname['gate']), slots=v['slots'])
+            c_v = dict(byname.get(v['cls'], byname[DEFAULT_CLS]), slots=v['slots'])
             pending[v['cls']] = pending.get(v['cls'], 0) + L.free_slots(v, c_v, rby, now, MAX_VM_S, JOB_MAX_S)
     waiting = [j for j in jobs if now - j['created'] >= 3]
     live_by = {}
@@ -1046,7 +1057,7 @@ def tick(gh, gcp, st, mode='scale'):
                            % (c['name'], kinds), key='create' + c['name'] + kinds)
             elif spend != 'capped' and not L.fits(c, cap) and not any(v['status'] == 'RUNNING' for v in live):
                 failures.append(('-', 'quota'))          # nothing of ours running, yet no room: someone else holds it
-    if gce_ok and every(st, 'aqa-reap', 120, now):
+    if gce_ok and not SCALER and every(st, 'aqa-reap', 120, now):
         try:
             for name, why in reap_aqa(gcp):
                 if 'older' in why: notify(st, 'AQA VM %s reaped: %s (replay hung or never self-deleted)' % (name, why), key='reap' + name)
@@ -1055,10 +1066,11 @@ def tick(gh, gcp, st, mode='scale'):
         except Exception as e: log('aqa results', str(e)[:160])
     ci_waiting = sum(1 for j in waiting if now - j['created'] >= 60 and (L.class_for(j['labels'], classes) or {}).get('host') != 'controller'
                      and L.class_for(j['labels'], classes))
-    try: aqa_trigger(gh, gcp, st, now, today, failures, vm_room, ci_waiting)
-    except Exception as e: log('aqa trigger error', str(e)[:200])
+    if not SCALER:
+        try: aqa_trigger(gh, gcp, st, now, today, failures, vm_room, ci_waiting)
+        except Exception as e: log('aqa trigger error', str(e)[:200])
     # AutoQA share of the one quota
-    if every(st, 'autoqa', 120, now) and gce_ok:
+    if every(st, 'autoqa', 120, now) and gce_ok and not SCALER:
         try:
             ci_need = sum(c['vcpu'] for c in want)
             org_var(gh, 'NB_AUTOQA_VCPU_ALLOWANCE', str(L.autoqa_allowance(free_vcpu(gcp), cfg['quota']['reserve_deploy_vcpu'], ci_need)))
@@ -1071,7 +1083,7 @@ def tick(gh, gcp, st, mode='scale'):
         except Exception as e: log('disk sweep', e)
     # sweeper: nbci-* / aqa-* VMs no pool logic owns, and offline registrations whose VM is gone
     all_names = None
-    if gce_ok and every(st, 'sweep', 120, now):
+    if gce_ok and not SCALER and every(st, 'sweep', 120, now):
         try:
             insts = insts if insts is not None else all_instances(gcp)
             all_names = {v['name'] for v in insts}
@@ -1092,7 +1104,7 @@ def tick(gh, gcp, st, mode='scale'):
     names = all_names if all_names is not None else {v['name'] for v in vms}
     for r in rs:
         # aqa-* registrations only on a sweep pass (the full instance list); nbci-* every pass (our VMs suffice)
-        stale = L.stale_runner(r, names) and (all_names is not None or not r['name'].startswith('aqa-'))
+        stale = L.stale_runner(r, names) and (all_names is not None or not r['name'].startswith('aqa-')) and not SCALER
         if not HANDS_OFF and not stale:
             stale = r['status'] == 'offline' and not r['busy'] and r['name'].startswith(STALE) and \
                 L.vm_of(r['name'], names) is None and not r['name'].startswith('nbci-ctl-')
@@ -1154,7 +1166,7 @@ def tick(gh, gcp, st, mode='scale'):
                 if not DRY:
                     _safe(gh, 'repos/%s/%s/actions/runs/%s/rerun-failed-jobs' % (ORG, f['repo'], f['run']), 'POST', {})
     # flaky-infra retry for any failed job on an nb-ci runner (push runs too), once per run
-    for f in failed:
+    for f in ([] if SCALER else failed):
         try:
             if str(f['run']) in rel_state.get('retried', {}) and now - rel_state['retried'][str(f['run'])] < 60:
                 continue        # just re-run for a preemption
@@ -1177,13 +1189,13 @@ def tick(gh, gcp, st, mode='scale'):
                 pq.report_failure(tid, f['name'], f['repo'], pr, f.get('url', ''), L.log_excerpt(text), 'Medium')
         except Exception as e:
             log('retry/pulse check', f['repo'], str(e)[:120])
-    for p in passed:          # the same check green again -> bug closed + task 'reverify'
+    for p in ([] if SCALER else passed):          # the same check green again -> bug closed + task 'reverify'
         for key, bug in list(pq.st['bugs'].items()):
             tid, chk = key.split('|', 1)
             if chk == p['name'] and bug.get('open') and bug.get('repo', p['repo']) == p['repo']:
                 pq.report_fixed(tid, chk, p['repo'], 0, p.get('url', ''))
     # merge train: auto repos of TRAIN_REPOS only, on events + a sweep every 10 min within the rate budget
-    if E('TRAIN_REPOS'):
+    if E('TRAIN_REPOS') and not SCALER:
         names = [r['name'] for r in gh('orgs/%s/repos?per_page=100' % ORG, cache=True) if not r['archived']] \
             if E('TRAIN_REPOS') == '*' else [x.strip() for x in E('TRAIN_REPOS').split(',') if x.strip()]
         auto = [r for r in names if repo_mode(gh, st, r, ci_mode, now) == 'auto']
@@ -1196,7 +1208,7 @@ def tick(gh, gcp, st, mode='scale'):
     try: pq.drain()
     except Exception as e: log('pulse drain', e)
     # weekly image rebuild (background thread; the loop keeps serving)
-    if RUNNER_BOOT != 'startup' and every(st, 'image_check', 3600, now):
+    if RUNNER_BOOT != 'startup' and not SCALER and every(st, 'image_check', 3600, now):
         try:
             age_d = (now - ts(gcp.compute('/global/images/family/' + IMAGE_FAMILY)['creationTimestamp'])) / 86400
         except Exception:
@@ -1223,9 +1235,11 @@ def tick(gh, gcp, st, mode='scale'):
         log('heartbeat: mode=%s, %d VMs, %d jobs queued, today $%.2f, %.0f VM-min' % (ci_mode, len(live), len(jobs), day['usd'], day['vm_min']))
     if time.gmtime(now).tm_hour == REPORT_HOUR and every(st, 'report', 20 * 3600, now) and not gh.low():
         report(st, alert, today)
-    if every(st, 'redeliver', 1800, now) or EVENTS.pop('redeliver_now', False):     # lost triggers: failed deliveries re-sent every 30 min
+    if SCALER:
+        pass
+    elif every(st, 'redeliver', 1800, now) or EVENTS.pop('redeliver_now', False):     # lost triggers: failed deliveries re-sent every 30 min
         _safe(redeliver, gh, st)
-    if every(st, 'dns', 60 if st.get('hook_host') != 'fixed' else 3600, now):
+    if not SCALER and every(st, 'dns', 60 if st.get('hook_host') != 'fixed' else 3600, now):
         _safe(set_hook, gh, st)
     st['day'] = {k: v for k, v in st['day'].items() if k >= time.strftime('%Y-%m-%d', time.gmtime(now - 35 * 86400))}
 
@@ -1325,13 +1339,15 @@ def main():
     mode = (sys.argv[1:] or ['loop'])[0]
     gcp = GCP(PROJECT); gh = GitHub(gcp); st = load_state()
     EVENTS['recent'] = dict(st.get('recent', {}))
-    METRICS.upload = lambda p, b: None if DRY else gcp.storage_upload(METRICS_BUCKET, p, b, 'application/x-ndjson')
+    METRICS.upload = lambda p, b: None if DRY or SCALER else gcp.storage_upload(METRICS_BUCKET, p, b, 'application/x-ndjson')
     if not E('TEAMS_WEBHOOK'):
         try: os.environ['TEAMS_WEBHOOK'] = gcp.secret('nbci-teams-webhook')
         except Exception: pass
     try: st['_pulse_token'] = gcp.secret('nbci-pulse-token')
     except Exception: st['_pulse_token'] = ''
     if mode == 'build-image':
+        if SCALER:
+            log('build-image refused: NBCI_ROLE=org-scaler (the main instance owns the image)'); return
         if RUNNER_BOOT == 'startup':
             log('build-image refused: RUNNER_BOOT=startup (no custom images)'); return
         return _build_image(gcp)
@@ -1344,6 +1360,8 @@ def main():
     if mode in ('status', 'drain', 'once'):
         tick(gh, gcp, st, mode if mode != 'once' else 'reconcile'); st.pop('_pulse_token', None); save_state(st); return
     try:
+        if SCALER:
+            raise RuntimeError('NBCI_ROLE=org-scaler (%s)' % ORG)
         Hook.secret = gcp.secret('nbci-webhook-secret').encode()
         srv = http.server.ThreadingHTTPServer(('127.0.0.1', int(E('HOOK_PORT', '8787'))), Hook)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
