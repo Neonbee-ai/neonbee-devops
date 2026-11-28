@@ -153,6 +153,10 @@ class GitHub:
             return E('GH_TOKEN')
         if E('GH_TOKEN_FILE'):
             return open(E('GH_TOKEN_FILE')).read().strip()
+        if E('GH_TOKEN_SECRET'):              # org-scaler: an org-admin token kept in Secret Manager, re-read hourly
+            if time.time() - self._tok[0] > 3600 or not self._tok[1]:
+                self._tok = (time.time(), self.gcp.secret(E('GH_TOKEN_SECRET')).strip())
+            return self._tok[1]
         if time.time() - self._tok[0] > 2700:
             _, d, _ = req('https://api.github.com/app/installations/%s/access_tokens' % self.inst, 'POST', {},
                           {'Authorization': 'Bearer ' + self.jwt(), 'Accept': 'application/vnd.github+json'})
