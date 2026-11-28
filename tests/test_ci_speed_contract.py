@@ -15,11 +15,17 @@ class GivenAUnitOrGateTier(unittest.TestCase):
     def test_when_it_checks_out_then_it_is_shallow_unless_the_repo_opts_out(self):
         for wf, job in (('neonbee-pr-gate.yml', 'unit'), ('neonbee-deploy-vite-mfe.yml', 'gate'), ('neonbee-deploy-backend.yml', 'gate')):
             body = jobs(wf)[job]
-            self.assertIn("fetch-depth: ${{ vars.NB_FULL_CLONE == '1' && 0 || 1 }}", body, (wf, job))
+            if wf == 'neonbee-pr-gate.yml':     # depth 2 only for affected-only PR runs (Pulse 73478df2)
+                self.assertIn("fetch-depth: ${{ vars.NB_FULL_CLONE == '1' && 0 || (github.event_name == 'pull_request' && vars.NB_AFFECTED_TESTS == 'on' && 2) || 1 }}", body)
+            else:
+                self.assertIn("fetch-depth: ${{ vars.NB_FULL_CLONE == '1' && 0 || 1 }}", body, (wf, job))
 
     def test_when_it_is_shallow_then_it_runs_no_git_history_command(self):
         for wf, job in (('neonbee-pr-gate.yml', 'unit'), ('neonbee-deploy-vite-mfe.yml', 'gate'), ('neonbee-deploy-backend.yml', 'gate')):
-            self.assertNotRegex(jobs(wf)[job], r'git (log|rev-list|describe|merge-base|diff)\b', (wf, job))
+            body = jobs(wf)[job]
+            if wf == 'neonbee-pr-gate.yml':     # the affected-only scope step diffs HEAD^1..HEAD, which depth 2 holds
+                body = body.replace('git diff --name-only HEAD^1 HEAD', '')
+            self.assertNotRegex(body, r'git (log|rev-list|describe|merge-base|diff)\b', (wf, job))
 
 
 class GivenASecurityTier(unittest.TestCase):

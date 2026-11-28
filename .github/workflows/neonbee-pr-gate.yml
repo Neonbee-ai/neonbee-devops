@@ -338,7 +338,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4.3.1
         with:
-          fetch-depth: ${{ vars.NB_FULL_CLONE == '1' && 0 || 1 }}   # unit/gate tier never reads history; repo var NB_FULL_CLONE=1 opts out (security keeps depth 0)
+          # depth 2 on PR runs with affected tests: HEAD is the PR merge commit, HEAD^1 the base tip it diffs against
+          fetch-depth: ${{ vars.NB_FULL_CLONE == '1' && 0 || (github.event_name == 'pull_request' && vars.NB_AFFECTED_TESTS == 'on' && 2) || 1 }}
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: ${{ inputs.node_version }}
@@ -582,9 +583,51 @@ jobs:
             exit 1
           fi
 
-      - name: Run unit tests
-        # Skipped only when this tree already passed on develop (route 'prior').
+      - name: Choose test scope
+        # Affected-only (Pulse 73478df2, opt-in repo/org var NB_AFFECTED_TESTS=on): first attempt of a PR run whose
+        # diff touches no config / dependency / test-setup file runs only the tests related to the changed files
+        # (vitest --changed / jest --changedSince). Re-runs, pushes, and any doubt run the full suite. Reuse on the
+        # develop push treats an affected-only run as NOT a full pass unless NB_PR_REUSE=affected.
+        id: scope
         if: needs.route.outputs.prior_pass != 'true'
+        env:
+          AFFECTED: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && vars.NB_AFFECTED_TESTS == 'on' }}
+        run: |
+          mode=full; why="default"
+          TEST_BIN=$(node -e "const s=require('./package.json').scripts?.test||''; console.log(/vitest/.test(s)?'vitest':/jest/.test(s)?'jest':'')" 2>/dev/null || echo "")
+          if [ "$AFFECTED" != true ]; then why="not a first-attempt PR run with NB_AFFECTED_TESTS=on"
+          elif [ -z "$TEST_BIN" ]; then why="test script is neither vitest nor jest"
+          elif ! git rev-parse -q --verify HEAD^1 >/dev/null; then why="no base commit (HEAD^1) in the checkout"
+          else
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            n=$(printf '%s\n' "$changed" | grep -c . || true)
+            hit=$(printf '%s\n' "$changed" | grep -E '(^|/)(package(-lock)?\.json|\.npmrc|tsconfig[^/]*\.json|(vite|vitest|jest|babel|vitest\.workspace)[^/]*\.(c|m)?(js|ts|json)|setup[^/]*\.(t|j)sx?|\.babelrc)$|(^|/)(__mocks__|\.ci-stubs|test-utils|testing)/' | head -1)
+            if [ "$n" -eq 0 ]; then why="empty diff"
+            elif [ "$n" -gt 60 ]; then why="$n changed files"
+            elif [ -n "$hit" ]; then why="config/setup file changed: $hit"
+            else mode=affected; why="$n changed file(s), none of them config"; fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"; echo "bin=$TEST_BIN" >> "$GITHUB_OUTPUT"
+          echo "Unit test scope: $mode ($why)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run unit tests (affected only)
+        if: needs.route.outputs.prior_pass != 'true' && steps.scope.outputs.mode == 'affected'
+        env:
+          CI: 'true'
+        run: |
+          WORKER_FLAGS=$(node -e "$TEST_WORKER_FLAGS_JS" test 2>/dev/null || true); echo "Test worker cap (test): ${WORKER_FLAGS:-none}"
+          NB_NO=$(printf '%s' "${NODE_OPTIONS:-}" | sed -E 's/--max-old-space-size=[0-9]+//g')
+          export NODE_OPTIONS="$NB_NO --max-old-space-size=${NB_TEST_HEAP_MB:-2048}"
+          # coverage off: thresholds are measured on the full suite (develop push / nightly), not on a subset
+          if [ "${{ steps.scope.outputs.bin }}" = vitest ]; then
+            npm test -- --passWithNoTests --run --changed HEAD^1 --coverage.enabled=false $WORKER_FLAGS
+          else
+            npm test -- --passWithNoTests --forceExit --ci --changedSince=HEAD^1 --coverage=false $WORKER_FLAGS
+          fi
+
+      - name: Run unit tests
+        # Skipped when this tree already passed on develop (route 'prior') or the affected-only step ran.
+        if: needs.route.outputs.prior_pass != 'true' && steps.scope.outputs.mode != 'affected'
         env:
           CI: 'true'
         run: |
