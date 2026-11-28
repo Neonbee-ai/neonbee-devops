@@ -77,7 +77,7 @@ class ScalerIsolation(unittest.TestCase):
                       "if gce_ok and not SCALER and every(st, 'aqa-reap'",
                       "every(st, 'autoqa', 120, now) and gce_ok and not SCALER",
                       "if E('TRAIN_REPOS') and not SCALER",
-                      "not SCALER and every(st, 'image_check'",
+                      "if not SCALER and RUNNER_BOOT != 'startup' and every(st, 'image_check'",
                       "not SCALER and every(st, 'dns'",
                       "if DRY or HANDS_OFF or SCALER:",
                       "for f in ([] if SCALER else failed):",

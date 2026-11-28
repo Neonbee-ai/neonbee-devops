@@ -1208,7 +1208,7 @@ def tick(gh, gcp, st, mode='scale'):
     try: pq.drain()
     except Exception as e: log('pulse drain', e)
     # weekly image rebuild (background thread; the loop keeps serving)
-    if RUNNER_BOOT != 'startup' and not SCALER and every(st, 'image_check', 3600, now):
+    if not SCALER and RUNNER_BOOT != 'startup' and every(st, 'image_check', 3600, now):
         try:
             age_d = (now - ts(gcp.compute('/global/images/family/' + IMAGE_FAMILY)['creationTimestamp'])) / 86400
         except Exception:
