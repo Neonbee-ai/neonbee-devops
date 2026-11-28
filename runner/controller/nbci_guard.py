@@ -18,6 +18,7 @@ WINDOW_S = int(os.environ.get('GUARD_WINDOW_S', os.environ.get('RECONCILE_S', '3
 CAP = int(os.environ.get('GUARD_MAX_VMS', '8'))
 MAX_TRIPS = int(os.environ.get('GUARD_MAX_TRIPS', '3'))          # stop nbci only after this many trips ...
 TRIP_WINDOW_S = int(os.environ.get('GUARD_TRIP_WINDOW_S', '1800'))  # ... within this window
+LABELS = nbci.LABELS_FILE or os.path.join(nbci.CFG, 'runner-labels.json')
 UNREG_S = max(int(os.environ.get('GUARD_UNREG_S', str(L.UNREGISTERED_S))), L.NO_JOB_STARTUP_S + 60)
 
 
@@ -35,15 +36,25 @@ def once(gh, gcp, classes, since, now, seen=None):
         c = class_of(j, classes)
         if c:
             queued[c] = queued.get(c, 0) + 1
-    why = L.churn_verdict(vms, runners, queued, since, now, WINDOW_S, CAP, L.NO_JOB_STARTUP_S)  # booting VMs are not churn
+    keep = warm_keep(vms, now)
+    why = L.churn_verdict(vms, runners, queued, since, now, WINDOW_S, CAP, L.NO_JOB_STARTUP_S, keep)  # booting VMs are not churn
     return (why, vms, runners, queued) if why else None
+
+
+def warm_keep(vms, now):
+    """Warm-floor VMs (ci/runner-labels.json 'warm', cron flag on, inside the window) are never churn."""
+    try:
+        w = L.load(LABELS).get('warm') or {}
+    except Exception:
+        return set()
+    return L.warm_keep(vms, w) if L.warm_on(now, w, L.read_flag(nbci.WARM_FILE)) else set()
 
 
 def handle_trip(gh, gcp, why, vms, runners, queued, trips, now):
     """Delete the excess idle VMs (VM + disk, runners deregistered first) and alert; keep nbci running. Returns
     True when the trip repeats too often (trips_exceeded) and nbci must be stopped."""
     gone = []
-    for v in L.excess_idle_vms(vms, runners, queued, now, CAP, L.NO_JOB_STARTUP_S):
+    for v in L.excess_idle_vms(vms, runners, queued, now, CAP, L.NO_JOB_STARTUP_S, warm_keep(vms, now)):
         try:
             if nbci.delete_vm(gh, gcp, v, L.vm_runners(v, runners), 'churn guard: ' + why):
                 gone.append(v['name'])
