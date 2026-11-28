@@ -51,6 +51,7 @@ MAX_RUN_S = int(E('MAX_RUN_S', '5400'))
 # MAX_VM_S (GCE maxRunDuration = MAX_VM_S + 15 min as the backstop); no slot takes a new job after
 # MAX_VM_S - JOB_MAX_S, so a job that starts always finishes before the hard limit
 MAX_VM_S = int(E('MAX_VM_S', '14400'))
+WARM_FILE = E('WARM_FILE', L.WARM_FILE)   # 'on' / 'off', written by the nbci-warm cron (bootstrap.sh)
 JOB_MAX_S = int(E('JOB_MAX_S', '5400'))
 IDLE_S = int(E('IDLE_S', str(L.IDLE_S)))
 # RUNNER_BOOT=image (prebuilt family) | startup (stock ubuntu + provision.sh as startup-script, no image)
@@ -936,6 +937,9 @@ def tick(gh, gcp, st, mode='scale'):
     # deletions (job done / no job in 5 min / stopped; packed: idle 3 min / lifetime) -- idempotent
     live = []
     busy_at = st.setdefault('busy_at', {}); issued = st.setdefault('issued', {})
+    warm = cfg.get('warm') or {}
+    warm_on = L.warm_on(now, warm, L.read_flag(WARM_FILE))
+    keep = L.warm_keep(vms, warm) if warm_on else set()
     for k in [k for k, t in issued.items() if now - t > MAX_VM_S + 3600]:
         del issued[k]
     for v in vms:
@@ -960,7 +964,8 @@ def tick(gh, gcp, st, mode='scale'):
             done -= set(fin)
             why = L.pool_verdict(v, c_v, r, busy_at.get(v['name']), now, IDLE_S, L.NO_JOB_STARTUP_S, MAX_VM_S) \
                 if mode != 'drain' else 'drain'
-            rdesc = '%d/%d busy' % (sum(1 for x in r if x.get('busy')), v['slots'])
+            why = L.warm_exempt(why, v['name'], keep)
+            rdesc = '%d/%d busy' % (sum(1 for x in r if x.get('busy')), v['slots']) + (' warm' if v['name'] in keep else '')
         else:
             r = rby.get(v['name'])
             why = L.vm_verdict(v, r, v['name'] in done, now, L.NO_JOB_STARTUP_S if RUNNER_BOOT == 'startup' else L.NO_JOB_S,
@@ -981,7 +986,7 @@ def tick(gh, gcp, st, mode='scale'):
             continue
         if v.get('slots', 1) > 1:
             if gce_ok and mode == 'scale' and v['status'] == 'RUNNING':
-                if L.idle_overdue(v, busy_at.get(v['name']), now, IDLE_S):
+                if v['name'] not in keep and L.idle_overdue(v, busy_at.get(v['name']), now, IDLE_S):
                     notify(st, 'VM %s idle > %d s and not deleted (still RUNNING)' % (v['name'], IDLE_S + 120), key='idlevm' + v['name'], window_s=3600)
                 if not DRY and now - vs.get('mem_at', 0) >= MEM_SAMPLE_S:
                     vs['mem_at'] = now
@@ -1025,6 +1030,11 @@ def tick(gh, gcp, st, mode='scale'):
         EVENTS['need_full_poll'] = True      # re-poll the queue next pass; the cleared marks let it re-buy a VM
         log('stuck jobs: served mark cleared, VM re-bought next pass', stuck)
     want, serve_ids = L.cap_creates(want, waiting, served, now)
+    if warm_on and warm.get('class') in byname:        # warm floor: bought without a queued job, so after cap_creates
+        nw = L.warm_want(live, warm, now, MAX_VM_S, JOB_MAX_S + L.NO_JOB_STARTUP_S) - sum(1 for c in want if c['name'] == warm['class'])
+        if nw > 0:
+            log('warm floor: buying %d %s VM(s)' % (nw, warm['class']))
+            want = [byname[warm['class']]] * nw + want
     room = 0
     if mode == 'status':
         for j in waiting:

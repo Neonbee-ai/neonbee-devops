@@ -373,12 +373,12 @@ def service_accounts(c, project):
 LIVE = ('PROVISIONING', 'STAGING', 'RUNNING')
 
 
-def churn_verdict(vms, runners, queued_by_class, since, now, window_s=300, cap=8, grace_s=0):
+def churn_verdict(vms, runners, queued_by_class, since, now, window_s=300, cap=8, grace_s=0, keep=()):
     """Auto-stop verdict for the controller-side guard. Parallel gate/deploy VMs are normal: a class only
     counts as churning when it has more idle (runner not busy) live VMs than queued jobs of that class, and has
     had for more than one reconcile window. More than `cap` live nbci VMs trips at once. `since` is the guard's
-    own state {class: first-seen-over-supplied time}. Returns a reason or None."""
-    live = [v for v in vms if v['status'] in LIVE and not v.get('builder') and v.get('cls') != 'aqa']
+    own state {class: first-seen-over-supplied time}. keep: warm-floor VM names (never churn). Returns a reason or None."""
+    live = [v for v in vms if v['status'] in LIVE and not v.get('builder') and v.get('cls') != 'aqa' and v['name'] not in keep]
     if len(live) > cap:
         return '%d live nbci VMs (cap %d)' % (len(live), cap)
     idle = {}
@@ -400,11 +400,11 @@ def churn_verdict(vms, runners, queued_by_class, since, now, window_s=300, cap=8
     return None
 
 
-def excess_idle_vms(vms, runners, queued_by_class, now, cap=8, grace_s=0):
+def excess_idle_vms(vms, runners, queued_by_class, now, cap=8, grace_s=0, keep=()):
     """VMs the guard deletes when the churn verdict trips: per class the idle (no busy runner, past the boot
     grace) live VMs beyond its queued jobs, then, if the fleet is still over `cap`, more idle ones. Busy and
-    booting VMs are never picked. Newest first (the least-used). Returns [vm]."""
-    live = [v for v in vms if v['status'] in LIVE and not v.get('builder') and v.get('cls') != 'aqa']
+    booting VMs and warm-floor VMs (keep) are never picked. Newest first (the least-used). Returns [vm]."""
+    live = [v for v in vms if v['status'] in LIVE and not v.get('builder') and v.get('cls') != 'aqa' and v['name'] not in keep]
     idle = [v for v in live if not any(r.get('busy') for r in vm_runners(v, runners))
             and not (grace_s and now - v.get('created', now) < grace_s)]
     idle.sort(key=lambda v: -v.get('created', 0))
@@ -1013,3 +1013,59 @@ def update_action(ref, old, new, bad):
     if not new or new == old or new == bad:
         return 'skip'
     return 'update'
+
+
+# -- Warm floor (user 2026-11-28, Pulse 73478df2): ci/runner-labels.json "warm" keeps `count` packed VMs of `class` up
+# inside the window (local = UTC + tz_offset_min, weekdays `days` 0=Mon, start <= HH:MM < end) so a PR gate never waits
+# for a VM boot (~5-8 min: packed VMs run provision.sh on stock Ubuntu). Approved exception to the 3-min idle delete
+# for those VMs only during those hours. Outside the window, or when the controller cron flag (WARM_FILE) is not 'on',
+# nothing changes: idle 3 min -> deleted, VM + disk. The window is the backstop for a stuck 'on' flag.
+WARM_FILE = '/var/lib/nbci/warm'
+WARM_ROTATE_S = 1800    # replace a warm VM this long before its refill closes (caller passes JOB_MAX_S + boot)
+
+
+def warm_window(now, w):
+    if not w or int(w.get('count', 0)) <= 0 or not w.get('class'):
+        return False
+    t = time.gmtime(now + 60 * int(w.get('tz_offset_min', 0)))
+    if t.tm_wday not in w.get('days', [0, 1, 2, 3, 4, 5]):
+        return False
+    return w.get('start', '09:00') <= '%02d:%02d' % (t.tm_hour, t.tm_min) < w.get('end', '21:00')
+
+
+def warm_on(now, w, flag):
+    """Warm floor active: the cron flag says 'on' AND the window holds."""
+    return (flag or '').strip() == 'on' and warm_window(now, w)
+
+
+def _warm_live(vms, w):
+    return [v for v in vms if v.get('cls') == w.get('class') and v.get('status') in LIVE and not v.get('builder')]
+
+
+def warm_keep(vms, w):
+    """Names the warm floor exempts from idle / no-job deletion: the youngest `count` live VMs of the class. Once a
+    replacement (warm_want) exists, the old one is no longer among them and follows the normal 3-min idle delete;
+    its refill is closed by then, so it could not take a job anyway. Never exempts from lifetime / stopped."""
+    live = sorted(_warm_live(vms, w), key=lambda v: -v.get('created', 0))
+    return {v['name'] for v in live[:int(w.get('count', 0))]}
+
+
+def warm_want(vms, w, now, max_s, rotate_s=WARM_ROTATE_S):
+    """Warm VMs to buy now: count minus live VMs of the class that still have more than rotate_s to live."""
+    fresh = [v for v in _warm_live(vms, w) if now - v.get('created', now) < max_s - rotate_s]
+    return max(0, int(w.get('count', 0)) - len(fresh))
+
+
+def warm_exempt(why, name, keep):
+    """pool_verdict reason after the warm floor: idle / no-job deletes are dropped for kept VMs, everything else stays."""
+    if why and name in keep and (why.startswith('idle') or why.startswith('no job')):
+        return None
+    return why
+
+
+def read_flag(path=WARM_FILE):
+    try:
+        with open(path) as f:
+            return f.read(32)
+    except OSError:
+        return ''
