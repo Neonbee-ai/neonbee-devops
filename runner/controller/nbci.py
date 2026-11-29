@@ -627,7 +627,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         key = A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha))
         if not env:
             continue
-        ok, why = A.may_trigger(ast, key, today, cfg.get('daily_cap', 8))
+        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, cfg.get('daily_cap', 8)))
         if not ok:
             log('aqa skip', key, why)
             if why == 'daily cap': alert_once(st, now, 'AQA daily cap reached (%s)' % cfg.get('daily_cap', 8))

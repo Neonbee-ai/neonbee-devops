@@ -802,6 +802,12 @@ class Aqa(unittest.TestCase):
         self.assertEqual(A.kit_for({'repo': 'g', 'backfill': True}, last, 'kit2'), 'kit2')   # manual backfill always re-runs once per kit
         self.assertEqual(A.kit_for(ev, last, ''), '')                               # kit lookup failed -> legacy
 
+    def test_given_the_daily_cap_is_reached_then_a_manual_backfill_still_runs_but_automatic_events_do_not(self):
+        import nbci_aqa as A
+        st = {'days': {'2026-11-29': 40}}
+        self.assertEqual(A.may_trigger(st, 'r@s', '2026-11-29', A.cap_for({'repo': 'r'}, 40)), (False, 'daily cap'))
+        self.assertEqual(A.may_trigger(st, 'r@s', '2026-11-29', A.cap_for({'repo': 'r', 'backfill': True}, 40)), (True, ''))
+
     def test_given_pending_events_then_merge_pending_uses_the_per_repo_kit_key(self):
         import nbci_aqa as A
         red, green = {'repo': 'r', 'run': {'head_sha': 's1'}}, {'repo': 'g', 'run': {'head_sha': 's2'}}

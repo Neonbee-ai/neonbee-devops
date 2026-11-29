@@ -110,6 +110,11 @@ def kit_for(ev, last, kit_sha):
     return kit_sha if ev.get('backfill') or (repo in (last or {}) and last[repo] != 'pass') else ''
 
 
+def cap_for(ev, cap):
+    """Daily cap for this event: a manual backfill (a human ran `nbci.py aqa ...`) is exempt; automatic events keep the cap."""
+    return 10 ** 9 if ev.get('backfill') else cap
+
+
 def may_trigger(state, key, today, cap):
     """(ok, reason): one AQA VM per repo+sha ever, and at most `cap` per UTC day."""
     if key in state.get('done', {}):
