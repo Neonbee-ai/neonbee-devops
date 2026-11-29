@@ -572,7 +572,9 @@ def aqa_trigger(gh, gcp, st, now, today, failures, vm_room=True, ci_waiting=0):
                    key='reddeploy:%s:%s' % (ev['repo'], r.get('head_branch')))
     if every(st, 'aqa-reconcile', 600, now):          # missed/lost webhooks: poll recent successful deploys
         pending += reconcile_deploys(gh, now)
-    pending = A.merge_pending(pending, [], st.get('aqa', {}).get('done', {}))
+    try: kit_sha = gh('repos/%s/%s/commits/%s' % (ORG, cfg['qa_repo'], cfg['qa_ref']))['sha']
+    except Exception as e: kit_sha = ''; log('aqa kit sha lookup failed', str(e)[:100])
+    pending = A.merge_pending(pending, [], st.get('aqa', {}).get('done', {}), kit_sha)
     later = []
     try:
         if not pending or not cfg.get('enabled'):
@@ -581,7 +583,7 @@ def aqa_trigger(gh, gcp, st, now, today, failures, vm_room=True, ci_waiting=0):
             later = pending
             log('aqa trigger held: %s (%d deploy event(s) waiting)' % ('VM-minutes cap' if not vm_room else 'contract_ready=false', len(pending)))
             return
-        _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiting)
+        _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiting, kit_sha)
     finally:
         st['aqa_pending'] = [e for e in later if now - e.get('seen', now) < 86400][-200:]   # queued behind caps: kept a day, never silently lost
 
@@ -613,13 +615,13 @@ def live_aqa(gcp):
     return sum(1 for s in aqa_instances(gcp).values() if s != 'TERMINATED')
 
 
-def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiting=0):
+def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiting=0, kit_sha=''):
     ast = st.setdefault('aqa', {})
     live, existing = None, {}
     for ev in pending:
         repo, run = ev['repo'], ev['run']
         env = A.deploy_env(run, cfg)
-        key = A.dedupe_key(repo, run['head_sha'])
+        key = A.dedupe_key(repo, run['head_sha'], kit_sha)
         if not env:
             continue
         ok, why = A.may_trigger(ast, key, today, cfg.get('daily_cap', 8))
