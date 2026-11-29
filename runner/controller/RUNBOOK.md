@@ -73,8 +73,11 @@ merges with `gh pr merge --squash --match-head-commit <sha>` as the nb-ci App (n
 `--metadata nbci-merge-train=off` + bootstrap re-run.
 
 Promotion develop->main, metadata `nbci-promote-main` = `off` (default) | `on`. When on, a repo's develop head D is promoted (one
-develop->main PR, merged with `--match-head-commit D`) only if `gs://neonbee-aqa-0521938031/replay/dev/<D>/result.json` says passed for
-exactly D; not_tested, failed, missing or another sha never promotes. After the merge the Live result `replay/prod/<main sha>` must
+develop->main PR, merged with `--match-head-commit D`) only if `gs://neonbee-aqa-0521938031/replay/dev/<D>/result.json` is fully green for
+exactly D (exit 0, state pass, cases > 0, zero fail/bug/infra/spec_error/quarantined/missing_spec/blocked_by_cf; exit 3/4 never green; a result
+without the per-state counts is never green), Pulse project f0df5df0 has 0 open P0/P1 tasks (tag P0/P1 or priority Critical, updated in 30 days;
+unreadable = hold) and the promo PR checks are green. The Dev replay range is `main...D` (one result per unpromoted batch). A red develop/main
+deploy sends one Teams + Pulse alert per repo+branch per 6 h. not_tested, failed, missing or another sha never promotes. After the merge the Live result `replay/prod/<main sha>` must
 pass, else one alert (Pulse alert task 71b8be5b + Teams; also when no result 90 min after the merge). State `/var/lib/merge-train/state.json`.
 Turn promotion on:
 

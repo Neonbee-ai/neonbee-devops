@@ -506,6 +506,42 @@ class AqaIdempotentCreate(unittest.TestCase):
         try: nbci.aqa_trigger(self._gh(), G, st, NOW, '2026-11-27', [])
         finally: nbci.DRY = dry; nbci.save_state = saved; nbci.L.load = load
 
+    def test_given_a_develop_deploy_then_the_replay_range_is_main_to_head(self):
+        seen = []
+        inner = self._gh()
+        def gh(path, method='GET', body=None, cache=False):
+            seen.append(path); return inner(path, method, body, cache)
+
+        class G:
+            def compute(self, p, m='GET', b=None): return {'items': []}
+            def wait_op(self, op, z, t): return op
+        st = fresh_state()
+        nbci.EVENTS['aqa'] = [{'repo': 'so360-forms-be', 'run': {'id': 2, 'name': 'Deploy', 'event': 'push', 'conclusion': 'success',
+                               'head_branch': 'develop', 'head_sha': 'd' * 40, 'workflow_id': 9, 'html_url': ''}}]
+        st['aqa_bundle'] = 'f' * 40
+        saved, nbci.save_state = nbci.save_state, (lambda s: None)
+        try: nbci.aqa_trigger(gh, G(), st, NOW, '2026-11-27', [])
+        finally: nbci.save_state = saved
+        self.assertTrue(any('/compare/main...' + 'd' * 40 in p for p in seen), seen)
+
+    def test_given_a_red_develop_deploy_then_one_alert_per_repo_branch_and_a_second_is_deduped(self):
+        sent = []
+        orig, nbci.notify = nbci.notify, (lambda st, text, key=None, window_s=6 * 3600: sent.append((text, key, window_s)))
+        run = {'id': 3, 'name': 'Deploy', 'event': 'push', 'conclusion': 'failure', 'head_branch': 'develop', 'head_sha': 'a' * 40, 'html_url': 'u'}
+        try:
+            nbci.EVENTS['redruns'] = [{'repo': 'so360-x', 'run': run}, {'repo': 'so360-y', 'run': dict(run, head_branch='feat/z')}]
+            nbci.aqa_trigger(self._gh(), object(), fresh_state(), NOW, '2026-11-27', [])
+        finally: nbci.notify = orig
+        self.assertEqual(len(sent), 1); self.assertIn('Deploy RED: so360-x', sent[0][0]); self.assertEqual(sent[0][1], 'reddeploy:so360-x:develop'); self.assertEqual(sent[0][2], 6 * 3600)
+
+    def test_a_real_notify_dedupes_the_same_red_deploy_for_6h(self):
+        st = fresh_state(); st.setdefault('alerted', {})
+        orig, nbci.teams = nbci.teams, (lambda *a, **k: None)
+        try:
+            a = nbci.notify(st, 'Deploy RED: x', key='reddeploy:x:develop'); b = nbci.notify(st, 'Deploy RED: x', key='reddeploy:x:develop')
+        finally: nbci.teams = orig
+        self.assertEqual((a, b), (True, False))
+
     def test_given_a_vm_with_the_runs_name_already_exists_then_no_create_is_sent_and_the_run_is_recorded(self):
         posts = []
 

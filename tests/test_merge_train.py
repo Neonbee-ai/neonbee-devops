@@ -103,9 +103,22 @@ class Switches(unittest.TestCase):
     def test_given_an_unknown_promote_value_then_promotion_stays_off(self): self.assertFalse(T.plan({'MT_PROMOTE': 'yes'})[1])
 
 
+def green(**kw):
+    r = {'exit': 0, 'state': 'pass', 'sha': 'd', 'cases': 5, 'pass': 5, 'flaky': 0, 'fail': 0, 'bug': 0, 'infra': 0,
+         'spec_error': 0, 'quarantined': 0, 'missing_spec': 0, 'blocked_by_cf': 0}
+    r.update(kw); return {k: v for k, v in r.items() if v is not None}
+
+
 class PromotionGate(unittest.TestCase):
-    def test_given_exit_0_for_the_sha_then_passed(self): self.assertEqual(T.aqa_verdict({'exit': 0, 'sha': 'd'}, 'd'), 'passed')
-    def test_given_state_passed_without_exit_then_passed(self): self.assertEqual(T.aqa_verdict({'state': 'passed'}, 'd'), 'passed')
+    def test_given_exit_0_for_the_sha_with_green_counts_then_passed(self): self.assertEqual(T.aqa_verdict(green(sha='d'), 'd'), 'passed')
+    def test_given_state_passed_without_exit_and_green_counts_then_passed(self): self.assertEqual(T.aqa_verdict(green(state='passed', exit=None), 'd'), 'passed')
+    def test_given_exit_0_without_counts_then_not_green(self): self.assertEqual(T.aqa_verdict({'exit': 0, 'state': 'pass', 'sha': 'd'}, 'd'), 'failed')
+    def test_given_zero_cases_then_not_tested(self): self.assertEqual(T.aqa_verdict(green(cases=0, **{'pass': 0}), 'd'), 'not_tested')
+    def test_given_exit_3_then_never_green(self): self.assertEqual(T.aqa_verdict(green(exit=3), 'd'), 'failed')
+    def test_given_flaky_that_passed_on_retry_then_green(self): self.assertEqual(T.aqa_verdict(green(flaky=2), 'd'), 'passed')
+    def test_given_any_blocking_count_then_not_green(self):
+        for k in T.MUST_BE_ZERO:
+            v, why = T.aqa_verdict_why(green(**{k: 1}), 'd'); self.assertEqual(v, 'failed', k); self.assertIn(k, why)
     def test_given_exit_4_then_not_tested(self): self.assertEqual(T.aqa_verdict({'exit': 4}, 'd'), 'not_tested')
     def test_given_state_not_tested_with_exit_0_then_not_tested(self): self.assertEqual(T.aqa_verdict({'exit': 0, 'state': 'not_tested'}, 'd'), 'not_tested')
     def test_given_exit_1_then_failed(self): self.assertEqual(T.aqa_verdict({'exit': 1}, 'd'), 'failed')
@@ -118,11 +131,50 @@ class PromotionGate(unittest.TestCase):
 
 
 class FakeStore:
-    def __init__(self, res): self.res, self.alerts, self.st = res, [], {'promoted': {}, 'alerted': {}}
+    def __init__(self, res, p01=(0, [])): self.res, self.alerts, self.st, self.p01 = res, [], {'promoted': {}, 'alerted': {}}, p01
+    def open_p01(self):
+        if isinstance(self.p01, Exception): raise self.p01
+        return self.p01
     def aqa_result(self, env, sha): return self.res.get((env, sha))
     def alert(self, t): self.alerts.append(t)
     def load(self): return self.st
     def save(self, st): self.st = st
+
+
+class P01Tests(unittest.TestCase):
+    PAGE1 = ('Project: "Neonbee"\n3 task(s)\n\n[not_started] \u00b7 51f043dd \u00b7 [AutoQA] x \u00b7 High \u00b7 tags:autoqa,P1\n'
+             '[not_started] \u00b7 aaaaaaaa \u00b7 plain \u00b7 High \u00b7 tags:devops\n[not_started] \u00b7 bbbbbbbb \u00b7 crit \u00b7 Critical\n')
+
+    def test_given_p1_tag_or_critical_priority_then_counted_and_others_not(self):
+        n, ids = T.count_open_p01(lambda t, a: self.PAGE1 if a['status'] == 'not_started' else '')
+        self.assertEqual((n, ids), (2, ['51f043dd', 'bbbbbbbb']))
+
+    def test_given_a_done_task_with_p1_then_not_counted(self): self.assertFalse(T.is_open_p01('done', 'High', 'P1'))
+
+    def test_given_more_pages_then_the_cursor_is_followed(self):
+        pages = {None: '[not_started] \u00b7 51f043dd \u00b7 t \u00b7 High \u00b7 tags:P1\n[showing 1-1 of 2 \u00b7 next_cursor=1 \u2014 call again with cursor=1]',
+                 '1': '[not_started] \u00b7 52f043dd \u00b7 t \u00b7 High \u00b7 tags:P0\n[showing 2-2 of 2]'}
+        n, ids = T.count_open_p01(lambda t, a: pages[a.get('cursor')] if a['status'] == 'not_started' else '')
+        self.assertEqual(n, 2)
+
+    def test_given_pulse_failing_then_it_raises(self):
+        def boom(t, a): raise RuntimeError('503')
+        with self.assertRaises(RuntimeError): T.count_open_p01(boom)
+
+
+class PromoteP01Gate(unittest.TestCase):
+    def go(self, p01):
+        gh = FakePromoGH(); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(sha='D1')}, p01=p01), now=1); return gh
+
+    def test_given_an_open_p1_then_a_green_dev_result_does_not_promote(self):
+        gh = self.go((1, ['51f043dd'])); self.assertEqual((gh.merged, gh.opened), ([], []))
+
+    def test_given_pulse_unreadable_then_promotion_holds(self): self.assertEqual(self.go(RuntimeError('x')).merged, [])
+
+    def test_given_no_open_p0_p1_and_green_checks_then_it_promotes(self): self.assertEqual(len(self.go((0, [])).merged), 1)
+
+    def test_given_not_green_checks_on_the_promo_pr_then_it_does_not_merge(self):
+        gh = FakePromoGH(green=False); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(sha='D1')}), now=1); self.assertEqual(gh.merged, [])
 
 
 class FakePromoGH:
@@ -140,38 +192,38 @@ class FakePromoGH:
 
 class PromotionTick(unittest.TestCase):
     def test_given_dev_passed_for_the_exact_sha_then_the_main_pr_merges_with_match_head(self):
-        gh, s = FakePromoGH(), FakeStore({('dev', 'D1'): {'exit': 0}})
+        gh, s = FakePromoGH(), FakeStore({('dev', 'D1'): green(sha='D1')})
         T.promote_tick(gh, s, now=100)
         self.assertEqual(gh.merged, [(7, 'D1', 'merge')]); self.assertEqual(s.st['promoted']['Neonbee-ai/so360-x-fe']['main_sha'], 'M1')
 
     def test_given_dev_not_tested_then_no_action(self):
-        gh = FakePromoGH(); T.promote_tick(gh, FakeStore({('dev', 'D1'): {'exit': 4}}), now=1)
+        gh = FakePromoGH(); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(exit=4)}), now=1)
         self.assertEqual((gh.merged, gh.opened), ([], []))
 
     def test_given_dev_failed_then_no_action(self):
-        gh = FakePromoGH(); T.promote_tick(gh, FakeStore({('dev', 'D1'): {'exit': 1}}), now=1); self.assertEqual(gh.merged, [])
+        gh = FakePromoGH(); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(exit=1)}), now=1); self.assertEqual(gh.merged, [])
 
     def test_given_no_dev_result_then_no_action(self):
         gh = FakePromoGH(); T.promote_tick(gh, FakeStore({}), now=1); self.assertEqual((gh.merged, gh.opened), ([], []))
 
     def test_given_a_dev_pass_of_an_older_sha_then_no_action(self):
-        gh = FakePromoGH(head='D2'); T.promote_tick(gh, FakeStore({('dev', 'D1'): {'exit': 0}}), now=1); self.assertEqual(gh.merged, [])
+        gh = FakePromoGH(head='D2'); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(sha='D1')}), now=1); self.assertEqual(gh.merged, [])
 
     def test_given_a_dev_pass_but_no_open_main_pr_then_the_pr_is_opened_not_merged(self):
-        gh = FakePromoGH(pr_open=False); T.promote_tick(gh, FakeStore({('dev', 'D1'): {'exit': 0}}), now=1)
+        gh = FakePromoGH(pr_open=False); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(sha='D1')}), now=1)
         self.assertEqual((gh.opened, gh.merged), (['Neonbee-ai/so360-x-fe'], []))
 
     def test_given_main_pr_checks_pending_then_it_waits(self):
-        gh = FakePromoGH(green=False); T.promote_tick(gh, FakeStore({('dev', 'D1'): {'exit': 0}}), now=1); self.assertEqual(gh.merged, [])
+        gh = FakePromoGH(green=False); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(sha='D1')}), now=1); self.assertEqual(gh.merged, [])
 
     def test_given_develop_carries_a_migration_then_it_is_not_promoted(self):
-        gh = FakePromoGH(files=['database/migrations/x.sql']); T.promote_tick(gh, FakeStore({('dev', 'D1'): {'exit': 0}}), now=1); self.assertEqual(gh.merged, [])
+        gh = FakePromoGH(files=['database/migrations/x.sql']); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(sha='D1')}), now=1); self.assertEqual(gh.merged, [])
 
     def test_given_develop_equals_main_then_no_action(self):
-        gh = FakePromoGH(ahead=0); T.promote_tick(gh, FakeStore({('dev', 'D1'): {'exit': 0}}), now=1); self.assertEqual(gh.merged, [])
+        gh = FakePromoGH(ahead=0); T.promote_tick(gh, FakeStore({('dev', 'D1'): green(sha='D1')}), now=1); self.assertEqual(gh.merged, [])
 
     def test_given_dry_run_then_nothing_merges_or_saves(self):
-        gh, s = FakePromoGH(), FakeStore({('dev', 'D1'): {'exit': 0}}); T.promote_tick(gh, s, now=1, dry=True)
+        gh, s = FakePromoGH(), FakeStore({('dev', 'D1'): green(sha='D1')}); T.promote_tick(gh, s, now=1, dry=True)
         self.assertEqual((gh.merged, s.st['promoted']), ([], {}))
 
 
@@ -190,7 +242,7 @@ class LiveCheck(unittest.TestCase):
         self.assertEqual(len(s.alerts), 1)
 
     def test_given_a_promoted_repo_whose_live_aqa_passed_then_no_alert(self):
-        s = FakeStore({('prod', 'M1'): {'exit': 0}}); s.st['promoted']['Neonbee-ai/r'] = {'dev_sha': 'D', 'main_sha': 'M1', 'merged': 0}
+        s = FakeStore({('prod', 'M1'): green(sha='M1')}); s.st['promoted']['Neonbee-ai/r'] = {'dev_sha': 'D', 'main_sha': 'M1', 'merged': 0}
         T.promote_tick(FakePromoGH(ahead=0), s, now=10); self.assertEqual(s.alerts, [])
 
 

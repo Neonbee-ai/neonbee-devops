@@ -91,7 +91,7 @@ METRICS_BUCKET = E('NBCI_METRICS_BUCKET', 'neonbee-aqa-0521938031')
 STUCK_JOB_S = int(E('NBCI_STUCK_JOB_S', str(L.STUCK_JOB_S)))
 MEM_SAMPLE_S = 600
 METRICS = L.MetricsBuffer(lambda p, b: None)   # main() wires the GCS uploader
-EVENTS = {'jobs': {}, 'done_runners': set(), 'dirty_repos': set(), 'last_event': 0, 'waits': [], 'pushes': [], 'failed': [], 'aqa': []}
+EVENTS = {'jobs': {}, 'done_runners': set(), 'dirty_repos': set(), 'last_event': 0, 'waits': [], 'pushes': [], 'failed': [], 'aqa': [], 'redruns': []}
 
 
 ts = L.ts   # offset-aware (GCE timestamps are -08:00)
@@ -162,6 +162,9 @@ def on_event(kind, ev):
             if kind == 'workflow_run' and ev.get('action') == 'completed' and wr.get('conclusion') == 'success' \
                     and time.time() - ts(wr.get('updated_at') or wr.get('created_at') or '1970-01-01T00:00:00Z') < 7200:
                 EVENTS['aqa'] = (EVENTS['aqa'] + [{'repo': repo, 'run': {k: wr.get(k) for k in (
+                    'id', 'name', 'event', 'conclusion', 'head_branch', 'head_sha', 'workflow_id', 'html_url')}}])[-50:]
+            if kind == 'workflow_run' and ev.get('action') == 'completed' and wr.get('conclusion') == 'failure':
+                EVENTS['redruns'] = (EVENTS['redruns'] + [{'repo': repo, 'run': {k: wr.get(k) for k in (
                     'id', 'name', 'event', 'conclusion', 'head_branch', 'head_sha', 'workflow_id', 'html_url')}}])[-50:]
         elif kind == 'push':
             EVENTS['pushes'] = (EVENTS['pushes'] + [dict(ev, _repo=repo)])[-200:]
@@ -559,6 +562,14 @@ def aqa_trigger(gh, gcp, st, now, today, failures, vm_room=True, ci_waiting=0):
         pending = st.pop('aqa_pending', []) + [dict(e, seen=e.get('seen', now)) for e in EVENTS['aqa']]   # persisted: survives a restart
         EVENTS['aqa'] = []
     pending += take_backfill(now)
+    with LOCK:
+        red, EVENTS['redruns'] = EVENTS['redruns'], []
+    for ev in red:                                    # a red develop/main deploy: one Teams + Pulse alert per repo+branch per 6 h
+        if A.red_deploy_env(ev['run'], cfg):
+            r = ev['run']
+            notify(st, 'Deploy RED: %s %s on %s @%s (%s). AQA does not run for a failed deploy.' % (
+                ev['repo'], r.get('name'), r.get('head_branch'), (r.get('head_sha') or '')[:8], r.get('html_url')),
+                   key='reddeploy:%s:%s' % (ev['repo'], r.get('head_branch')))
     if every(st, 'aqa-reconcile', 600, now):          # missed/lost webhooks: poll recent successful deploys
         pending += reconcile_deploys(gh, now)
     pending = A.merge_pending(pending, [], st.get('aqa', {}).get('done', {}))
@@ -632,9 +643,11 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
             base = prev[0]['head_sha'] if prev else None
             if run['head_branch'].startswith(('feat/', 'fix/')):
                 base = 'develop'        # a preview's deployed range = the branch's commits not yet on develop
+            elif run['head_branch'] == 'develop':
+                base = 'main'           # Dev range = everything not yet promoted: ONE result covers the whole unpromoted batch
             cm = gh('repos/%s/%s/compare/%s...%s' % (ORG, repo, base, run['head_sha']))['commits'] if base else \
                 [gh('repos/%s/%s/commits/%s' % (ORG, repo, run['head_sha']))]
-            cm = cm[-100:]
+            cm = cm[-250:]               # compare returns at most 250 commits
             shas, msgs = [c['sha'] for c in cm], [c['commit']['message'] for c in cm]
         except RuntimeError as e:
             log('aqa range lookup failed', key, str(e)[:120])
