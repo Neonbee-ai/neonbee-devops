@@ -759,7 +759,22 @@ def aqa_finished(gcp, st, name):
         return False
 
 
-def aqa_results(gcp, st, now):
+def autofix_dispatch(gh, gcp, r, res):
+    """Red Dev replay -> repository_dispatch `aqa-autofix` on neonbee-devops (Pulse c37bea05). The workflow owns the
+    kill switch (repo var AQA_AUTOFIX, default off), caps and tiers; this only hands it the failed cases. Never raises."""
+    if DRY or not res or r.get('env') != 'dev':
+        return
+    try:
+        b, _, path = r['evidence'][5:].partition('/')
+        p = A.autofix_payload(r, res, A.summary_from_tgz(gcp.storage_bytes(b, path + '/evidence.tgz')))
+        if p:
+            gh('repos/%s/neonbee-devops/dispatches' % ORG, 'POST', {'event_type': 'aqa-autofix', 'client_payload': p})
+            log('aqa autofix dispatched', r['repo'], r['sha'][:8], len(p['cases']), 'cases')
+    except Exception as e:
+        log('aqa autofix dispatch failed', str(e)[:160])
+
+
+def aqa_results(gcp, st, now, gh=None):
     """After each AQA VM we started is gone: read <evidence>/result.json ({"exit": N}) written by aqa/vm-startup.sh;
     exit != 0, or no result 15 min after the VM is gone -> one alert. Checked every 2 min."""
     runs = st.setdefault('aqa_runs', {})
@@ -783,6 +798,8 @@ def aqa_results(gcp, st, now):
         if what != 'pass':
             notify(st, 'AQA %s: %s@%s on %s (tasks %s). Evidence: %s/evidence.tgz' % (
                 what, r['repo'], r['sha'][:8], r['env'], ','.join(r.get('tasks') or []) or '-', r['evidence']), key='aqares' + name)
+            if gh is not None and what.startswith('failed'):
+                autofix_dispatch(gh, gcp, r, res)
         log('aqa result', name, what)
         del runs[name]
     for name in [n for n, r in runs.items() if now - r['created'] > 6 * 3600]:
@@ -1085,7 +1102,7 @@ def tick(gh, gcp, st, mode='scale'):
             for name, why in reap_aqa(gcp):
                 if 'older' in why: notify(st, 'AQA VM %s reaped: %s (replay hung or never self-deleted)' % (name, why), key='reap' + name)
         except Exception as e: log('aqa reap', str(e)[:160])
-        try: aqa_results(gcp, st, now)
+        try: aqa_results(gcp, st, now, gh)
         except Exception as e: log('aqa results', str(e)[:160])
     ci_waiting = sum(1 for j in waiting if now - j['created'] >= 60 and (L.class_for(j['labels'], classes) or {}).get('host') != 'controller'
                      and L.class_for(j['labels'], classes))

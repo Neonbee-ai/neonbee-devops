@@ -63,11 +63,11 @@ class GCP:
     def invalidate(self):
         self._tok = (0, '')
 
-    def _authed(self, url, method='GET', body=None, headers=None, timeout=30):
+    def _authed(self, url, method='GET', body=None, headers=None, timeout=30, raw=False):
         """One GCP call; a 401 (token revoked/expired early) drops the cached token and retries once."""
         for attempt in (1, 2):
             try:
-                return req(url, method, body, dict(headers or {}, Authorization='Bearer ' + self.token()), timeout=timeout)
+                return req(url, method, body, dict(headers or {}, Authorization='Bearer ' + self.token()), raw=raw, timeout=timeout)
             except RuntimeError as e:
                 if attempt == 1 and ' -> 401 ' in str(e):
                     self.invalidate(); continue
@@ -85,6 +85,12 @@ class GCP:
         import urllib.parse
         return self._authed('https://storage.googleapis.com/storage/v1/b/%s/o/%s?alt=media' % (bucket, urllib.parse.quote(name, safe='')),
                             timeout=20)[1]
+
+    def storage_bytes(self, bucket, name, timeout=60):
+        """One GCS object as bytes (e.g. an AQA evidence.tgz)."""
+        import urllib.parse
+        return self._authed('https://storage.googleapis.com/storage/v1/b/%s/o/%s?alt=media' % (bucket, urllib.parse.quote(name, safe='')),
+                            headers={'Accept': '*/*'}, timeout=timeout, raw=True)[1]
 
     def storage_exists(self, bucket, name):
         try:

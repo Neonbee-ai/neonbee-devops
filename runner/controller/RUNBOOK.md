@@ -165,3 +165,21 @@ Merges are `gh pr merge --merge --match-head-commit` as the nb-ci App (never --a
 `nbci controller down` -> Pub/Sub `nbci-alerts` <- project budget; push subscription -> Cloud Run
 `nbci-alert-relay` (private, stock python image, `relay.py` in env, token as secret ref) -> Pulse comment, deduped by a
 create-if-absent marker in `gs://nbci-alerts-0521938031`.
+
+## AQA auto-fix (Pulse c37bea05)
+
+A red Dev replay (`aqa_results`, result.json counts bug/infra/spec_error/quarantined/missing_spec) makes the controller send
+`repository_dispatch aqa-autofix` to neonbee-devops with the failed rows of `out/summary.json` (from evidence.tgz, <= 60 KB).
+`.github/workflows/aqa-autofix.yml` + `runner/autofix/` then tier each case (`tiers.py`, Haiku only for rows no rule matches):
+
+| Tier | Who acts | Output |
+|---|---|---|
+| human: P0/security/tenant/RBAC/migration tag or text, real-tenant mention, 2 attempts used | nobody | Teams + Pulse comment on the bug |
+| infra + spec (creds, persona, seed, CF, selector drift) | Sonnet kit agent, edits only `comb-beeline/e2e/`, `aqa/`, `engine/secret-names.txt` | one neonbee-qa PR (merge on CI green, next replay proves it) |
+| product (AqaAssertion on a loaded page, app 5xx) | Opus root cause + fix + BDD UTs | one DRAFT PR per repo to develop, labels `aqa-autofix` + `hold`, bug -> `pr_develop`; never auto-merged |
+
+Switch: repo variable `AQA_AUTOFIX` = `off` (default) | `dry` (plan + Pulse comment only) | `on`:
+`gh variable set AQA_AUTOFIX -R Neonbee-ai/neonbee-devops --body off`. Caps: `--max-budget-usd` 6 (product) / 2 (kit) / 0.2
+(Haiku) per run, `AQA_AUTOFIX_DAILY_USD` (30) across runs, 2 attempts per case (PR body marker `aqa-autofix-case: <key>`).
+Prod replays are classified only. Secrets: `AQA_AUTOFIX_ANTHROPIC_KEY`, `PULSE_TOKEN`, `NBCI_TEAMS_WEBHOOK` (repo), `PAT_TOKEN` (org).
+Manual run: `gh workflow run aqa-autofix.yml -R Neonbee-ai/neonbee-devops -f payload="$(cat payload.json)"`.
