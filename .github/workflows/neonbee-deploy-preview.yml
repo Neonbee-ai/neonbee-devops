@@ -387,7 +387,7 @@ jobs:
               errs=$((errs + 1))
               echo "::warning::gh api exit $rc (attempt $errs): $(head -c 400 "$RUNNER_TEMP/gate-ok.err" | tr '\n' ' ') | stdout: $(printf '%s' "$row" | head -c 300 | tr '\n' ' ')"
               if [ $errs -ge 3 ]; then
-                echo "::error::gh api failed $errs times in a row on runner ${RUNNER_NAME:-?} (exit $rc) - cannot read the PR Gate status for $SHA. Check GH_TOKEN/PAT_TOKEN and gh on this runner."
+                echo "::error::gh api failed $errs times in a row on runner ${RUNNER_NAME:-?} (exit $rc) - cannot read the PR Gate status for $SHA. Check GH_TOKEN/PAT_TOKEN and gh on this runner (HTTP 403 \"not accessible by integration\" = no PAT_TOKEN secret reaches this repo and the caller job lacks permissions checks: read)."
                 exit 1
               fi
               sleep 15; continue
