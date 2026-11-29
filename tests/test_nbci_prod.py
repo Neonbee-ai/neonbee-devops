@@ -612,7 +612,7 @@ class AqaIdempotentCreate(unittest.TestCase):
                 return {'items': [{'name': 'aqa-dev-dddddddd-1', 'status': 'RUNNING'}] if p.startswith('/zones/us-central1-a/') else []}
         st = fresh_state(); self._run(G(), st)
         self.assertEqual(posts, [])
-        self.assertIn('so360-forms-be@' + 'd' * 40 + '@' + 'f' * 40, st['aqa']['done'])
+        self.assertIn('so360-forms-be@' + 'd' * 40, st['aqa']['done'])
         self.assertEqual(st['aqa_pending'], [])
 
     def test_given_the_create_returns_409_then_no_other_zone_is_tried_and_the_run_is_recorded(self):
@@ -626,7 +626,7 @@ class AqaIdempotentCreate(unittest.TestCase):
             def wait_op(self, op, z, t): return op
         st = fresh_state(); self._run(G(), st)
         self.assertEqual(len(posts), 1)
-        self.assertIn('so360-forms-be@' + 'd' * 40 + '@' + 'f' * 40, st['aqa']['done'])
+        self.assertIn('so360-forms-be@' + 'd' * 40, st['aqa']['done'])
 
     def test_given_ci_jobs_waiting_then_a_big_aqa_run_still_gets_the_small_vm(self):
         self.assertEqual(A.sizing(30, ci_waiting=5), ('e2-standard-2', None))

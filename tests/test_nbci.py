@@ -792,12 +792,23 @@ class Aqa(unittest.TestCase):
         import nbci_aqa as A
         self.assertEqual(A.dedupe_key('r', 's'), 'r@s')
 
-    def test_given_pending_events_then_only_those_not_done_for_this_kit_survive(self):
+    def test_given_a_kit_change_then_only_non_green_or_backfilled_repos_re_replay(self):
         import nbci_aqa as A
         ev = {'repo': 'r', 'run': {'head_sha': 's1'}}
-        done = {'r@s1@kit1': 1}
-        self.assertEqual(A.merge_pending([ev, ev], [], done, 'kit1'), [])
-        self.assertEqual(A.merge_pending([ev, ev], [], done, 'kit2'), [ev])
+        last = {'r': 'failed (exit 1)', 'g': 'pass'}
+        self.assertEqual(A.kit_for(ev, last, 'kit2'), 'kit2')                       # last replay red -> new kit allows a re-replay
+        self.assertEqual(A.kit_for({'repo': 'g'}, last, 'kit2'), '')                # last replay green -> legacy key, no re-run
+        self.assertEqual(A.kit_for({'repo': 'new'}, last, 'kit2'), '')              # never tracked -> legacy key, no re-run
+        self.assertEqual(A.kit_for({'repo': 'g', 'backfill': True}, last, 'kit2'), 'kit2')   # manual backfill always re-runs once per kit
+        self.assertEqual(A.kit_for(ev, last, ''), '')                               # kit lookup failed -> legacy
+
+    def test_given_pending_events_then_merge_pending_uses_the_per_repo_kit_key(self):
+        import nbci_aqa as A
+        red, green = {'repo': 'r', 'run': {'head_sha': 's1'}}, {'repo': 'g', 'run': {'head_sha': 's2'}}
+        last = {'r': 'failed (exit 1)', 'g': 'pass'}
+        done = {'r@s1@kit1': 1, 'g@s2': 1}
+        self.assertEqual(A.merge_pending([red, green], [], done, 'kit1', last), [])
+        self.assertEqual(A.merge_pending([red, green, red], [], done, 'kit2', last), [red])   # red re-replays once on the new kit; green stays done
 
     def test_given_a_successful_develop_deploy_then_the_env_is_dev(self):
         import nbci_aqa as A
