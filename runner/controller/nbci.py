@@ -578,6 +578,7 @@ def aqa_trigger(gh, gcp, st, now, today, failures, vm_room=True, ci_waiting=0):
     later = []
     try:
         if not pending or not cfg.get('enabled'):
+            later = pending                    # held, not dropped (re-queued env_unhealthy events included)
             return
         if not cfg.get('contract_ready') or not vm_room:
             later = pending
@@ -630,6 +631,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         if not ok:
             log('aqa skip', key, why)
             if why == 'daily cap': alert_once(st, now, 'AQA daily cap reached (%s)' % cfg.get('daily_cap', 8))
+            if why == 'daily cap' and ev.get('retries'): later.append(ev)      # an env_unhealthy re-queue is never lost to the cap
             continue
         try:
             why_gate = A.gate_blocks(gh('repos/%s/%s/commits/%s/check-runs?per_page=100' % (ORG, repo, run['head_sha']))['check_runs'])
@@ -665,7 +667,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         if live is None:
             try: existing = aqa_instances(gcp); live = sum(1 for s in existing.values() if s != 'TERMINATED')
             except Exception as e: existing, live = {}, 0; log('aqa live count', str(e)[:100])
-        name = A.vm_name(env, run['head_sha'])
+        name = A.vm_name(env, run['head_sha'], ev.get('retries', 0) + 1)       # a re-queue never collides with the previous attempt's (possibly TERMINATED) VM
         if name in existing:            # already created (a restart lost the record, or the webhook + 10-min reconcile raced): never a 2nd VM
             log('aqa exists', name, key, existing[name]); A.record(ast, key, today, now); continue
         if live >= L.aqa_max_live(cfg.get('max_live', 3), ci_waiting):
@@ -796,6 +798,8 @@ def aqa_results(gcp, st, now, gh=None):
             res = gcp.storage_json(b, path + '/result.json')
         except Exception as e:
             res = None if ' 404 ' in str(e) else {'_err': str(e)[:80]}
+        if isinstance(res, dict) and res.get('at') and L.ts(res['at']) < r['created'] - 5:
+            res = None                                       # result.json of the PREVIOUS attempt (same evidence path): this VM has not finished
         what = L.aqa_outcome(res, now - r['gone'])
         if what == 'wait':
             continue

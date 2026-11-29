@@ -292,6 +292,18 @@ class AqaResults(unittest.TestCase):
         self.assertIn('AQA env_unhealthy after 3 re-queue(s)', st['pulse']['q'][0]['text'])
         self.assertIn(key, st['aqa']['done'])
 
+    def test_given_the_requeued_vm_has_not_written_its_result_then_the_old_exit_5_result_is_not_read_again(self):
+        st, key, g = self._unhealthy_run(retries=1)
+        st['aqa_runs']['aqa-dev-3']['created'] = NOW
+
+        class Old(g.__class__):
+            def storage_json(self, b, n): return {'exit': 5, 'state': 'env_unhealthy', 'at': iso(NOW - 3600)}
+        nbci.aqa_results(Old(), st, NOW)
+        self.assertIn('aqa-dev-3', st['aqa_runs']); self.assertEqual(st.get('aqa_pending', []), [])
+
+    def test_given_a_requeued_event_then_the_vm_name_differs_from_the_first_attempt(self):
+        self.assertNotEqual(A.vm_name('dev', 'd' * 40, 1), A.vm_name('dev', 'd' * 40, 2))
+
     def test_given_a_requeued_event_inside_its_backoff_then_the_trigger_holds_it_and_after_the_backoff_it_proceeds(self):
         key = A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40)
         ev = A.requeue_event({'repo': 'so360-forms-be', 'run': {'id': 1, 'head_branch': 'develop', 'head_sha': 'd' * 40, 'workflow_id': 9}}, 1, NOW + 600)
