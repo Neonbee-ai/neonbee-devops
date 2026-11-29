@@ -253,6 +253,55 @@ class AqaResults(unittest.TestCase):
         nbci.aqa_results(G(), st, NOW)
         self.assertIn('AQA not_tested', st['pulse']['q'][0]['text'])
 
+    def test_given_exit_5_or_state_env_unhealthy_then_the_outcome_is_env_unhealthy_never_failed(self):
+        self.assertEqual(L.aqa_outcome({'exit': 5}, 5), 'env_unhealthy')
+        self.assertEqual(L.aqa_outcome({'exit': 5, 'state': 'env_unhealthy'}, 5), 'env_unhealthy')
+        self.assertEqual(A.requeue_plan(0, NOW), (NOW + 600, 1))
+        self.assertEqual(A.requeue_plan(1, NOW), (NOW + 1200, 2))
+        self.assertEqual(A.requeue_plan(2, NOW), (NOW + 2400, 3))
+        self.assertIsNone(A.requeue_plan(3, NOW))
+
+    def _unhealthy_run(self, retries=0):
+        key = A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40)
+        ev = {'repo': 'so360-forms-be', 'run': {'id': 1, 'head_branch': 'develop', 'head_sha': 'd' * 40, 'workflow_id': 9}}
+        st = fresh_state()
+        st['aqa'] = {'done': {key: NOW - 900}, 'days': {time.strftime('%Y-%m-%d', time.gmtime(NOW)): 3}}
+        st['aqa_runs'] = {'aqa-dev-3': {'repo': 'so360-forms-be', 'sha': 'd' * 40, 'env': 'dev', 'created': NOW, 'tasks': ['3d32de89'],
+                                        'evidence': 'gs://b/replay/dev/' + 'd' * 40, 'key': key, 'retries': retries, 'event': ev}}
+
+        class G:
+            def compute(self, p, m='GET', b=None): return {'items': []}
+            def storage_json(self, b, n): return {'exit': 5, 'state': 'env_unhealthy'}
+        return st, key, G()
+
+    def test_given_an_env_unhealthy_run_then_it_is_requeued_10_min_out_without_an_alert_or_autofix(self):
+        st, key, g = self._unhealthy_run()
+        calls = []
+        nbci.aqa_results(g, st, NOW, gh=lambda *a, **k: calls.append(a))
+        self.assertEqual(st['aqa_runs'], {}); self.assertEqual(calls, [])
+        self.assertEqual(st['pulse']['q'], [])
+        (ev,) = st['aqa_pending']
+        self.assertEqual((ev['retries'], ev['not_before']), (1, NOW + 600))
+        self.assertNotIn(key, st['aqa']['done'])
+        self.assertEqual(st['aqa']['days'][time.strftime('%Y-%m-%d', time.gmtime(NOW))], 2)
+
+    def test_given_the_third_requeue_also_unhealthy_then_one_alert_and_no_fourth_requeue(self):
+        st, key, g = self._unhealthy_run(retries=3)
+        nbci.aqa_results(g, st, NOW)
+        self.assertEqual(st.get('aqa_pending', []), [])
+        self.assertIn('AQA env_unhealthy after 3 re-queue(s)', st['pulse']['q'][0]['text'])
+        self.assertIn(key, st['aqa']['done'])
+
+    def test_given_a_requeued_event_inside_its_backoff_then_the_trigger_holds_it_and_after_the_backoff_it_proceeds(self):
+        key = A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40)
+        ev = A.requeue_event({'repo': 'so360-forms-be', 'run': {'id': 1, 'head_branch': 'develop', 'head_sha': 'd' * 40, 'workflow_id': 9}}, 1, NOW + 600)
+        st, later = fresh_state(), []
+
+        def gh(path, method='GET', body=None, cache=False):
+            raise RuntimeError('held events must not touch GitHub: ' + path)
+        nbci._aqa_events(gh, None, st, NOW, '2026-11-27', [], {'daily_cap': 8, 'dev_branches': ['develop']}, [ev], later, 0, 'f' * 40)
+        self.assertEqual(later, [ev])
+
     def test_given_recent_successful_runs_then_the_reconcile_turns_them_into_trigger_events(self):
         iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))  # noqa: E731
         runs = [{'conclusion': 'success', 'updated_at': iso(NOW - 60), 'repository': {'name': 'so360-forms-fe'}, 'name': 'Deploy', 'head_sha': 'a'},

@@ -51,6 +51,7 @@ Every alert is one comment on Pulse `71b8be5b` starting with `[nbci]`. Deduped p
 | `CI spend today ... (capped)` | `$NB_DAILY_CAP_USD` hit: only deploy VMs start |
 | `budget "nbci project budget": N%` | monthly project budget (INR 6000) 50/90/100 % |
 | `AQA failed (exit N)` / `ended without a result` | the AQA VM's `<evidence>/result.json` says exit != 0, or none 15 min after the VM went; evidence.tgz next to it |
+| `AQA env_unhealthy after N re-queue(s)` | the AQA VM's sentinel found the env unhealthy (exit 5, `state: env_unhealthy`) 4 times. Exit 5 is silent and re-queued with backoff 10/20/40 min (no bug, no autofix, daily cap not consumed); this alert only fires when the backoff is exhausted. Check Core/shell/remoteEntry health (`out/health.jsonl` in evidence.tgz) |
 | `AQA VM ... reaped` | an aqa-* VM outlived `AQA_MAX_S` (2 h) |
 | `controller restarted (ref ...)` | `nbci` started (crash, update, reboot); once per start |
 | `controller updated A -> B` / `update to B FAILED health check: rolled back` | auto-update result; a failed sha is written to `/var/lib/nbci/bad-ref` and not retried |

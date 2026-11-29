@@ -619,6 +619,8 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
     ast = st.setdefault('aqa', {})
     live, existing = None, {}
     for ev in pending:
+        if ev.get('not_before', 0) > now:                 # env_unhealthy re-queue backoff (10/20/40 min): held, not dropped
+            later.append(ev); continue
         repo, run = ev['repo'], ev['run']
         env = A.deploy_env(run, cfg)
         key = A.dedupe_key(repo, run['head_sha'], kit_sha)
@@ -696,7 +698,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
             A.record(ast, key, today, now); save_state(st)      # persisted at once: a restart before the pass ends never re-creates it
             st.setdefault('aqa_runs', {})[name] = {'repo': repo, 'sha': run['head_sha'], 'env': env, 'created': now,
                                                    'evidence': cfg['evidence_template'].format(env=A.aqa_env(env), sha=run['head_sha'], repo=repo),
-                                                   'tasks': ids}
+                                                   'tasks': ids, 'key': key, 'retries': ev.get('retries', 0), 'event': ev}
         else:
             later.append(ev)            # quota/billing/api: retried next pass (2 h window), never silently dropped
             notify(st, 'AQA VM create failed for %s@%s (%s)' % (repo, run['head_sha'][:8], ','.join(sorted({k for _, k in failures})) or 'api'),
@@ -797,6 +799,10 @@ def aqa_results(gcp, st, now, gh=None):
         what = L.aqa_outcome(res, now - r['gone'])
         if what == 'wait':
             continue
+        if what == 'env_unhealthy':
+            what = aqa_requeue(st, r, now)                  # re-queued (None: no alert) or exhausted (alert text)
+            if what is None:
+                log('aqa result', name, 'env_unhealthy: re-queued'); del runs[name]; continue
         if what != 'pass':
             notify(st, 'AQA %s: %s@%s on %s (tasks %s). Evidence: %s/evidence.tgz' % (
                 what, r['repo'], r['sha'][:8], r['env'], ','.join(r.get('tasks') or []) or '-', r['evidence']), key='aqares' + name)
@@ -806,6 +812,19 @@ def aqa_results(gcp, st, now, gh=None):
         del runs[name]
     for name in [n for n, r in runs.items() if now - r['created'] > 6 * 3600]:
         del runs[name]
+
+
+def aqa_requeue(st, r, now):
+    """exit 5 (env_unhealthy): no cases ran, no bug, no autofix. Re-queue the deploy event with backoff 10/20/40 min;
+    returns None when re-queued, or 'env_unhealthy after N re-queues' once the backoff is exhausted (the caller alerts once)."""
+    plan = A.requeue_plan(r.get('retries', 0), now)
+    if not plan or not r.get('event'):
+        return 'env_unhealthy after %d re-queue(s)' % r.get('retries', 0)
+    not_before, n = plan
+    if r.get('key'):
+        A.unrecord(st.setdefault('aqa', {}), r['key'], time.strftime('%Y-%m-%d', time.gmtime(r['created'])))
+    st.setdefault('aqa_pending', []).append(A.requeue_event(r['event'], n, not_before))
+    return None
 
 
 def pulse_refs(gh, st, repo, sha, branch):
