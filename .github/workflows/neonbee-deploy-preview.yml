@@ -376,11 +376,19 @@ jobs:
         run: |
           # Print the gh client + API reachability up front (never the token), so a broken gh on
           # this runner shows in the log instead of as a silent 23-min wait.
-          echo "runner: ${RUNNER_NAME:-?} | gh: $(gh --version 2>&1 | head -1 || echo 'not found')"
+          echo "runner: ${RUNNER_NAME:-?} | gh: $(command -v gh >/dev/null 2>&1 && gh --version | head -1 || echo 'not installed - using curl')"
           deadline=$((SECONDS + 1380)); seen=0; errs=0
           while [ $SECONDS -lt $deadline ]; do
             rc=0
-            row=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '[.check_runs[]|select(.name=="gate / Gate" or .name=="Gate")]|sort_by(.id)|last|"\(.status) \(.conclusion // "")"' 2>"$RUNNER_TEMP/gate-ok.err") || rc=$?
+            if command -v gh >/dev/null 2>&1; then
+              row=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '[.check_runs[]|select(.name=="gate / Gate" or .name=="Gate")]|sort_by(.id)|last|"\(.status) \(.conclusion // "")"' 2>"$RUNNER_TEMP/gate-ok.err") || rc=$?
+            else
+              # Some runners (nbci-legacy-*) have no gh: an empty reply used to read as "no PR Gate"
+              # and deploy unchecked. Same query over curl + python3 instead.
+              row=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                      "https://api.github.com/repos/$REPO/commits/$SHA/check-runs?per_page=100" 2>"$RUNNER_TEMP/gate-ok.err" \
+                    | python3 -c 'import json,sys; r=sorted([c for c in json.load(sys.stdin)["check_runs"] if c["name"] in ("gate / Gate","Gate")],key=lambda c:c["id"]); print("%s %s" % (r[-1]["status"], r[-1]["conclusion"] or "") if r else "null ")' 2>>"$RUNNER_TEMP/gate-ok.err") || rc=$?
+            fi
             if [ $rc -ne 0 ]; then
               # A failing gh call used to be swallowed (|| true) and its error body fell into the
               # "still running" branch, so the job waited the full 23 min. Show it and fail fast.
