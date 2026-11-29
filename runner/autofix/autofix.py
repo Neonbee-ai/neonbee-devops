@@ -45,12 +45,23 @@ def attempts_of(prs, key):
 
 
 def bug_ids(subtasks_text):
-    """get_subtasks text -> {normalised case title: bug id} for open [AQA] bugs ('[status] · id · [AQA] title aqa:key · ...')."""
-    out = {}
-    for line in (subtasks_text or '').splitlines():
-        m = re.match(r'\[(\w+)\]\s*·\s*([0-9a-f]{8})\s*·\s*\[AQA\]\s*(.+?)\s+aqa:[0-9a-f]{6,}', line.strip())
-        if m and m.group(1) not in ('done', 'cancelled'):
-            out[norm(m.group(3))] = m.group(2)
+    """get_subtasks output -> {normalised case title: bug id} for open [AQA] bugs. Accepts the text list
+    ('[status] · id · [AQA] title aqa:key · ...', any separator) or JSON ([{id,title,status}] or {tasks|subtasks:[...]})."""
+    out, rows = {}, []
+    try:
+        j = json.loads(subtasks_text)
+        rows = j if isinstance(j, list) else (j.get('tasks') or j.get('subtasks') or j.get('items') or [])
+        rows = [(str(r.get('status') or ''), str(r.get('id') or '')[:8], str(r.get('title') or '')) for r in rows if isinstance(r, dict)]
+    except (ValueError, TypeError, AttributeError):
+        for line in (subtasks_text or '').splitlines():
+            m = re.search(r'\b([0-9a-f]{8})(?:-[0-9a-f-]{27})?\b.*?(\[AQA\].*)$', line)
+            st = re.search(r'\[(\w+)\]', line)
+            if m:
+                rows.append((st.group(1) if st else '', m.group(1), m.group(2)))
+    for status, tid, title in rows:
+        m = re.match(r'\[AQA\]\s*(.+?)\s+aqa:[0-9a-f]{6,}', title)
+        if m and status.lower() not in ('done', 'cancelled', 'closed'):
+            out[norm(m.group(1))] = tid
     return out
 
 
@@ -162,7 +173,9 @@ def cmd_plan(src, dst):
             m = re.search(r'^Tags:\s*(.+)$', t, re.M); tags[s] = [x.strip() for x in m.group(1).split(',')] if m else []
             if re.search(r'^Priority:\s*Critical', t, re.M | re.I) or re.search(r'Priority:\s*Critical', t):
                 tags[s].append('critical')
-            bugs.update(bug_ids(p.call('get_subtasks', {'parent_task_id': s, 'limit': 200, 'max_chars': 20000})))
+            raw = p.call('get_subtasks', {'parent_task_id': s, 'limit': 200, 'max_chars': 20000})
+            found = bug_ids(raw); bugs.update(found)
+            print('pulse %s: %d open AQA bugs mapped%s' % (s, len(found), '' if found else '; raw head: ' + re.sub(r'\s+', ' ', raw[:160])))
         except Exception as e:
             print('pulse read %s failed: %s' % (s, str(e)[:120]))
     repo = payload.get('repo') or ''

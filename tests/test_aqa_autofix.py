@@ -120,6 +120,12 @@ class Plan(unittest.TestCase):
                '[done] · 11111111 · [AQA] Old one aqa:aaaaaaaaaa · High\n[in_progress] · 22222222 · Not an AQA bug')
         self.assertEqual(F.bug_ids(txt), {F.norm(BUG['title']): '8596b7ba'})
 
+    def test_given_json_or_dash_list_subtasks_then_bugs_still_map(self):
+        j = json.dumps([{'id': '8596b7ba-0000-0000-0000-000000000000', 'title': '[AQA] ' + BUG['title'] + ' aqa:feec48c63d', 'status': 'not_started'},
+                        {'id': '11111111', 'title': '[AQA] x aqa:aaaaaaaaaa', 'status': 'done'}])
+        self.assertEqual(F.bug_ids(j), {F.norm(BUG['title']): '8596b7ba'})
+        self.assertEqual(F.bug_ids('- [ready] 8596b7ba-0000-0000-0000-000000000000 — [AQA] %s aqa:feec48c63d (High)' % BUG['title']), {F.norm(BUG['title']): '8596b7ba'})
+
     def test_given_haiku_answers_then_unknown_rows_move_but_never_to_product(self):
         p = {'kit': [], 'human': [], 'unknown': [{'title': 'a'}, {'title': 'b'}, {'title': 'c'}]}
         F.apply_haiku(p, {'a': 'spec', 'b': 'product'})
