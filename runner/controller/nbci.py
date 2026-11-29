@@ -537,7 +537,7 @@ def take_backfill(now):
         evs = json.load(open(AQA_BACKFILL)); os.unlink(AQA_BACKFILL)
     except (OSError, ValueError):
         return []
-    return [dict(e, seen=now) for e in evs if isinstance(e, dict) and e.get('repo') and e.get('run')]
+    return [dict(e, seen=now, backfill=True) for e in evs if isinstance(e, dict) and e.get('repo') and e.get('run')]
 
 
 def queue_backfill(gh, args):
@@ -574,7 +574,7 @@ def aqa_trigger(gh, gcp, st, now, today, failures, vm_room=True, ci_waiting=0):
         pending += reconcile_deploys(gh, now)
     try: kit_sha = gh('repos/%s/%s/commits/%s' % (ORG, cfg['qa_repo'], cfg['qa_ref']))['sha']
     except Exception as e: kit_sha = ''; log('aqa kit sha lookup failed', str(e)[:100])
-    pending = A.merge_pending(pending, [], st.get('aqa', {}).get('done', {}), kit_sha)
+    pending = A.merge_pending(pending, [], st.get('aqa', {}).get('done', {}), kit_sha, st.get('aqa', {}).get('last', {}))
     later = []
     try:
         if not pending or not cfg.get('enabled'):
@@ -624,10 +624,10 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
             later.append(ev); continue
         repo, run = ev['repo'], ev['run']
         env = A.deploy_env(run, cfg)
-        key = A.dedupe_key(repo, run['head_sha'], kit_sha)
+        key = A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha))
         if not env:
             continue
-        ok, why = A.may_trigger(ast, key, today, cfg.get('daily_cap', 8))
+        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, cfg.get('daily_cap', 8)))
         if not ok:
             log('aqa skip', key, why)
             if why == 'daily cap': alert_once(st, now, 'AQA daily cap reached (%s)' % cfg.get('daily_cap', 8))
@@ -812,6 +812,7 @@ def aqa_results(gcp, st, now, gh=None):
                 what, r['repo'], r['sha'][:8], r['env'], ','.join(r.get('tasks') or []) or '-', r['evidence']), key='aqares' + name)
             if gh is not None and what.startswith('failed'):
                 autofix_dispatch(gh, gcp, r, res)
+        st.setdefault('aqa', {}).setdefault('last', {})[r['repo']] = what      # kit_for(): only a repo whose last replay was not green re-replays on a kit change
         log('aqa result', name, what)
         del runs[name]
     for name in [n for n, r in runs.items() if now - r['created'] > 6 * 3600]:

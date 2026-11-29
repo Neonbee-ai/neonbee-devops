@@ -100,6 +100,21 @@ def unrecord(state, key, today):
         days[today] -= 1
 
 
+def kit_for(ev, last, kit_sha):
+    """The kit sha that goes into this event's dedupe key. A neonbee-qa change re-replays an already-replayed deploy only when
+    the repo's LAST replay was not green, or the event is a manual backfill; green repos keep the legacy repo@sha key
+    (so one kit merge never re-runs every recent deploy and burns the daily cap)."""
+    if not kit_sha:
+        return ''
+    repo = ev.get('repo')
+    return kit_sha if ev.get('backfill') or (repo in (last or {}) and last[repo] != 'pass') else ''
+
+
+def cap_for(ev, cap):
+    """Daily cap for this event: a manual backfill (a human ran `nbci.py aqa ...`) is exempt; automatic events keep the cap."""
+    return 10 ** 9 if ev.get('backfill') else cap
+
+
 def may_trigger(state, key, today, cap):
     """(ok, reason): one AQA VM per repo+sha ever, and at most `cap` per UTC day."""
     if key in state.get('done', {}):
@@ -186,11 +201,11 @@ def recent_deploy_events(runs, now, window_s=7200):
     return out
 
 
-def merge_pending(pending, extra, done, kit_sha=''):
+def merge_pending(pending, extra, done, kit_sha='', last=None):
     """pending + extra, one event per repo+sha+kit, skipping those that already had their AQA run."""
     seen, out = set(done or {}), []
     for e in list(pending) + list(extra):
-        k = dedupe_key(e['repo'], e['run'].get('head_sha') or '', kit_sha)
+        k = dedupe_key(e['repo'], e['run'].get('head_sha') or '', kit_for(e, last, kit_sha))
         if k in seen:
             continue
         seen.add(k); out.append(e)
