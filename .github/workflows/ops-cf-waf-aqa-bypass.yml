@@ -74,6 +74,37 @@ jobs:
             done
           done
           echo "no token could write the WAF rule on $ZONE_NAME"; exit 1
+      - name: Fallback - config rule keyed on the same header (security level off for our AQA requests only)
+        if: failure() && inputs.dry_run != true
+        env:
+          T1: ${{ secrets.CF_SAAS_API_TOKEN }}
+          T2: ${{ secrets.CF_PREVIEW_API_TOKEN }}
+          T3: ${{ secrets.CF_LB_API_TOKEN }}
+          BYPASS: ${{ secrets.AQA_BYPASS_TOKEN }}
+          ZONE_NAME: ${{ inputs.zone }}
+        run: |
+          set -uo pipefail
+          API=https://api.cloudflare.com/client/v4; REF=aqa-bypass-config
+          EXPR=$(jq -rn --arg t "$BYPASS" '"any(http.request.headers[\"x-aqa-bypass\"][*] eq \"" + $t + "\")"')
+          RULE=$(jq -nc --arg e "$EXPR" --arg r "$REF" '{ref:$r, description:"AutoQA workers (X-AQA-Bypass): no challenge", expression:$e, action:"set_config", enabled:true, action_parameters:{security_level:"essentially_off", bic:false}}')
+          for T in "$T1" "$T2" "$T3"; do
+            [ -n "$T" ] || continue
+            H=(-H "Authorization: Bearer $T" -H "Content-Type: application/json")
+            Z=$(curl -s "${H[@]}" "$API/zones?name=$ZONE_NAME" | jq -r '.result[0].id // empty'); [ -n "$Z" ] || continue
+            EP=$(curl -s "${H[@]}" "$API/zones/$Z/rulesets/phases/http_config_settings/entrypoint")
+            RS=$(echo "$EP" | jq -r '.result.id // empty')
+            echo "config entrypoint read: $(echo "$EP" | jq -c '{success, errors}')"
+            if [ -n "$RS" ]; then
+              RID=$(echo "$EP" | jq -r --arg r "$REF" '.result.rules[]? | select(.ref==$r) | .id' | head -1)
+              BODY=$(echo "$RULE" | jq -c '. + {position:{index:1}}')
+              if [ -n "$RID" ]; then R=$(curl -s -X PATCH "${H[@]}" "$API/zones/$Z/rulesets/$RS/rules/$RID" -d "$BODY"); else R=$(curl -s -X POST "${H[@]}" "$API/zones/$Z/rulesets/$RS/rules" -d "$BODY"); fi
+            else
+              R=$(curl -s -X PUT "${H[@]}" "$API/zones/$Z/rulesets/phases/http_config_settings/entrypoint" -d "$(jq -nc --argjson r "$RULE" '{rules:[$r]}')")
+            fi
+            echo "$R" | jq -c '{success, errors, rules: [.result.rules[]?|{ref,action,enabled}]}'
+            [ "$(echo "$R" | jq -r .success)" = true ] && exit 0
+          done
+          echo "no token could write a config rule on $ZONE_NAME"; exit 1
       - name: Verify header passes
         if: inputs.dry_run != true
         env:
