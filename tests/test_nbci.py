@@ -760,6 +760,18 @@ class GateSpeed(unittest.TestCase):
 class Aqa(unittest.TestCase):
     CFG = {'deploy_workflows': ['deploy'], 'ignore_workflows': ['teardown', 'rollback']}
 
+    def test_given_a_failed_develop_or_main_deploy_then_it_is_a_red_deploy(self):
+        import nbci_aqa as A
+        self.assertEqual(A.red_deploy_env(self.run_(conclusion='failure'), self.CFG), 'dev')
+        self.assertEqual(A.red_deploy_env(self.run_(branch='main', conclusion='failure'), self.CFG), 'prod')
+
+    def test_given_a_red_preview_a_green_deploy_or_a_failed_non_deploy_then_no_red_alert(self):
+        import nbci_aqa as A
+        self.assertIsNone(A.red_deploy_env(self.run_(branch='feat/x', conclusion='failure'), self.CFG))
+        self.assertIsNone(A.red_deploy_env(self.run_(), self.CFG))
+        self.assertIsNone(A.red_deploy_env(self.run_('PR Gate', conclusion='failure'), self.CFG))
+        self.assertIsNone(A.red_deploy_env(self.run_('Rollback deploy', conclusion='failure'), self.CFG))
+
     def run_(self, name='Deploy', branch='develop', conclusion='success'):
         return {'name': name, 'head_branch': branch, 'conclusion': conclusion, 'event': 'push'}
 
@@ -831,7 +843,7 @@ class Aqa(unittest.TestCase):
     def test_given_the_controller_then_the_trigger_is_held_until_the_contract_is_ready(self):
         with open(os.path.join(os.path.dirname(__file__), '..', 'ci', 'aqa.json')) as f:
             c = json.load(f)
-        self.assertIsInstance(c['contract_ready'], bool)   # false = AQA triggers held for the 2026-11-27 release
+        self.assertIs(c['contract_ready'], True)   # cloud-only CI->AQA->Pulse loop is on (Pulse c37bea05)
         self.assertEqual(c['service_account'], 'aqa-runner@gen-lang-client-0521938031.iam.gserviceaccount.com')
 
     def test_given_a_preview_then_aqa_env_is_dev_with_a_pr_base_host_and_pass_stage_pr_main(self):

@@ -31,6 +31,14 @@ def deploy_env(run, cfg):
     return None
 
 
+def red_deploy_env(run, cfg):
+    """'dev' | 'prod' when a finished workflow_run is a FAILED deploy of develop/main (previews are not alerted), else None."""
+    if run.get('conclusion') != 'failure':
+        return None
+    env = deploy_env(dict(run, conclusion='success'), cfg)
+    return env if env in ('dev', 'prod') else None
+
+
 def pulse_ids(messages):
     """Pulse task ids from `Pulse: <id>[, <id>]` commit trailers (`Pulse: none` and junk are ignored), de-duplicated in order."""
     out = []

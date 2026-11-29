@@ -7,8 +7,9 @@ conflicts, red or pending checks. Up to `cap` PRs merge per tick in parallel, at
 in the same repo would race the first one's new develop head), Shell (so360-shell-fe) first.
 
 Promote (switch nbci-promote-main, default off): develop head D of a repo goes to main only when AutoQA on Dev
-recorded result.json "passed" for exactly D (gs://.../replay/dev/<D>/result.json). not_tested, failed, missing
-or a result of another sha never promote. After the main merge the Live AutoQA result for the main sha must pass,
+recorded a fully green result.json for exactly D (gs://.../replay/dev/<D>/result.json; see aqa_verdict_why: cases > 0,
+zero fail/infra/spec-error/quarantined/missing_spec/blocked_by_cf, exit 3/4 never green), the Pulse project has 0 open
+P0/P1 tasks, and the develop->main PR checks are all green. not_tested, failed, missing or another sha never promote. After the main merge the Live AutoQA result for the main sha must pass,
 else one alert (nbci_alert -> Pulse alert task + Teams). Pure decisions are module functions; I/O goes through the
 `GH` / `Store` objects so tests inject fakes."""
 import json, os, re, subprocess, sys, time
@@ -103,19 +104,78 @@ def pick(items, cap):
     return out
 
 
-def aqa_verdict(res, sha):
-    """'passed' | 'not_tested' | 'failed' | 'missing' | 'stale' for a result.json read for `sha`."""
+COUNT_KEYS = ('cases', 'pass', 'flaky', 'fail', 'bug', 'infra', 'spec_error', 'quarantined', 'missing_spec', 'blocked_by_cf')
+MUST_BE_ZERO = ('fail', 'bug', 'infra', 'spec_error', 'quarantined', 'missing_spec', 'blocked_by_cf')
+
+
+def aqa_verdict_why(res, sha):
+    """(verdict, reason). verdict: 'passed' | 'not_tested' | 'failed' | 'missing' | 'stale'.
+    Strict (Cloud-only loop): green ONLY when exit 0, state pass, cases > 0 and zero fail/bug/infra/spec-error/quarantined/
+    missing_spec/blocked_by_cf. Exit 3 (Pulse writes spooled) and 4 (not tested) are never green. A result without the
+    per-state counts (an older replay) is never green either: a pass nobody can verify does not promote."""
     if not isinstance(res, dict) or not res:
-        return 'missing'
+        return 'missing', 'no result.json'
     if res.get('sha') and res['sha'] != sha:
-        return 'stale'
+        return 'stale', 'result is for another sha'
     try: code = int(res['exit']) if 'exit' in res else None
     except (TypeError, ValueError): code = -1
     if res.get('state') == 'not_tested' or code == 4:
-        return 'not_tested'
-    if code == 0 or (code is None and res.get('state') in ('passed', 'pass')):
-        return 'passed'
-    return 'failed'
+        return 'not_tested', 'not tested (exit 4 / state not_tested)'
+    if code is None and res.get('state') in ('passed', 'pass'):
+        code = 0
+    if code != 0:
+        return 'failed', 'exit %s' % res.get('exit')              # includes 3: Pulse writes still spooled
+    if res.get('state') not in ('pass', 'passed'):
+        return 'failed', 'state %s' % res.get('state')
+    for k in COUNT_KEYS:
+        if not isinstance(res.get(k), int) or isinstance(res.get(k), bool):
+            return 'failed', 'result has no %s count' % k
+    if res['cases'] <= 0:
+        return 'not_tested', '0 cases executed'
+    bad = ['%s=%s' % (k, res[k]) for k in MUST_BE_ZERO if res[k]]
+    return ('failed', ', '.join(bad)) if bad else ('passed', '%d cases' % res['cases'])
+
+
+def aqa_verdict(res, sha):
+    return aqa_verdict_why(res, sha)[0]
+
+
+def is_open_p01(status, priority, tags):
+    """An open (not done) task counts as P0/P1 when tagged P0/P1 or its priority is Critical/Urgent/P0/P1."""
+    if (status or '').lower() in ('done', 'released'):
+        return False
+    t = {x.strip().lower() for x in (tags or '').split(',')}
+    return bool(t & {'p0', 'p1'}) or (priority or '').strip().lower() in ('critical', 'urgent', 'p0', 'p1')
+
+
+P01_LINE = re.compile(r'^\[(?P<status>[a-z_]+)\]\s*·\s*(?P<id>[0-9a-f]{8})\s*·.*·\s*(?P<prio>[A-Za-z0-9]+)(?:\s*·\s*tags:(?P<tags>\S*))?\s*$')
+P01_STATUSES = ('not_started', 'ready', 'in_progress', 'in_review')
+P01_DAYS, P01_PAGES = 30, 15
+
+
+def count_open_p01(call, project='f0df5df0', now=None):
+    """Open P0/P1 tasks of the Pulse project updated in the last P01_DAYS days: (count, ids). `call(tool, args)` returns
+    text. Raises when a status has more than P01_PAGES x 200 tasks in the window or Pulse fails: the caller fails closed."""
+    since = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime((now or time.time()) - P01_DAYS * 86400))
+    ids = []
+    for status in P01_STATUSES:
+        cursor = None
+        for _ in range(P01_PAGES + 1):
+            args = {'project_id': project, 'status': status, 'limit': 200, 'updated_after': since, 'max_chars': 20000,
+                    'fields': ['status', 'id', 'title', 'priority', 'tags']}
+            if cursor: args['cursor'] = cursor
+            text = call('list_my_tasks', args)
+            for line in text.splitlines():
+                m = P01_LINE.match(line.strip())
+                if m and is_open_p01(m.group('status'), m.group('prio'), m.group('tags')):
+                    ids.append(m.group('id'))
+            nxt = re.search(r'next_cursor=(\S+?)\]?\s*(?:\u2014|-|$)', text)
+            if not nxt:
+                break
+            cursor = nxt.group(1)
+        else:
+            raise RuntimeError('more than %d pages of %s tasks' % (P01_PAGES, status))
+    return len(ids), ids
 
 
 def promote_gate(dev_verdict):
@@ -198,8 +258,14 @@ class GH:
 
 class Store:
     """AQA results (GCS), alerts and the small state file."""
-    def __init__(self, gcp, home, bucket_tpl, alert):
-        self.gcp, self.home, self.tpl, self._alert = gcp, home, bucket_tpl, alert
+    def __init__(self, gcp, home, bucket_tpl, alert, pulse=None):
+        self.gcp, self.home, self.tpl, self._alert, self._pulse = gcp, home, bucket_tpl, alert, pulse
+
+    def open_p01(self):
+        """(count, ids) of open P0/P1 Pulse tasks; raises when Pulse cannot be read (promotion then holds)."""
+        if not self._pulse:
+            raise RuntimeError('no Pulse client')
+        return count_open_p01(self._pulse().call)
 
     def aqa_result(self, env, sha):
         b, _, path = (self.tpl.format(env=env, sha=sha, repo='')[5:]).partition('/')
@@ -258,7 +324,7 @@ def train_tick(gh, cap=10, dry=False):
 def promote_tick(gh, store, now=None, dry=False):
     """Promote every repo whose develop head has a real Dev AQA pass; verify Live for earlier promotions."""
     now = now or time.time()
-    st = store.load(); acts = []
+    st = store.load(); acts = []; p01 = None
     for repo, rec in list(st['promoted'].items()):                     # Live check of earlier promotions
         if rec.get('done'):
             continue
@@ -280,9 +346,15 @@ def promote_tick(gh, store, now=None, dry=False):
                 log('promote skip', repo, 'migration/sql in develop..main'); continue
             if st['promoted'].get(repo, {}).get('dev_sha') == head:
                 continue
-            ok, why = promote_gate(aqa_verdict(store.aqa_result('dev', head), head))
+            v, v_why = aqa_verdict_why(store.aqa_result('dev', head), head)
+            ok, why = promote_gate(v)
             if not ok:
-                log('promote hold', repo, why); continue
+                log('promote hold', repo, why, v_why); continue
+            if p01 is None:                                            # once per tick, only when a repo is otherwise ready
+                try: p01 = store.open_p01()
+                except Exception as e: p01 = (-1, [str(e)[:80]])
+            if p01[0] != 0:
+                log('promote hold', repo, 'open P0/P1 in Pulse: %s' % ('unreadable (%s)' % p01[1][0] if p01[0] < 0 else '%d (%s)' % (p01[0], ','.join(p01[1][:5])))); continue
             n = gh.promo_pr(repo)
             if not n:
                 acts.append((repo, 'open PR'))
@@ -313,7 +385,7 @@ def main():
         return 0
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from nbci_io import GCP
-    import nbci_alert
+    import nbci_alert, nb_pulse
     orgs = [o for o in (E('MT_ORGS') or 'Neonbee-ai').split(',') if o]
     gh = GH(orgs, [r for r in (E('MT_REPOS') or '').split(',') if r])
     dry = E('DRY') == '1'
@@ -322,7 +394,8 @@ def main():
     if promote:
         gcp = GCP(E('GCP_PROJECT', 'gen-lang-client-0521938031'))
         store = Store(gcp, E('MT_HOME', '/var/lib/merge-train'), E('MT_EVIDENCE') or 'gs://neonbee-aqa-0521938031/replay/{env}/{sha}',
-                      lambda t: nbci_alert.send(t, gcp, dry))
+                      lambda t: nbci_alert.send(t, gcp, dry),
+                      pulse=lambda: nb_pulse.MCP(E('PULSE_MCP_URL') or 'https://pulse.moonhive.in/mcp', gcp.secret('nbci-pulse-token').strip()))
         for a in promote_tick(gh, store, dry=dry):
             log('promote', *a)
     return 0
