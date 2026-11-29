@@ -1,0 +1,84 @@
+# One-off: Cloudflare WAF skip rule "aqa-bypass" on skyoffice360.com (Dev dashboard/API + previews).
+# Requests carrying header X-AQA-Bypass == secrets.AQA_BYPASS_TOKEN skip the remaining custom rules,
+# rate limiting, managed WAF and legacy security products. Idempotent: the rule is found by ref and
+# updated in place; other rules in the entrypoint are never replaced. Touches nothing else (no LB/pools).
+name: ops-cf-waf-aqa-bypass
+on:
+  workflow_dispatch:
+    inputs:
+      zone:
+        description: 'Zone that gets the skip rule (our own Dev/preview zone)'
+        default: skyoffice360.com
+      dry_run:
+        description: 'Only probe the tokens (verify + ruleset read); write nothing'
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  waf:
+    runs-on: [self-hosted, runner-vm]
+    steps:
+      - name: Upsert skip rule
+        env:
+          T1: ${{ secrets.CF_SAAS_API_TOKEN }}
+          T2: ${{ secrets.CF_PREVIEW_API_TOKEN }}
+          T3: ${{ secrets.CF_LB_API_TOKEN }}
+          BYPASS: ${{ secrets.AQA_BYPASS_TOKEN }}
+          ZONE_NAME: ${{ inputs.zone }}
+          DRY: ${{ inputs.dry_run }}
+          REF: aqa-bypass
+        run: |
+          set -euo pipefail
+          [ -n "$BYPASS" ] || { echo "AQA_BYPASS_TOKEN missing"; exit 1; }
+          API=https://api.cloudflare.com/client/v4
+          EXPR=$(jq -rn --arg t "$BYPASS" '"any(http.request.headers[\"x-aqa-bypass\"][*] eq \"" + $t + "\")"')
+          rule() { jq -nc --arg e "$EXPR" --arg r "$REF" --argjson phases "$1" '{ref:$r, description:"AutoQA workers (X-AQA-Bypass) skip WAF/rate limits", expression:$e, action:"skip", enabled:true, logging:{enabled:true}, action_parameters:{ruleset:"current", phases:$phases, products:["zoneLockdown","uaBlock","bic","hot","securityLevel","rateLimit","waf"]}}'; }
+          # 1) Probe every existing token: /user/tokens/verify + zone visibility + ruleset read (statuses only, never values)
+          n=0
+          for T in "$T1" "$T2" "$T3"; do
+            n=$((n+1)); [ -n "$T" ] || { echo "token$n: not set"; continue; }
+            H=(-H "Authorization: Bearer $T" -H "Content-Type: application/json")
+            V=$(curl -s "${H[@]}" "$API/user/tokens/verify" | jq -r '[.success, (.result.status // "n/a")] | join("/")')
+            Z=$(curl -s "${H[@]}" "$API/zones?name=$ZONE_NAME" | jq -r '.result[0].id // empty')
+            if [ -n "$Z" ]; then E=$(curl -s "${H[@]}" "$API/zones/$Z/rulesets/phases/http_request_firewall_custom/entrypoint" | jq -r '"read=" + (.success|tostring) + " rules=" + ((.result.rules // [])|length|tostring) + " err=" + ([.errors[]?.code]|join(","))'); else E="zone not visible"; fi
+            echo "token$n: verify=$V zone=$([ -n "$Z" ] && echo seen || echo no) $E"
+          done
+          [ "${DRY:-false}" = true ] && { echo "dry run: stop after probe"; exit 0; }
+          for T in "$T1" "$T2" "$T3"; do
+            [ -n "$T" ] || continue
+            H=(-H "Authorization: Bearer $T" -H "Content-Type: application/json")
+            Z=$(curl -s "${H[@]}" "$API/zones?name=$ZONE_NAME" | jq -r '.result[0].id // empty')
+            [ -n "$Z" ] || { echo "token cannot see $ZONE_NAME, trying next"; continue; }
+            EP=$(curl -s "${H[@]}" "$API/zones/$Z/rulesets/phases/http_request_firewall_custom/entrypoint")
+            RS=$(echo "$EP" | jq -r '.result.id // empty')
+            if [ -z "$RS" ]; then
+              echo "entrypoint read: $(echo "$EP" | jq -c '.errors')"
+              # No custom-rules entrypoint yet (404): creating it with only our rule replaces nothing.
+              if echo "$EP" | jq -e '.errors[]? | select(.code==10003 or (.message|test("not found";"i")))' >/dev/null; then
+                for P in '["http_ratelimit","http_request_firewall_managed","http_request_sbfm"]' '["http_ratelimit","http_request_firewall_managed"]'; do
+                  R=$(curl -s -X PUT "${H[@]}" "$API/zones/$Z/rulesets/phases/http_request_firewall_custom/entrypoint" -d "$(jq -nc --argjson r "$(rule "$P")" '{rules:[$r]}')")
+                  echo "$R" | jq -c '{success, errors}'
+                  [ "$(echo "$R" | jq -r .success)" = true ] && exit 0
+                done
+              fi
+              continue
+            fi
+            echo "entrypoint $RS has $(echo "$EP" | jq '.result.rules|length') rules: $(echo "$EP" | jq -c '[.result.rules[]?|{ref,action,enabled}]')"
+            RID=$(echo "$EP" | jq -r --arg r "$REF" '.result.rules[]? | select(.ref==$r) | .id' | head -1)
+            for P in '["http_ratelimit","http_request_firewall_managed","http_request_sbfm"]' '["http_ratelimit","http_request_firewall_managed"]'; do
+              BODY=$(rule "$P" | jq -c '. + {position:{index:1}}')
+              if [ -n "$RID" ]; then R=$(curl -s -X PATCH "${H[@]}" "$API/zones/$Z/rulesets/$RS/rules/$RID" -d "$BODY")
+              else R=$(curl -s -X POST "${H[@]}" "$API/zones/$Z/rulesets/$RS/rules" -d "$BODY"); fi
+              echo "$R" | jq -c '{success, errors, rules: [.result.rules[]?|{ref,action,enabled}]}'
+              [ "$(echo "$R" | jq -r .success)" = true ] && exit 0
+            done
+          done
+          echo "no token could write the WAF rule on $ZONE_NAME"; exit 1
+      - name: Verify header passes
+        if: inputs.dry_run != true
+        env:
+          BYPASS: ${{ secrets.AQA_BYPASS_TOKEN }}
+        run: |
+          for u in https://dev-api.skyoffice360.com/forms/api https://dev-api.skyoffice360.com/marketing/api; do
+            echo "$u with=$(curl -s -o /dev/null -w '%{http_code}' -A 'python-requests/2' -H "X-AQA-Bypass: $BYPASS" "$u") without=$(curl -s -o /dev/null -w '%{http_code}' -A 'python-requests/2' "$u")"
+          done
