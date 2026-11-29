@@ -19,6 +19,8 @@ jobs:
     runs-on: [self-hosted, runner-vm]
     steps:
       - name: Upsert skip rule
+        id: waf
+        continue-on-error: true
         env:
           T1: ${{ secrets.CF_SAAS_API_TOKEN }}
           T2: ${{ secrets.CF_PREVIEW_API_TOKEN }}
@@ -75,7 +77,8 @@ jobs:
           done
           echo "no token could write the WAF rule on $ZONE_NAME"; exit 1
       - name: Fallback - config rule keyed on the same header (security level off for our AQA requests only)
-        if: failure() && inputs.dry_run != true
+        id: cfg
+        if: steps.waf.outcome == 'failure' && inputs.dry_run != true
         env:
           T1: ${{ secrets.CF_SAAS_API_TOKEN }}
           T2: ${{ secrets.CF_PREVIEW_API_TOKEN }}
