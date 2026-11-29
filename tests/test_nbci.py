@@ -775,6 +775,30 @@ class Aqa(unittest.TestCase):
     def run_(self, name='Deploy', branch='develop', conclusion='success'):
         return {'name': name, 'head_branch': branch, 'conclusion': conclusion, 'event': 'push'}
 
+    def test_given_the_same_deploy_and_a_new_kit_sha_then_a_second_replay_is_allowed_once(self):
+        import nbci_aqa as A
+        st = {}
+        k1 = A.dedupe_key('r', 's1', 'kit1')
+        self.assertEqual(A.may_trigger(st, k1, '2026-11-29', 40), (True, ''))
+        A.record(st, k1, '2026-11-29', 1000)
+        self.assertEqual(A.may_trigger(st, k1, '2026-11-29', 40), (False, 'duplicate'))
+        k2 = A.dedupe_key('r', 's1', 'kit2')
+        self.assertNotEqual(k1, k2)
+        self.assertEqual(A.may_trigger(st, k2, '2026-11-29', 40), (True, ''))
+        A.record(st, k2, '2026-11-29', 1001)
+        self.assertEqual(A.may_trigger(st, k2, '2026-11-29', 40), (False, 'duplicate'))
+
+    def test_given_no_kit_sha_then_the_key_is_the_legacy_repo_sha(self):
+        import nbci_aqa as A
+        self.assertEqual(A.dedupe_key('r', 's'), 'r@s')
+
+    def test_given_pending_events_then_only_those_not_done_for_this_kit_survive(self):
+        import nbci_aqa as A
+        ev = {'repo': 'r', 'run': {'head_sha': 's1'}}
+        done = {'r@s1@kit1': 1}
+        self.assertEqual(A.merge_pending([ev, ev], [], done, 'kit1'), [])
+        self.assertEqual(A.merge_pending([ev, ev], [], done, 'kit2'), [ev])
+
     def test_given_a_successful_develop_deploy_then_the_env_is_dev(self):
         import nbci_aqa as A
         self.assertEqual(A.deploy_env(self.run_(), self.CFG), 'dev')

@@ -73,8 +73,10 @@ def gs_split(uri):
     return b, o
 
 
-def dedupe_key(repo, sha):
-    return '%s@%s' % (repo, sha)
+def dedupe_key(repo, sha, kit_sha=''):
+    """repo@sha@kit_sha: a neonbee-qa change (new kit sha) allows ONE fresh replay of an already-replayed deploy.
+    Without a kit sha (lookup failed) it is the legacy repo@sha."""
+    return '%s@%s@%s' % (repo, sha, kit_sha) if kit_sha else '%s@%s' % (repo, sha)
 
 
 def may_trigger(state, key, today, cap):
@@ -163,11 +165,11 @@ def recent_deploy_events(runs, now, window_s=7200):
     return out
 
 
-def merge_pending(pending, extra, done):
-    """pending + extra, one event per repo+sha, skipping repo+shas that already had their AQA run."""
+def merge_pending(pending, extra, done, kit_sha=''):
+    """pending + extra, one event per repo+sha+kit, skipping those that already had their AQA run."""
     seen, out = set(done or {}), []
     for e in list(pending) + list(extra):
-        k = dedupe_key(e['repo'], e['run'].get('head_sha') or '')
+        k = dedupe_key(e['repo'], e['run'].get('head_sha') or '', kit_sha)
         if k in seen:
             continue
         seen.add(k); out.append(e)
