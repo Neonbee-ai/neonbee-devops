@@ -79,6 +79,27 @@ def dedupe_key(repo, sha, kit_sha=''):
     return '%s@%s@%s' % (repo, sha, kit_sha) if kit_sha else '%s@%s' % (repo, sha)
 
 
+REQUEUE_BACKOFF_MIN = (10, 20, 40)    # env_unhealthy (exit 5): re-queue after 10, 20, 40 min, then one alert
+
+
+def requeue_plan(retries, now, backoff=REQUEUE_BACKOFF_MIN):
+    """(not_before, retries+1) for the next re-queue of an env_unhealthy deploy, or None when the backoff is exhausted."""
+    return None if retries >= len(backoff) else (now + backoff[retries] * 60, retries + 1)
+
+
+def requeue_event(ev, retries, not_before):
+    """The original deploy event, held until not_before; carries the retry count so the next exit 5 backs off further."""
+    return dict(ev, retries=retries, not_before=not_before)
+
+
+def unrecord(state, key, today):
+    """Undo record(): the deploy may trigger again and the attempt does not consume the daily cap."""
+    state.get('done', {}).pop(key, None)
+    days = state.get('days', {})
+    if days.get(today, 0) > 0:
+        days[today] -= 1
+
+
 def may_trigger(state, key, today, cap):
     """(ok, reason): one AQA VM per repo+sha ever, and at most `cap` per UTC day."""
     if key in state.get('done', {}):
