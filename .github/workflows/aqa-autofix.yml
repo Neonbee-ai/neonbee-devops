@@ -121,7 +121,7 @@ jobs:
             --allowedTools "Read" "Grep" "Glob" "Edit(comb-beeline/e2e/**)" "Edit(aqa/**)" "Edit(engine/secret-names.txt)" "Write(comb-beeline/e2e/**)" "Write(aqa/**)" "Write($RESULT_FILE)" "Bash(node --test:*)" "Bash(git diff:*)" "Bash(git status:*)" \
             --disallowedTools "Bash(git push:*)" "Bash(git commit:*)" "Bash(gh:*)" "Bash(curl:*)" "WebFetch" "WebSearch" \
             > "$RUNNER_TEMP/af/kit-run.json" || true
-          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('kit agent cost_usd', d.get('total_cost_usd'), 'turns', d.get('num_turns'), 'subtype', d.get('subtype'))" "$RUNNER_TEMP/af/kit-run.json" || true
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('kit agent cost_usd', d.get('total_cost_usd'), 'turns', d.get('num_turns'), 'subtype', d.get('subtype'), 'is_error', d.get('is_error')); print('result head:', str(d.get('result'))[:400])" "$RUNNER_TEMP/af/kit-run.json" || head -c 600 "$RUNNER_TEMP/af/kit-run.json" || true
       - name: Guard + PR to neonbee-qa
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
@@ -130,7 +130,7 @@ jobs:
         run: |
           bad=$(git status --porcelain | awk '{print $2}' | grep -v -E '^(comb-beeline/e2e/|aqa/|engine/secret-names.txt$)' || true)
           if [ -n "$bad" ]; then echo "::error::kit agent touched files outside the kit: $bad"; exit 1; fi
-          if [ -z "$(git status --porcelain)" ]; then echo "no kit change"; cat "$RUNNER_TEMP/af/kit-result.md" 2>/dev/null | head -60; exit 0; fi
+          if [ -z "$(git status --porcelain)" ]; then echo "no kit change"; head -60 "$RUNNER_TEMP/af/kit-result.md" 2>/dev/null || true; exit 0; fi
           node --test aqa/ 2>&1 | tail -3
           sha=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['sha'][:8])" "$RUNNER_TEMP/af/plan.json")
           br="aqa-autofix/kit-$sha"; git checkout -q -b "$br"
@@ -187,7 +187,7 @@ jobs:
             --allowedTools "Read" "Grep" "Glob" "Edit" "Write" "Bash(npm test:*)" "Bash(npx jest:*)" "Bash(npm run test:*)" "Bash(npx tsc:*)" "Bash(git diff:*)" "Bash(git status:*)" "Bash(git log:*)" \
             --disallowedTools "Bash(git push:*)" "Bash(git commit:*)" "Bash(gh:*)" "Bash(curl:*)" "WebFetch" "WebSearch" \
             > "$RUNNER_TEMP/af/product-run.json" || true
-          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('product agent cost_usd', d.get('total_cost_usd'), 'turns', d.get('num_turns'), 'subtype', d.get('subtype'))" "$RUNNER_TEMP/af/product-run.json" || true
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('product agent cost_usd', d.get('total_cost_usd'), 'turns', d.get('num_turns'), 'subtype', d.get('subtype'), 'is_error', d.get('is_error')); print('result head:', str(d.get('result'))[:400])" "$RUNNER_TEMP/af/product-run.json" || head -c 600 "$RUNNER_TEMP/af/product-run.json" || true
       - name: Guard + DRAFT PR to develop + Pulse
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
@@ -200,7 +200,7 @@ jobs:
           ch=$(git status --porcelain | awk '{print $2}')
           if echo "$ch" | grep -q -E '(^|/)(database/)?migrations?/|\.sql$|^\.github/|(^|/)\.env'; then
             echo "::error::fix touches migrations/SQL/workflows/env: human only"; git checkout -q -- . ; exit 1; fi
-          if [ -z "$ch" ]; then echo "no product change"; cat "$RUNNER_TEMP/af/product-result.md" 2>/dev/null | head -80; exit 0; fi
+          if [ -z "$ch" ]; then echo "no product change"; head -80 "$RUNNER_TEMP/af/product-result.md" 2>/dev/null || true; exit 0; fi
           sha=$(python3 -c "import json,sys; p=json.load(open(sys.argv[1])); print(p['sha'][:8])" "$RUNNER_TEMP/af/plan.json")
           br="aqa-autofix/$sha"; git branch -q -m "$br"
           python3 $A body "$RUNNER_TEMP/af/plan.json" "$REPO" > "$RUNNER_TEMP/af/body.md"
