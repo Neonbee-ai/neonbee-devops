@@ -2,7 +2,7 @@
 A successful deploy workflow_run (Dev = develop, a preview = pr-<branch>, main = prod QA orgs only) buys ONE
 AQA Spot VM. The VM create contract (service account, startup source, flags) lives in ci/aqa.json and the
 trigger stays held until `contract_ready` is true."""
-import re
+import json, re
 
 PULSE_RE = re.compile(r'^\s*Pulse:\s*(.+?)\s*$', re.I | re.M)
 ID_RE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?', re.I)
@@ -184,3 +184,38 @@ def gate_blocks(check_runs):
     if g.get('status') != 'completed':
         return 'gate pending'
     return '' if g.get('conclusion') == 'success' else 'gate %s' % g.get('conclusion')
+
+
+AUTOFIX_STATES = ('bug', 'infra', 'spec_error', 'quarantined', 'missing_spec')
+AUTOFIX_KEEP = ('title', 'verdict', 'reason', 'error', 'url', 'pageText', 'spec', 'src')
+
+
+def summary_from_tgz(data):
+    """out/summary.json from an AQA evidence.tgz (bytes) -> dict, {} when absent. Reads only that member."""
+    import io, tarfile
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as t:
+            m = next((m for m in t.getmembers() if m.isfile() and m.name.lstrip('./') == 'out/summary.json'), None)
+            return json.loads(t.extractfile(m).read()) if m else {}
+    except Exception:
+        return {}
+
+
+def autofix_payload(run, res, summary, max_cases=80, max_bytes=60000):
+    """repository_dispatch client_payload for neonbee-devops aqa-autofix after a red Dev replay, or None.
+    Only Dev (Live runs are never auto-fixed), only when result.json counts a non-pass state. Pure."""
+    if not isinstance(res, dict) or (run or {}).get('env') != 'dev' or not any(int(res.get(k) or 0) for k in AUTOFIX_STATES):
+        return None
+    cases = []
+    for s in (summary or {}).get('summary') or []:
+        for c in s.get('cases') or []:
+            if c.get('verdict') in ('pass', 'flaky'):
+                continue
+            row = {k: (str(c[k])[:300] if isinstance(c[k], str) else c[k]) for k in AUTOFIX_KEEP if c.get(k) is not None}
+            row.setdefault('src', str(s.get('id') or '')[:8])
+            cases.append(row)
+    p = {'repo': run.get('repo', ''), 'sha': run.get('sha', ''), 'env': 'dev', 'evidence': run.get('evidence', ''),
+         'tasks': list(run.get('tasks') or [])[:10], 'cases': cases[:max_cases]}
+    while len(json.dumps(p)) > max_bytes and p['cases']:
+        p['cases'].pop()
+    return p
