@@ -856,10 +856,13 @@ def minutes_warn80(used, cap):
     return cap > 0 and 0.8 * cap <= used < cap
 
 
-def idle_overdue(vm, busy_at, now, idle_s, grace_s=120):
+def idle_overdue(vm, busy_at, now, idle_s, grace_s=120, boot_grace_s=NO_JOB_STARTUP_S):
     """A packed RUNNING VM that has had no busy slot for idle_s + grace_s (since its last busy time, else its
-    creation) and is still there: the delete did not happen."""
+    creation) and is still there: the delete did not happen. Never inside the boot grace (provisioning VMs
+    have no busy slot yet)."""
     if vm.get('status') != 'RUNNING' or vm.get('slots', 1) <= 1:
+        return False
+    if now - vm['created'] < boot_grace_s:
         return False
     since = max(busy_at or 0, 0) or vm['created']
     return now - since >= idle_s + grace_s
