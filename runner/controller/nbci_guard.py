@@ -2,24 +2,26 @@
 """Controller-side churn guard (systemd nbci-guard.service, no laptop needed): every 60 s compares live nbci VMs
 with queued jobs per class. When VMs exceed queued jobs for more than one reconcile window, or more than 8 nbci
 VMs are live, it DELETES the excess idle VMs (with their disks) + a Teams alert and keeps nbci running. Only
-GUARD_MAX_TRIPS trips within GUARD_TRIP_WINDOW_S (default 3 in 30 min) stop nbci (`systemctl stop nbci`) with a
+guard.max_trips trips within guard.trip_window_s (ci/policy.json) stop nbci (`systemctl stop nbci`) with a
 loud alert. Pure decisions: nbci_logic.churn_verdict, excess_idle_vms, trips_exceeded.
-Backstop that runs even while nbci is stopped: a VM with no runner online or busy for GUARD_UNREG_S is deleted
+Backstop that runs even while nbci is stopped: a VM with no runner online or busy for vm.startup_grace_s + vm.unregistered_extra_s is deleted
 (VM + disk) with an alert, so a VM that can never take a job never keeps billing (nbci_logic.unregistered_vms)."""
 import os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import nbci_logic as L  # noqa: E402
+import nbci_policy as P  # noqa: E402
 import nbci  # noqa: E402
 from nbci_io import GCP, GitHub, log  # noqa: E402
 import nbci_alert  # noqa: E402
 
-WINDOW_S = int(os.environ.get('GUARD_WINDOW_S', os.environ.get('RECONCILE_S', '300')))
-CAP = int(os.environ.get('GUARD_MAX_VMS', '8'))
-MAX_TRIPS = int(os.environ.get('GUARD_MAX_TRIPS', '3'))          # stop nbci only after this many trips ...
-TRIP_WINDOW_S = int(os.environ.get('GUARD_TRIP_WINDOW_S', '1800'))  # ... within this window
+# ci/policy.json only (no env override): guard.* and the controller's reconcile window
+WINDOW_S = P.get('poll.reconcile_s')
+CAP = P.get('guard.max_vms')
+MAX_TRIPS = P.get('guard.max_trips')          # stop nbci only after this many trips ...
+TRIP_WINDOW_S = P.get('guard.trip_window_s')  # ... within this window
 LABELS = nbci.LABELS_FILE or os.path.join(nbci.CFG, 'runner-labels.json')
-UNREG_S = max(int(os.environ.get('GUARD_UNREG_S', str(L.UNREGISTERED_S))), L.NO_JOB_STARTUP_S + 60)
+UNREG_S = L.UNREGISTERED_S
 
 
 def class_of(job, classes):

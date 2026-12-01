@@ -84,7 +84,7 @@ class Caps(unittest.TestCase):
             self.assertEqual(c['spot'], c['name'] not in ('deploy', 'legacy-prod'), c['name'])
 
     def test_given_an_aqa_vm_body_then_it_is_spot_with_a_delete_backstop(self):
-        b = A.vm_body({'machine': 'e2-standard-2', 'startup_script': 'x', 'service_account': 'sa'}, 'aqa-x', 'z', [], 'nbci', 5400)
+        b = A.vm_body({'machine': 'e2-standard-2', 'startup_script': 'x', 'service_account': 'sa'}, 'aqa-x', 'z', [], 'nbci')
         self.assertEqual(b['scheduling']['provisioningModel'], 'SPOT')
         self.assertEqual(b['scheduling']['instanceTerminationAction'], 'DELETE')
 
@@ -344,9 +344,9 @@ class AqaResults(unittest.TestCase):
     def test_given_the_contract_then_aqa_disks_are_pd_standard_outside_the_ssd_quota(self):
         with open(os.path.join(os.path.dirname(__file__), '..', 'ci', 'aqa.json')) as f:
             c = json.load(f)
-        b = A.vm_body(c, 'n', 'us-central1-a', [], 'nbci', 5400)
+        b = A.vm_body(c, 'n', 'us-central1-a', [], 'nbci')
         self.assertTrue(b['disks'][0]['initializeParams']['diskType'].endswith('/pd-standard'))
-        self.assertLessEqual(c['max_live'], 4)
+        self.assertLessEqual(json.load(open(os.path.join(os.path.dirname(__file__), '..', 'ci', 'policy.json')))['aqa']['max_live'], 4)
 
     def test_given_the_vm_startup_contract_then_the_relay_and_result_file_are_documented(self):
         self.assertIn('result.json', read('runner', 'controller', 'RUNBOOK.md'))

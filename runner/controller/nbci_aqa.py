@@ -2,7 +2,9 @@
 A successful deploy workflow_run (Dev = develop, a preview = pr-<branch>, main = prod QA orgs only) buys ONE
 AQA Spot VM. The VM create contract (service account, startup source, flags) lives in ci/aqa.json and the
 trigger stays held until `contract_ready` is true."""
-import json, re
+import json, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nbci_policy as P  # noqa: E402
 
 PULSE_RE = re.compile(r'^\s*Pulse:\s*(.+?)\s*$', re.I | re.M)
 ID_RE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?', re.I)
@@ -79,7 +81,7 @@ def dedupe_key(repo, sha, kit_sha=''):
     return '%s@%s@%s' % (repo, sha, kit_sha) if kit_sha else '%s@%s' % (repo, sha)
 
 
-REQUEUE_BACKOFF_MIN = (10, 20, 40)    # env_unhealthy (exit 5): re-queue after 10, 20, 40 min, then one alert
+REQUEUE_BACKOFF_MIN = tuple(P.get('aqa.requeue_backoff_min'))    # env_unhealthy (exit 5): re-queue after each, then one alert
 
 
 def requeue_plan(retries, now, backoff=REQUEUE_BACKOFF_MIN):
@@ -166,8 +168,9 @@ def metadata(env, sha, bundle, ids, commits, evidence, stage, repo='', workers=N
     return [{'key': k, 'value': v} for k, v in items.items() if v != '']
 
 
-def vm_body(cfg, name, zone, items, stem, max_run_s):
-    """Instance body from the AQA contract in ci/aqa.json: Spot, no static IP, boot disk deleted with the VM."""
+def vm_body(cfg, name, zone, items, stem):
+    """Instance body from the AQA contract in ci/aqa.json: Spot, no static IP, boot disk deleted with the VM.
+    Hard life = ci/policy.json vm.max_run_s.aqa_vm (GCE maxRunDuration)."""
     sa = cfg.get('service_account')
     meta = list(items)
     machine = cfg.get('machine', 'e2-standard-2')
@@ -176,7 +179,7 @@ def vm_body(cfg, name, zone, items, stem, max_run_s):
     return {'name': name, 'machineType': 'zones/%s/machineTypes/%s' % (zone, machine),
             'labels': {stem: '1', 'nb-class': 'aqa'},
             'scheduling': {'provisioningModel': 'SPOT', 'instanceTerminationAction': 'DELETE', 'automaticRestart': False,
-                           'onHostMaintenance': 'TERMINATE', 'maxRunDuration': {'seconds': cfg.get('max_run_s', 5400)}},
+                           'onHostMaintenance': 'TERMINATE', 'maxRunDuration': {'seconds': P.get('vm.max_run_s.aqa_vm')}},
             'disks': [{'boot': True, 'autoDelete': True, 'initializeParams': {
                 'sourceImage': cfg.get('image', 'projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64'),   # stock Ubuntu: vm-startup.sh is written for it; the nb-ci-runner image powers off when it finds no JIT config
                 'diskSizeGb': str(cfg.get('disk_gb', 30)), 'diskType': 'zones/%s/diskTypes/%s' % (zone, cfg.get('disk_type', 'pd-balanced')), 'labels': {stem: '1'}}}],

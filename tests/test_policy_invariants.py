@@ -1,0 +1,236 @@
+"""ci/policy.json is the single source for every CI/AutoQA lifecycle, time and cost value (user decisions 2026-12-01).
+
+Given the policy file, when it is loaded, then the user's decisions hold (idle <= 180 s, no warm pool, every VM class
+has a hard life, one budget, no Mac Mini / Contabo / ubuntu-latest) and every consumer (nbci controller, guard, AQA
+VM body, scripts) reads exactly the policy value, never its own literal or env default."""
+import json, os, re, subprocess, sys, unittest
+
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+CTL = os.path.join(ROOT, 'runner', 'controller')
+sys.path.insert(0, CTL)
+POLICY_PATH = os.path.join(ROOT, 'ci', 'policy.json')
+SCHEMA_PATH = os.path.join(ROOT, 'ci', 'policy.schema.json')
+POLICY = json.load(open(POLICY_PATH))
+
+
+def _validate(v, s, path='$'):
+    """Minimal JSON-Schema subset (type, required, properties, additionalProperties, items, minimum, maximum,
+    enum, const, maxItems, minProperties): the runner has no jsonschema package."""
+    errs = []
+    t = s.get('type')
+    types = {'object': dict, 'array': list, 'string': str, 'boolean': bool, 'integer': int, 'number': (int, float)}
+    if t:
+        ok = any(isinstance(v, types[x]) and not (x in ('integer', 'number') and isinstance(v, bool))
+                 for x in (t if isinstance(t, list) else [t]))
+        if not ok:
+            return ['%s: expected %s' % (path, t)]
+    if 'const' in s and v != s['const']:
+        errs.append('%s: must be %r' % (path, s['const']))
+    if 'enum' in s and v not in s['enum']:
+        errs.append('%s: not in %r' % (path, s['enum']))
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if 'minimum' in s and v < s['minimum']:
+            errs.append('%s: < %s' % (path, s['minimum']))
+        if 'maximum' in s and v > s['maximum']:
+            errs.append('%s: > %s' % (path, s['maximum']))
+    if isinstance(v, list):
+        if 'maxItems' in s and len(v) > s['maxItems']:
+            errs.append('%s: > %d items' % (path, s['maxItems']))
+        for i, x in enumerate(v):
+            errs += _validate(x, s.get('items', {}), '%s[%d]' % (path, i))
+    if isinstance(v, dict):
+        for k in s.get('required', []):
+            if k not in v:
+                errs.append('%s: missing %s' % (path, k))
+        props = s.get('properties', {})
+        for k, x in v.items():
+            if k in props:
+                errs += _validate(x, props[k], path + '.' + k)
+            elif s.get('additionalProperties') is False:
+                errs.append('%s: unknown key %s' % (path, k))
+            elif isinstance(s.get('additionalProperties'), dict):
+                errs += _validate(x, s['additionalProperties'], path + '.' + k)
+    return errs
+
+
+class PolicySchema(unittest.TestCase):
+    def test_given_policy_then_it_matches_its_schema(self):
+        self.assertEqual(_validate(POLICY, json.load(open(SCHEMA_PATH))), [])
+
+    def test_given_schema_then_an_unknown_or_warm_key_is_rejected(self):
+        s = json.load(open(SCHEMA_PATH))
+        self.assertTrue(_validate(dict(POLICY, warm={'count': 1}), s))
+        self.assertTrue(_validate(dict(POLICY, vm=dict(POLICY['vm'], warm_count=1)), s))
+        self.assertTrue(_validate(dict(POLICY, vm=dict(POLICY['vm'], idle_delete_s=300)), s))
+
+
+class UserDecisions(unittest.TestCase):
+    def test_given_idle_delete_then_at_most_180_s(self):
+        self.assertLessEqual(POLICY['vm']['idle_delete_s'], 180)
+
+    def test_given_policy_then_no_warm_key_anywhere(self):
+        self.assertNotIn('warm', json.dumps(POLICY).lower())
+        for f in ('runner-labels.json', 'runner-labels-moonhive.json', 'aqa.json'):
+            self.assertNotIn('"warm"', open(os.path.join(ROOT, 'ci', f)).read(), f)
+
+    def test_given_policy_then_no_night_train_key(self):
+        self.assertNotRegex(json.dumps(POLICY).lower(), r'night|"nt_|train')
+
+    def test_given_every_vm_class_then_it_has_a_hard_life(self):
+        m = POLICY['vm']['max_run_s']
+        self.assertEqual(set(m), {'job_vm', 'packed_vm', 'aqa_vm', 'builder'})
+        self.assertEqual(m['packed_vm'], 7200)
+        self.assertEqual(m['aqa_vm'], 3600)
+        self.assertTrue(all(isinstance(v, int) and 0 < v <= 7200 for v in m.values()), m)
+
+    def test_given_packed_vm_then_a_started_job_finishes_before_the_hard_life(self):
+        v = POLICY['vm']
+        self.assertGreater(v['max_run_s']['packed_vm'] - v['backstop_s'], v['job_max_s'])
+
+    def test_given_budget_then_one_daily_cap_and_sub_budgets_fit_inside_it(self):
+        b = POLICY['budget']
+        self.assertEqual(b['daily_usd'], 4)
+        for name, sb in b.get('sub_budgets', {}).items():
+            self.assertLessEqual(sb['daily_usd'], b['daily_usd'], name)
+            self.assertLessEqual(sb['daily_vm_min'], b['daily_vm_min'], name)
+
+    def test_given_spot_then_only_the_standard_classes_are_not_spot(self):
+        self.assertEqual(POLICY['vm']['spot'], 'burst_only')
+        for f in ('runner-labels.json', 'runner-labels-moonhive.json'):
+            for c in json.load(open(os.path.join(ROOT, 'ci', f)))['classes']:
+                if c.get('host') == 'controller':
+                    continue
+                std = c.get('spot') is False
+                self.assertEqual(std, c['name'] in POLICY['vm']['standard_classes'], (f, c['name']))
+
+    def test_given_startup_grace_then_it_is_documented_and_never_below_the_no_job_target(self):
+        v = POLICY['vm']
+        self.assertIn('startup_grace_s_comment', v)
+        self.assertEqual(v['no_job_grace_s'], 300)
+        self.assertGreaterEqual(v['startup_grace_s'], v['no_job_grace_s'])
+
+    def test_given_gate_hosts_then_no_mac_mini(self):
+        self.assertFalse([h for h in POLICY['gate_hosts'] if re.search(r'mac', h, re.I)])
+        self.assertIn('macmini', POLICY['forbidden_labels'])
+
+    def test_given_every_job_tier_then_rollback_has_a_timeout(self):
+        self.assertGreater(POLICY['timeouts_min']['rollback'], 0)
+
+
+class LoaderEqualsPolicy(unittest.TestCase):
+    """Given the controller modules are imported, then every knob equals the policy value."""
+
+    @classmethod
+    def setUpClass(cls):
+        import nbci_logic as L
+        import nbci_aqa as A
+        import nbci_policy as P
+        cls.L, cls.A, cls.P = L, A, P
+
+    def test_given_logic_constants_then_equal_policy(self):
+        L, v = self.L, POLICY['vm']
+        self.assertEqual(L.IDLE_S, v['idle_delete_s'])
+        self.assertEqual(L.NO_JOB_S, v['no_job_grace_s'])
+        self.assertEqual(L.NO_JOB_STARTUP_S, v['startup_grace_s'])
+        self.assertEqual(L.UNREGISTERED_S, v['startup_grace_s'] + v['unregistered_extra_s'])
+        self.assertEqual(L.MAX_RUN_S, v['max_run_s']['job_vm'])
+        self.assertEqual(L.PACKED_MAX_RUN_S, v['max_run_s']['packed_vm'])
+        self.assertEqual(L.MAX_VM_S, v['max_run_s']['packed_vm'] - v['backstop_s'])
+        self.assertEqual(L.JOB_MAX_S, v['job_max_s'])
+        self.assertEqual(L.AQA_MAX_RUN_S, v['max_run_s']['aqa_vm'])
+        self.assertEqual(L.BUILDER_MAX_RUN_S, v['max_run_s']['builder'])
+        self.assertEqual(L.IDLE_ALERT_EXTRA_S, v['idle_alert_extra_s'])
+        self.assertEqual(L.SERVE_WINDOW_S, POLICY['routing']['serve_window_s'])
+        self.assertEqual(L.ROUTE_SPILL_S, POLICY['routing']['route_spill_s'])
+        self.assertEqual(L.STUCK_JOB_S, POLICY['routing']['stuck_job_s'])
+
+    def test_given_aqa_then_backoff_and_vm_life_equal_policy(self):
+        self.assertEqual(list(self.A.REQUEUE_BACKOFF_MIN), POLICY['aqa']['requeue_backoff_min'])
+        b = self.A.vm_body({'service_account': 'a@p.iam', 'startup_script': '#!/bin/bash'}, 'n', 'us-central1-a', [], 'nbci')
+        self.assertEqual(b['scheduling']['maxRunDuration']['seconds'], POLICY['vm']['max_run_s']['aqa_vm'])
+
+    def test_given_aqa_json_then_it_holds_no_policy_knob(self):
+        a = json.load(open(os.path.join(ROOT, 'ci', 'aqa.json')))
+        for k in ('daily_cap', 'max_live', 'max_run_s', 'backstop_s'):
+            self.assertNotIn(k, a)
+
+    def test_given_org_scaler_role_then_its_overrides_and_sub_budget_apply(self):
+        p = self.P.load(role='org-scaler')
+        self.assertEqual(p['poll']['reconcile_s'], 60)
+        self.assertEqual(p['poll']['poll_window_h'], 720)
+        self.assertEqual(p['vm']['boot'], 'image')
+        self.assertEqual(p['budget']['daily_usd'], POLICY['budget']['sub_budgets']['org-scaler']['daily_usd'])
+        self.assertEqual(self.P.load(role='main')['budget']['daily_usd'], POLICY['budget']['daily_usd'])
+
+    def test_given_a_role_override_for_an_unknown_key_then_load_fails(self):
+        import tempfile
+        bad = dict(POLICY, roles={'x': {'vm.nope_s': 1}})
+        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
+            json.dump(bad, f)
+        with self.assertRaises(KeyError):
+            self.P.load(f.name, role='x')
+        os.unlink(f.name)
+
+    def test_given_env_overrides_then_controller_ignores_them(self):
+        """Out-of-git overrides were why fixes reverted: an env value for a policy knob changes nothing."""
+        env = dict(os.environ, NB_DAILY_CAP_USD='99', NB_DAILY_VM_MIN='99999', MAX_RUN_S='1', MAX_VM_S='1', JOB_MAX_S='1',
+                   IDLE_S='999', AQA_MAX_S='1', POLL_S='1', RECONCILE_S='1', RUNNER_BOOT='image', NBCI_STUCK_JOB_S='1',
+                   GUARD_MAX_VMS='99', GUARD_MAX_TRIPS='99', GUARD_TRIP_WINDOW_S='1', GUARD_UNREG_S='1', NBCI_POLL_WINDOW_H='99',
+                   HEALTH_MAX_S='1', STALE_EVENT_S='1', REPORT_HOUR_UTC='9', IMAGE_MAX_AGE_D='99', NBCI_ROLE='main')
+        code = ('import sys, json; sys.path.insert(0, %r); import nbci as N, nbci_guard as G; '
+                'print(json.dumps([N.CAP_USD, N.DAILY_VM_MIN, N.MAX_RUN_S, N.MAX_VM_S, N.JOB_MAX_S, N.IDLE_S, N.AQA_MAX_S, '
+                'N.POLL_S, N.RECONCILE_S, N.RUNNER_BOOT, N.STUCK_JOB_S, G.CAP, G.MAX_TRIPS, G.TRIP_WINDOW_S, G.UNREG_S, '
+                'N.POLL_WINDOW_S, N.HEALTH_MAX_S, N.STALE_EVENT_S, N.REPORT_HOUR, N.IMAGE_MAX_AGE_D, N.MEM_SAMPLE_S]))') % CTL
+        out = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True)
+        if out.returncode and 'No module named' in out.stderr:
+            self.skipTest(out.stderr.strip().splitlines()[-1])
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        v, p, b, g = POLICY['vm'], POLICY['poll'], POLICY['budget'], POLICY['guard']
+        self.assertEqual(json.loads(out.stdout.strip().splitlines()[-1]), [
+            b['daily_usd'], b['daily_vm_min'], v['max_run_s']['job_vm'], v['max_run_s']['packed_vm'] - v['backstop_s'],
+            v['job_max_s'], v['idle_delete_s'], v['max_run_s']['aqa_vm'] + v['backstop_s'], p['poll_s'], p['reconcile_s'],
+            v['boot'], POLICY['routing']['stuck_job_s'], g['max_vms'], g['max_trips'], g['trip_window_s'],
+            v['startup_grace_s'] + v['unregistered_extra_s'], p['poll_window_h'] * 3600, p['health_max_s'],
+            p['stale_event_s'], p['report_hour_utc'], v['image_max_age_d'], p['mem_sample_s']])
+
+
+class ControllerSource(unittest.TestCase):
+    """Given the controller source, then no knob is read from env or written as a literal next to its use."""
+    SRC = {f: open(os.path.join(CTL, f)).read() for f in ('nbci.py', 'nbci_logic.py', 'nbci_guard.py', 'nbci_aqa.py')}
+    KNOB_ENV = ('NB_DAILY_CAP_USD', 'NB_DAILY_VM_MIN', 'MAX_RUN_S', 'MAX_VM_S', 'JOB_MAX_S', 'IDLE_S', 'AQA_MAX_S',
+                'POLL_S', 'RECONCILE_S', 'RUNNER_BOOT', 'NBCI_STUCK_JOB_S', 'GUARD_MAX_VMS', 'GUARD_MAX_TRIPS',
+                'GUARD_TRIP_WINDOW_S', 'GUARD_UNREG_S', 'GUARD_WINDOW_S', 'NBCI_POLL_WINDOW_H', 'HEALTH_MAX_S',
+                'STALE_EVENT_S', 'REPORT_HOUR_UTC', 'IMAGE_MAX_AGE_D')
+
+    def test_given_controller_then_no_knob_comes_from_env(self):
+        for f, s in self.SRC.items():
+            for k in self.KNOB_ENV:
+                self.assertNotRegex(s, r"(E|environ\.get|getenv)\(\s*'%s'" % k, '%s reads %s from env' % (f, k))
+
+    def test_given_controller_then_no_lifetime_literal_in_a_gce_body(self):
+        for f, s in self.SRC.items():
+            self.assertNotRegex(s, r"'maxRunDuration': \{'seconds': \d", f)
+            self.assertNotRegex(s, r"cfg\.get\('max_run_s'", f)
+
+    def test_given_bootstrap_then_it_writes_no_policy_knob_to_env(self):
+        s = open(os.path.join(CTL, 'bootstrap.sh')).read()
+        for k in ('NB_DAILY_CAP_USD', 'NB_DAILY_VM_MIN', 'RUNNER_BOOT', 'RECONCILE_S', 'POLL_S', 'NBCI_POLL_WINDOW_H'):
+            self.assertNotRegex(s, r'(?m)^%s=' % k, 'bootstrap.sh still writes %s' % k)
+
+
+class NoForbiddenHosts(unittest.TestCase):
+    def test_given_workflows_and_scripts_then_no_forbidden_runner_label(self):
+        wf = os.path.join(ROOT, '.github', 'workflows')
+        for f in sorted(os.listdir(wf)):
+            for i, line in enumerate(open(os.path.join(wf, f)), 1):
+                code = line.split('#', 1)[0]
+                for bad in POLICY['forbidden_labels']:
+                    self.assertNotIn(bad, code, '%s:%d uses %s' % (f, i, bad))
+
+    def test_given_nb_batch_then_no_mac_mini_default(self):
+        s = open(os.path.join(ROOT, 'scripts', 'nb-batch.sh')).read()
+        self.assertNotRegex(s, r':-macmini')
+
+
+if __name__ == '__main__':
+    unittest.main()

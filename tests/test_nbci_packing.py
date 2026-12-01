@@ -754,11 +754,12 @@ class GuardDeletesNotStops(unittest.TestCase):
         G.nbci_alert.send = lambda *a: None
         self.assertTrue(G.handle_trip(None, None, 'x', [], {}, {}, trips, NOW))
 
-    def test_given_env_overrides_then_the_trip_limits_are_configurable(self):
+    def test_given_env_overrides_then_the_trip_limits_still_come_from_policy(self):
         env = dict(os.environ, GUARD_MAX_TRIPS='5', GUARD_TRIP_WINDOW_S='60')
         out = subprocess.run([sys.executable, '-c', 'import nbci_guard as G; print(G.MAX_TRIPS, G.TRIP_WINDOW_S)'],
                              cwd=os.path.join(ROOT, 'runner', 'controller'), env=env, capture_output=True, text=True)
-        self.assertEqual(out.stdout.split()[-2:], ['5', '60'], out.stderr[-300:])
+        g = json.load(open(os.path.join(ROOT, 'ci', 'policy.json')))['guard']
+        self.assertEqual(out.stdout.split()[-2:], [str(g['max_trips']), str(g['trip_window_s'])], out.stderr[-300:])
 
     def test_given_the_guard_source_then_a_single_trip_no_longer_stops_nbci(self):
         src = open(os.path.join(ROOT, 'runner', 'controller', 'nbci_guard.py')).read()

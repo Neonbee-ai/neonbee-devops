@@ -32,5 +32,5 @@ crash or GCP outage cannot touch them. No fallback runner: nb-ci never hands lab
 failing PRs are ejected, the rest carry on. Flaky infra (runner lost, preemption, network) is re-run once and never
 counted as a code failure. Pulse (`nb_pulse.py`): comment + `fixing` + one bug per task+check + failed test cases on
 failure; bug closed + `reverify` on the fix; queued and retried, never blocking CI; AutoQA hook = JSON spool files.
-Runner boot: `RUNNER_BOOT=image` (default, family nb-ci-runner) or `startup` (instance metadata `nbci-runner-boot=startup`):
+Runner boot: ci/policy.json `vm.boot` = `image` (family nb-ci-runner) or `startup` (all lifecycle/time/cost values live in ci/policy.json, never env/metadata):
 stock ubuntu-2404 runs `../image/provision.sh` as startup-script per job, no custom image, image build/check disabled.
