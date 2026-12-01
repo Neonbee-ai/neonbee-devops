@@ -90,6 +90,7 @@
   "retries": {
     "npm_ci_attempts": 3,
     "npm_ci_backoff_s": 15,
+    "gitleaks_backoff_s": 20,
     "health_checks": 15,
     "health_check_sleep_s": 2
   },

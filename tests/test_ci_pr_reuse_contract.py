@@ -15,9 +15,14 @@ FE_JOBS = [('unit', 'success'), ('security', 'success')]
 BE_JOBS = FE_JOBS + [('API Contract Tests', 'success'), ('Integration Tests', 'success')]
 
 
+ACTION = os.path.join(ROOT, '.github', 'actions', 'nb-route', 'action.yml')
+
+
 def prior_script(wf):
-    t = open(os.path.join(WF, wf)).read()
-    body = t.split('      - id: prior\n')[1].split('        run: |\n')[1].split('\n\n')[0]
+    """The reuse=pr script of the shared route action that `wf` calls with reuse: pr."""
+    assert 'reuse: pr\n' in open(os.path.join(WF, wf)).read(), wf
+    t = open(ACTION).read()
+    body = t.split('    - id: prior\n')[1].split('      run: |\n')[1].split('\n\n')[0]
     return textwrap.dedent(body)
 
 
@@ -93,7 +98,7 @@ class GivenTheDeployBuildThatFollowsSkippedTiers(unittest.TestCase):
     def test_when_reuse_is_not_opted_in_then_it_never_runs_and_never_off_develop_or_on_reruns(self):
         for wf in (VITE, BACKEND):
             t = open(os.path.join(WF, wf)).read()
-            cond = re.search(r"- id: prior\n        if: (.*)\n", t).group(1)
+            cond = re.search(r"reuse_when: (.*)\n", t).group(1)
             for need in ("vars.NB_PR_REUSE == 'on'", 'github.run_attempt == 1', "github.ref == 'refs/heads/develop'", "github.event_name == 'push'"):
                 self.assertIn(need, cond, wf)
 
@@ -110,8 +115,9 @@ class GivenAffectedOnlyPrTests(unittest.TestCase):
         env = steps['Choose test scope']['env']['AFFECTED']
         for need in ("github.event_name == 'pull_request'", 'github.run_attempt == 1', "vars.NB_AFFECTED_TESTS == 'on'"):
             self.assertIn(need, env)
+        self.assertIn('Run unit tests (affected only)', open(ACTION).read())     # the shared reuse=pr script
         for wf in (VITE, BACKEND):
-            self.assertIn('Run unit tests (affected only)', open(os.path.join(WF, wf)).read())
+            self.assertIn('reuse: pr\n', open(os.path.join(WF, wf)).read())
 
 
 if __name__ == '__main__':
