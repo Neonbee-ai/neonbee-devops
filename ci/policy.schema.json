@@ -1,0 +1,136 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "neonbee-devops ci/policy.json",
+  "description": "Every key is closed (additionalProperties false): a new knob is a schema change reviewed with the policy. No warm pool, no night train.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "owner", "vm", "routing", "budget", "guard", "poll", "aqa", "roles", "timeouts_min", "retries", "gate_hosts", "forbidden_labels"],
+  "properties": {
+    "_doc": { "type": "string" },
+    "version": { "const": 1 },
+    "owner": { "type": "string" },
+    "vm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spot", "standard_classes", "idle_delete_s", "idle_alert_extra_s", "no_job_grace_s", "startup_grace_s", "startup_grace_s_comment", "unregistered_extra_s", "boot", "image_max_age_d", "backstop_s", "job_max_s", "max_run_s"],
+      "properties": {
+        "_doc": { "type": "string" },
+        "spot": { "enum": ["burst_only"] },
+        "standard_classes": { "type": "array", "items": { "type": "string" } },
+        "idle_delete_s": { "type": "integer", "minimum": 60, "maximum": 180 },
+        "idle_alert_extra_s": { "type": "integer", "minimum": 0, "maximum": 600 },
+        "no_job_grace_s": { "type": "integer", "minimum": 60, "maximum": 300 },
+        "startup_grace_s": { "type": "integer", "minimum": 60, "maximum": 900 },
+        "startup_grace_s_comment": { "type": "string" },
+        "unregistered_extra_s": { "type": "integer", "minimum": 0, "maximum": 900 },
+        "boot": { "enum": ["startup", "image"] },
+        "image_max_age_d": { "type": "integer", "minimum": 1, "maximum": 30 },
+        "backstop_s": { "type": "integer", "minimum": 0, "maximum": 900 },
+        "job_max_s": { "type": "integer", "minimum": 600, "maximum": 5400 },
+        "max_run_s": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["job_vm", "packed_vm", "aqa_vm", "builder"],
+          "properties": {
+            "job_vm": { "type": "integer", "minimum": 600, "maximum": 5400 },
+            "packed_vm": { "type": "integer", "minimum": 600, "maximum": 7200 },
+            "aqa_vm": { "type": "integer", "minimum": 600, "maximum": 3600 },
+            "builder": { "type": "integer", "minimum": 600, "maximum": 3600 }
+          }
+        }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serve_window_s", "route_spill_s", "stuck_job_s"],
+      "properties": {
+        "serve_window_s": { "type": "integer", "minimum": 60 },
+        "route_spill_s": { "type": "integer", "minimum": 0 },
+        "stuck_job_s": { "type": "integer", "minimum": 300 }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["daily_usd", "daily_vm_min"],
+      "properties": {
+        "_doc": { "type": "string" },
+        "daily_usd": { "type": "number", "minimum": 0, "maximum": 4 },
+        "daily_vm_min": { "type": "integer", "minimum": 0 },
+        "sub_budgets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["daily_usd", "daily_vm_min"],
+            "properties": { "daily_usd": { "type": "number", "minimum": 0 }, "daily_vm_min": { "type": "integer", "minimum": 0 } }
+          }
+        }
+      }
+    },
+    "guard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_vms", "max_trips", "trip_window_s"],
+      "properties": {
+        "max_vms": { "type": "integer", "minimum": 1 },
+        "max_trips": { "type": "integer", "minimum": 1 },
+        "trip_window_s": { "type": "integer", "minimum": 60 }
+      }
+    },
+    "poll": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["poll_s", "reconcile_s", "reconcile_no_webhook_s", "poll_window_h", "health_max_s", "stale_event_s", "mem_sample_s", "report_hour_utc", "aqa_reconcile_s", "aqa_lookback_s"],
+      "properties": {
+        "poll_s": { "type": "integer", "minimum": 5 },
+        "reconcile_s": { "type": "integer", "minimum": 30 },
+        "reconcile_no_webhook_s": { "type": "integer", "minimum": 30 },
+        "poll_window_h": { "type": "number", "minimum": 0 },
+        "health_max_s": { "type": "integer", "minimum": 60 },
+        "stale_event_s": { "type": "integer", "minimum": 60 },
+        "mem_sample_s": { "type": "integer", "minimum": 60 },
+        "report_hour_utc": { "type": "integer", "minimum": 0, "maximum": 23 },
+        "aqa_reconcile_s": { "type": "integer", "minimum": 60 },
+        "aqa_lookback_s": { "type": "integer", "minimum": 600 }
+      }
+    },
+    "aqa": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["daily_cap", "max_live", "requeue_backoff_min", "run_expiry_s"],
+      "properties": {
+        "daily_cap": { "type": "integer", "minimum": 0 },
+        "max_live": { "type": "integer", "minimum": 0 },
+        "requeue_backoff_min": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "maxItems": 5 },
+        "run_expiry_s": { "type": "integer", "minimum": 3600 }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": { "type": "object" },
+      "properties": { "_doc": { "type": "string" } }
+    },
+    "timeouts_min": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 120 },
+      "required": ["route", "notify", "gate", "security", "build_deploy", "rollback"],
+      "properties": { "_doc": { "type": "string" } }
+    },
+    "retries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["npm_ci_attempts", "npm_ci_backoff_s", "health_checks", "health_check_sleep_s"],
+      "properties": {
+        "npm_ci_attempts": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "npm_ci_backoff_s": { "type": "integer", "minimum": 0 },
+        "health_checks": { "type": "integer", "minimum": 1 },
+        "health_check_sleep_s": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "gate_hosts": { "type": "array", "items": { "type": "string" } },
+    "gate_hosts_comment": { "type": "string" },
+    "forbidden_labels": { "type": "array", "items": { "type": "string" } }
+  }
+}

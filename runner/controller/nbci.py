@@ -11,7 +11,7 @@ shutdown only STOPS a VM and its disk keeps billing). Orphan nb-ci disks are swe
 route/notify jobs (nb-route) run on 2 runners on this VM itself: no VM boot for 10-second jobs.
 
 Budget: one 32-vCPU quota for CI + AutoQA, priority deploy > gate > AutoQA (AutoQA's allowance is
-published as org variable NB_AUTOQA_VCPU_ALLOWANCE). Daily spend cap (NB_DAILY_CAP_USD, default 4)
+published as org variable NB_AUTOQA_VCPU_ALLOWANCE). Daily spend cap (ci/policy.json budget.daily_usd)
 computed from real prices; Teams at 50/80/100 %; at 100 % only deploy VMs start.
 No fallback runner: while GCP cannot start VMs (billing, quota, API, stock-out in 2+ zones) jobs wait and
 Pulse is alerted; no Mac Mini ever gets CI labels. Off switch: org variable NB_CI_MODE=legacy -> no VMs,
@@ -31,6 +31,7 @@ import base64, hashlib, hmac, http.server, json, os, subprocess, sys, threading,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import nbci_logic as L
+import nbci_policy as P  # noqa: E402  the only source of lifecycle/time/cost values (ci/policy.json)
 import nbci_aqa as A  # noqa: E402
 import nb_release  # noqa: E402
 import nb_pulse  # noqa: E402
@@ -44,20 +45,23 @@ ZONES = E('GCP_ZONES', 'us-central1-a,us-central1-b,us-central1-c,us-central1-f'
 CFG = os.path.join(HERE, '..', '..', 'ci')
 STATE_FILE = E('STATE_FILE', '/var/lib/nbci/state.json')
 HEARTBEAT_FILE = E('HEARTBEAT_FILE', '/var/lib/nbci/heartbeat')
-POLL_S, RECONCILE_S = int(E('POLL_S', '30')), int(E('RECONCILE_S', '300'))
-CAP_USD = float(E('NB_DAILY_CAP_USD', '4'))
-MAX_RUN_S = int(E('MAX_RUN_S', '5400'))
+# Lifecycle/time/cost values: ci/policy.json only (nbci_policy); no env or metadata override (tests/test_policy_invariants.py).
+# POL = the policy with this role's overrides (NBCI_ROLE is identity, not a knob: org-scaler reconcile/poll/boot/budget).
+POL = P.load(role=E('NBCI_ROLE', 'main'))
+POLL_S, RECONCILE_S = P.get('poll.poll_s', POL), P.get('poll.reconcile_s', POL)
+CAP_USD = float(P.get('budget.daily_usd', POL))
+MAX_RUN_S = L.MAX_RUN_S
 # packed VMs (class "slots" > 1): reused while jobs flow, deleted after IDLE_S without a busy slot; hard lifetime
-# MAX_VM_S (GCE maxRunDuration = MAX_VM_S + 15 min as the backstop); no slot takes a new job after
-# MAX_VM_S - JOB_MAX_S, so a job that starts always finishes before the hard limit
-MAX_VM_S = int(E('MAX_VM_S', '14400'))
+# vm.max_run_s.packed_vm (GCE maxRunDuration); the controller's soft limit MAX_VM_S is backstop_s earlier; no slot
+# takes a new job after MAX_VM_S - JOB_MAX_S, so a job that starts always finishes before the hard limit
+MAX_VM_S = L.MAX_VM_S
 WARM_FILE = E('WARM_FILE', L.WARM_FILE)   # pinned 'off' by bootstrap.sh; warm pool retired 2026-12-01
-JOB_MAX_S = int(E('JOB_MAX_S', '5400'))
-IDLE_S = int(E('IDLE_S', str(L.IDLE_S)))
-# RUNNER_BOOT=image (prebuilt family) | startup (stock ubuntu + provision.sh as startup-script, no image)
-RUNNER_BOOT = E('RUNNER_BOOT', 'image')
-IMAGE_FAMILY, IMAGE_MAX_AGE_D = E('IMAGE_FAMILY', 'nb-ci-runner'), float(E('IMAGE_MAX_AGE_D', '7'))
-REPORT_HOUR = int(E('REPORT_HOUR_UTC', '3'))
+JOB_MAX_S = L.JOB_MAX_S
+IDLE_S = L.IDLE_S
+# vm.boot: image (prebuilt family) | startup (stock ubuntu + provision.sh as startup-script, no image)
+RUNNER_BOOT = P.get('vm.boot', POL)
+IMAGE_FAMILY, IMAGE_MAX_AGE_D = E('IMAGE_FAMILY', 'nb-ci-runner'), P.get('vm.image_max_age_d', POL)
+REPORT_HOUR = P.get('poll.report_hour_utc', POL)
 STEM = E('NBCI_STEM', 'nbci')
 # NBCI_ROLE=org-scaler: a second, scale-only instance for another GitHub org (systemd nbci-<org>, own env, state, stem,
 # labels file and GitHub token). It only buys/refills/deletes its own <stem>-* VMs for that org's queued jobs: no AQA,
@@ -67,7 +71,7 @@ ROLE = E('NBCI_ROLE', 'main')
 SCALER = ROLE == 'org-scaler'
 LABELS_FILE = E('NBCI_LABELS_FILE', '')
 DEFAULT_CLS = E('NBCI_DEFAULT_CLASS', 'gate')     # class of a VM without an nb-class label (org-scaler: its only class)
-POLL_WINDOW_S = float(E('NBCI_POLL_WINDOW_H', '2')) * 3600    # repos pushed this recently are polled for queued jobs
+POLL_WINDOW_S = P.get('poll.poll_window_h', POL) * 3600    # repos pushed this recently are polled for queued jobs
 # HANDS_OFF_LEGACY=1 (default; canary): the controller only ever touches its own nbci-* VMs/runners. No legacy
 # runner deregistration, no fallback-Mini label changes, no org-variable writes. Set 0 once nb-ci owns the fleet.
 HANDS_OFF = E('HANDS_OFF_LEGACY', '1') == '1'
@@ -75,21 +79,21 @@ STALE = ('nbci-',) if HANDS_OFF else tuple(E('STALE_RUNNER_PREFIXES', 'nbci-,gcp
 BOT_LOGINS = set(E('BOT_LOGINS', 'nb-ci[bot]').split(','))
 ALLOWED_PUSHERS = set(filter(None, E('ALLOWED_PUSHERS', '').split(',')))
 DRY = E('DRY_RUN', '1') == '1'
-HEALTH_MAX_S = int(E('HEALTH_MAX_S', '600'))
-STALE_EVENT_S = int(E('STALE_EVENT_S', '600'))
+HEALTH_MAX_S = P.get('poll.health_max_s', POL)
+STALE_EVENT_S = P.get('poll.stale_event_s', POL)
 PULSE_URL = E('PULSE_MCP_URL') or 'https://pulse.moonhive.in/mcp'   # an empty value in /etc/nbci.env used to switch Pulse off silently
 # Stable webhook host (DNS-only A record, updated on every boot by the ops/nbci-dns workflow); sslip.io is the fallback
 NBCI_HOST = E('NBCI_HOST', 'nbci.moonhive.in')
 DNS_BRANCH, DNS_REPO = E('NBCI_DNS_BRANCH', 'ops/nbci-dns'), E('NBCI_DNS_REPO', 'neonbee-devops')
 ALERT_TASK = E('NBCI_ALERT_TASK', '71b8be5b')       # Pulse "[nbci] alerts" (Neonbee project): one comment per incident
-DAILY_VM_MIN = float(E('NB_DAILY_VM_MIN', '3000'))   # all nbci + AQA VM-minutes per UTC day; at the cap no VM starts
-AQA_MAX_S = int(E('AQA_MAX_S', '7200'))
+DAILY_VM_MIN = float(P.get('budget.daily_vm_min', POL))   # all nbci + AQA VM-minutes per UTC day; at the cap no VM starts
+AQA_MAX_S = L.AQA_MAX_S
 PULSE_SKIP_CHECKS = set(filter(None, E('PULSE_SKIP_CHECKS', 'Gate').split(',')))   # the aggregate Gate job repeats its parts' failure             # any aqa-* VM (ours or the AQA agent's) older than this is reaped
 
 LOCK = threading.Lock()
 METRICS_BUCKET = E('NBCI_METRICS_BUCKET', 'neonbee-aqa-0521938031')
-STUCK_JOB_S = int(E('NBCI_STUCK_JOB_S', str(L.STUCK_JOB_S)))
-MEM_SAMPLE_S = 600
+STUCK_JOB_S = L.STUCK_JOB_S
+MEM_SAMPLE_S = P.get('poll.mem_sample_s', POL)
 METRICS = L.MetricsBuffer(lambda p, b: None)   # main() wires the GCS uploader
 EVENTS = {'jobs': {}, 'done_runners': set(), 'dirty_repos': set(), 'last_event': 0, 'waits': [], 'pushes': [], 'failed': [], 'aqa': [], 'redruns': []}
 
@@ -321,7 +325,7 @@ def create_vm(gh, gcp, c, failures, image, issued=None):
         jit = None
     else:
         jit = gen_jit(gh, name, c); jits = [jit]
-    life = MAX_VM_S + 900 if slots else MAX_RUN_S
+    life = L.PACKED_MAX_RUN_S if slots else MAX_RUN_S
     sched = {'instanceTerminationAction': 'DELETE', 'maxRunDuration': {'seconds': life},
              'automaticRestart': False, 'onHostMaintenance': 'TERMINATE' if c['spot'] else 'MIGRATE'}   # e2 standard (deploy) VMs cannot use TERMINATE
     if c['spot']:
@@ -476,7 +480,7 @@ def _build_image(gcp):
     body = {'name': name, 'machineType': 'zones/%s/machineTypes/e2-standard-4' % z,
             'labels': {STEM: '1', 'nb-role': 'builder'},
             'scheduling': {'provisioningModel': 'SPOT', 'instanceTerminationAction': 'DELETE',
-                           'maxRunDuration': {'seconds': 3600}, 'automaticRestart': False, 'onHostMaintenance': 'TERMINATE'},
+                           'maxRunDuration': {'seconds': L.BUILDER_MAX_RUN_S}, 'automaticRestart': False, 'onHostMaintenance': 'TERMINATE'},
             'disks': [{'boot': True, 'autoDelete': False, 'initializeParams': {
                 'sourceImage': 'projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64',
                 'diskSizeGb': '30', 'diskType': 'zones/%s/diskTypes/pd-balanced' % z, 'labels': {STEM: '1'}}}],
@@ -570,7 +574,7 @@ def aqa_trigger(gh, gcp, st, now, today, failures, vm_room=True, ci_waiting=0):
             notify(st, 'Deploy RED: %s %s on %s @%s (%s). AQA does not run for a failed deploy.' % (
                 ev['repo'], r.get('name'), r.get('head_branch'), (r.get('head_sha') or '')[:8], r.get('html_url')),
                    key='reddeploy:%s:%s' % (ev['repo'], r.get('head_branch')))
-    if every(st, 'aqa-reconcile', 600, now):          # missed/lost webhooks: poll recent successful deploys
+    if every(st, 'aqa-reconcile', P.get('poll.aqa_reconcile_s', POL), now):          # missed/lost webhooks: poll recent successful deploys
         pending += reconcile_deploys(gh, now)
     try: kit_sha = gh('repos/%s/%s/commits/%s' % (ORG, cfg['qa_repo'], cfg['qa_ref']))['sha']
     except Exception as e: kit_sha = ''; log('aqa kit sha lookup failed', str(e)[:100])
@@ -590,7 +594,7 @@ def aqa_trigger(gh, gcp, st, now, today, failures, vm_room=True, ci_waiting=0):
 
 
 def reconcile_deploys(gh, now):
-    out, since = [], now - 7200
+    out, since = [], now - P.get('poll.aqa_lookback_s', POL)
     try:
         for r in gh('orgs/%s/repos?sort=pushed&direction=desc&per_page=100' % ORG, cache=True):
             if r['archived'] or not r['pushed_at'] or ts(r['pushed_at']) < since - 3600:
@@ -627,10 +631,10 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         key = A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha))
         if not env:
             continue
-        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, cfg.get('daily_cap', 8)))
+        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, P.get('aqa.daily_cap', POL)))
         if not ok:
             log('aqa skip', key, why)
-            if why == 'daily cap': alert_once(st, now, 'AQA daily cap reached (%s)' % cfg.get('daily_cap', 8))
+            if why == 'daily cap': alert_once(st, now, 'AQA daily cap reached (%s)' % P.get('aqa.daily_cap', POL))
             if why == 'daily cap' and ev.get('retries'): later.append(ev)      # an env_unhealthy re-queue is never lost to the cap
             continue
         try:
@@ -670,7 +674,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         name = A.vm_name(env, run['head_sha'], ev.get('retries', 0) + 1)       # a re-queue never collides with the previous attempt's (possibly TERMINATED) VM
         if name in existing:            # already created (a restart lost the record, or the webhook + 10-min reconcile raced): never a 2nd VM
             log('aqa exists', name, key, existing[name]); A.record(ast, key, today, now); continue
-        if live >= L.aqa_max_live(cfg.get('max_live', 3), ci_waiting):
+        if live >= L.aqa_max_live(P.get('aqa.max_live', POL), ci_waiting):
             later.append(ev); continue                  # IP / vCPU caps: queue, retried next pass
         machine, workers = A.sizing(len(ids), ci_waiting)
         commits = json.dumps([{'message': m[:500], 'branch': run['head_branch'], 'prBody': ''} for m in msgs])
@@ -683,7 +687,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         made = False
         for z in ZONES:
             try:
-                gcp.wait_op(gcp.compute('/zones/%s/instances' % z, 'POST', A.vm_body(vm_cfg, name, z, items, STEM, MAX_RUN_S)), z, 120)
+                gcp.wait_op(gcp.compute('/zones/%s/instances' % z, 'POST', A.vm_body(vm_cfg, name, z, items, STEM)), z, 120)
                 log('aqa created', name, env, key, 'tasks=%s' % ','.join(ids)); made = True; break
             except Exception as e:
                 if L.created_despite_timeout(e, gcp.compute, z, name):
@@ -815,7 +819,7 @@ def aqa_results(gcp, st, now, gh=None):
         st.setdefault('aqa', {}).setdefault('last', {})[r['repo']] = what      # kit_for(): only a repo whose last replay was not green re-replays on a kit change
         log('aqa result', name, what)
         del runs[name]
-    for name in [n for n, r in runs.items() if now - r['created'] > 6 * 3600]:
+    for name in [n for n, r in runs.items() if now - r['created'] > P.get('aqa.run_expiry_s', POL)]:
         del runs[name]
 
 
@@ -926,7 +930,7 @@ def tick(gh, gcp, st, mode='scale'):
     ci_mode = org_var(gh, 'NB_CI_MODE') or 'legacy'        # org default; repo variables override it
     rs = runners(gh); rby = {r['name']: r for r in rs}
     webhook_live = now - EVENTS['last_event'] < 900 and not EVENTS.get('need_full_poll', True)
-    if every(st, 'reconcile', RECONCILE_S if webhook_live else 60, now) or mode != 'scale' or EVENTS.get('need_full_poll', True):
+    if every(st, 'reconcile', RECONCILE_S if webhook_live else P.get('poll.reconcile_no_webhook_s', POL), now) or mode != 'scale' or EVENTS.get('need_full_poll', True):
         EVENTS['need_full_poll'] = False   # first pass after a start: poll every queued job (webhook events sent while down are lost)
         with LOCK: recent = dict(EVENTS.get('recent', {}))
         if mode == 'scale':
@@ -962,7 +966,7 @@ def tick(gh, gcp, st, mode='scale'):
     vm_room = L.minutes_gate(day['vm_min'], DAILY_VM_MIN)
     if not vm_room:
         notify(st, 'daily VM-minutes cap reached: %.0f of %.0f min today; no gate or AQA VM starts (deploy VMs are exempt) until 00:00 UTC. '
-               'Raise NB_DAILY_VM_MIN in /etc/nbci.env to lift it.' % (day['vm_min'], DAILY_VM_MIN), key='vmcap' + today, window_s=86400)
+               'Raise budget.daily_vm_min in ci/policy.json (PR) to lift it.' % (day['vm_min'], DAILY_VM_MIN), key='vmcap' + today, window_s=86400)
     if L.minutes_warn80(day['vm_min'], DAILY_VM_MIN):
         notify(st, 'daily VM-minutes at 80%%: %.0f of %.0f min used today' % (day['vm_min'], DAILY_VM_MIN), key='vm80' + today, window_s=86400)
     for v in vms:
@@ -1000,7 +1004,7 @@ def tick(gh, gcp, st, mode='scale'):
         del issued[k]
     for v in vms:
         if v['builder']:
-            if mode == 'scale' and gce_ok and now - v['created'] > 7200 and not DRY:      # builder backstop (normal build < 40 min)
+            if mode == 'scale' and gce_ok and now - v['created'] > L.BUILDER_MAX_RUN_S + L.BACKSTOP_S and not DRY:      # builder backstop (normal build < 40 min)
                 log('delete', v['name'], 'builder ' + L.LIFETIME); _safe(gcp.compute, '/zones/%s/instances/%s' % (v['zone'], v['name']), 'DELETE')
             continue
         c_v = byname.get(v['cls'], byname[DEFAULT_CLS])
@@ -1043,7 +1047,7 @@ def tick(gh, gcp, st, mode='scale'):
         if v.get('slots', 1) > 1:
             if gce_ok and mode == 'scale' and v['status'] == 'RUNNING':
                 if v['name'] not in keep and L.idle_overdue(v, busy_at.get(v['name']), now, IDLE_S):
-                    notify(st, 'VM %s idle > %d s and not deleted (still RUNNING)' % (v['name'], IDLE_S + 120), key='idlevm' + v['name'], window_s=3600)
+                    notify(st, 'VM %s idle > %d s and not deleted (still RUNNING)' % (v['name'], IDLE_S + L.IDLE_ALERT_EXTRA_S), key='idlevm' + v['name'], window_s=3600)
                 if not DRY and now - vs.get('mem_at', 0) >= MEM_SAMPLE_S:
                     vs['mem_at'] = now
                     smp = serial_samples(gcp, v, vs); vs['peaks'] = L.fold_peaks(vs.get('peaks'), smp)

@@ -1,5 +1,8 @@
-"""Pure decision logic of the nb-ci controller (no I/O). Unit-tested in tests/test_nbci.py."""
-import json, re, time
+"""Pure decision logic of the nb-ci controller (no I/O). Unit-tested in tests/test_nbci.py.
+Every lifecycle/time value comes from ci/policy.json via nbci_policy (never a literal here)."""
+import json, os, re, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nbci_policy as P  # noqa: E402
 
 
 def ts(s):
@@ -12,8 +15,17 @@ def ts(s):
     return base - (1 if m.group(1) == '+' else -1) * (int(m.group(2)) * 3600 + int(m.group(3)) * 60) if m else base
 
 DEAD = ('TERMINATED', 'STOPPED', 'SUSPENDED')
-NO_JOB_S = 300          # a VM whose runner has not started a job 5 min after boot is deleted
-NO_JOB_STARTUP_S = 900  # RUNNER_BOOT=startup: provision.sh runs first (apt, Node, runner, Playwright), ~5-8 min
+NO_JOB_S = P.get('vm.no_job_grace_s')            # a VM whose runner has not started a job this long after boot is deleted
+NO_JOB_STARTUP_S = P.get('vm.startup_grace_s')   # boot=startup: provision.sh runs first (apt, Node, runner, Playwright), ~5-8 min
+BACKSTOP_S = P.get('vm.backstop_s')               # controller deletes a VM this long after its limit (GCE should have)
+MAX_RUN_S = P.get('vm.max_run_s.job_vm')          # single-job VM: GCE maxRunDuration
+PACKED_MAX_RUN_S = P.get('vm.max_run_s.packed_vm')  # packed VM: GCE maxRunDuration (hard life)
+MAX_VM_S = PACKED_MAX_RUN_S - BACKSTOP_S          # packed VM soft life: the controller deletes it here, busy or not
+JOB_MAX_S = P.get('vm.job_max_s')                 # no slot takes a job after MAX_VM_S - JOB_MAX_S, so a started job finishes
+AQA_MAX_RUN_S = P.get('vm.max_run_s.aqa_vm')      # AQA VM: GCE maxRunDuration
+AQA_MAX_S = AQA_MAX_RUN_S + BACKSTOP_S            # reaper for an aqa-* VM GCE did not delete
+BUILDER_MAX_RUN_S = P.get('vm.max_run_s.builder')
+IDLE_ALERT_EXTRA_S = P.get('vm.idle_alert_extra_s')
 BAD_RUN = {'failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale'}
 
 
@@ -101,7 +113,7 @@ def pending_by_class(vms, runners, now, grace_s=NO_JOB_S):
     return out
 
 
-SERVE_WINDOW_S = 900
+SERVE_WINDOW_S = P.get('routing.serve_window_s')
 
 
 def cap_creates(want, waiting, served, now, window_s=SERVE_WINDOW_S):
@@ -120,7 +132,7 @@ def cap_creates(want, waiting, served, now, window_s=SERVE_WINDOW_S):
 LIFETIME = 'older than max lifetime'
 
 
-def vm_verdict(vm, runner, job_done, now, no_job_s=NO_JOB_S, max_s=None, aqa_max_s=7200):
+def vm_verdict(vm, runner, job_done, now, no_job_s=NO_JOB_S, max_s=None, aqa_max_s=AQA_MAX_S):
     """Why to delete one runner VM, or None. vm: {status, created}; runner: GitHub runner or None;
     job_done: the controller saw workflow_job completed for this VM's runner. max_s: hard lifetime
     (GCE maxRunDuration should already have deleted it; this is the backstop, busy or not).
@@ -373,7 +385,7 @@ def service_accounts(c, project):
 LIVE = ('PROVISIONING', 'STAGING', 'RUNNING')
 
 
-def churn_verdict(vms, runners, queued_by_class, since, now, window_s=300, cap=8, grace_s=0, keep=()):
+def churn_verdict(vms, runners, queued_by_class, since, now, window_s=P.get('poll.reconcile_s'), cap=P.get('guard.max_vms'), grace_s=0, keep=()):
     """Auto-stop verdict for the controller-side guard. Parallel gate/deploy VMs are normal: a class only
     counts as churning when it has more idle (runner not busy) live VMs than queued jobs of that class, and has
     had for more than one reconcile window. More than `cap` live nbci VMs trips at once. `since` is the guard's
@@ -400,7 +412,7 @@ def churn_verdict(vms, runners, queued_by_class, since, now, window_s=300, cap=8
     return None
 
 
-def excess_idle_vms(vms, runners, queued_by_class, now, cap=8, grace_s=0, keep=()):
+def excess_idle_vms(vms, runners, queued_by_class, now, cap=P.get('guard.max_vms'), grace_s=0, keep=()):
     """VMs the guard deletes when the churn verdict trips: per class the idle (no busy runner, past the boot
     grace) live VMs beyond its queued jobs, then, if the fleet is still over `cap`, more idle ones. Busy and
     booting VMs and warm-floor VMs (keep) are never picked. Newest first (the least-used). Returns [vm]."""
@@ -430,7 +442,7 @@ def trips_exceeded(trips, now, max_trips=3, window_s=1800):
     return len(trips) >= max_trips
 
 
-UNREGISTERED_S = NO_JOB_STARTUP_S + 300   # guard backstop: > the boot grace, so a provisioning VM is never reaped
+UNREGISTERED_S = NO_JOB_STARTUP_S + P.get('vm.unregistered_extra_s')   # guard backstop: > the boot grace, so a provisioning VM is never reaped
 
 
 def unregistered_vms(vms, runners, seen, now, after_s=UNREGISTERED_S):
@@ -534,7 +546,7 @@ def aqa_outcome(result, gone_s, grace_s=900):
 
 
 # ── packing (v4): N runner slots per VM, VM reuse, quota-driven scale-up, sweeper ─────────────────
-IDLE_S = 180            # a packed VM with no busy slot for 3 min is deleted (VM + disk)
+IDLE_S = P.get('vm.idle_delete_s')   # a packed VM with no busy slot this long is deleted (VM + disk)
 SLOT_RE = re.compile(r'^(?P<vm>.+)-s(?P<i>\d+)-[0-9a-z]+$')
 
 
@@ -624,7 +636,7 @@ def free_slots(vm, c, runners, now, max_s, job_max_s):
     return 0 if busy else 1
 
 
-ROUTE_SPILL_S = 90
+ROUTE_SPILL_S = P.get('routing.route_spill_s')
 
 
 def aqa_max_live(cfg_max, ci_waiting):
@@ -707,7 +719,7 @@ def plan_packed(waiting, supply_by_class, classes, now=None, spill_s=ROUTE_SPILL
     return out
 
 
-def pool_verdict(vm, c, rs, last_busy, now, idle_s=IDLE_S, grace_s=NO_JOB_STARTUP_S, max_s=4 * 3600):
+def pool_verdict(vm, c, rs, last_busy, now, idle_s=IDLE_S, grace_s=NO_JOB_STARTUP_S, max_s=MAX_VM_S):
     """Why to delete one packed VM, or None. rs: its registered slot runners; last_busy: last time any slot was
     seen busy or finished a job (None = never). A busy slot keeps the VM except past the hard lifetime."""
     if vm['status'] in DEAD:
@@ -745,7 +757,7 @@ def slot_actions(vm, c, runners, done, issued, now, max_s, job_max_s, settle_s=6
     return refill, scrub
 
 
-def sweep_verdict(vm, runners, now, idle_s=IDLE_S, grace_s=NO_JOB_STARTUP_S, aqa_max_s=7200):
+def sweep_verdict(vm, runners, now, idle_s=IDLE_S, grace_s=NO_JOB_STARTUP_S, aqa_max_s=AQA_MAX_S):
     """Sweeper for VMs the pool logic does not own (no nbci label: other code, a lost state, the AQA agent):
     nbci-* / aqa-* only, never the controller or MIG members. Deleted when stopped, or (with a registered
     runner) no runner busy and older than grace + idle; without a runner, aqa-* after aqa_max_s, nbci-* after
@@ -828,7 +840,7 @@ def preempt_retry(f, preempted, retried):
 
 
 # ── self-heal, metrics and alert helpers (Pulse 652ffcd8) ────────────────────────────────────────────
-STUCK_JOB_S = 1200       # a queued job older than this with a class we serve and no live VM of that class is re-bought
+STUCK_JOB_S = P.get('routing.stuck_job_s')   # a queued job older than this with a class we serve and no live VM of that class is re-bought
 
 
 def stuck_jobs(waiting, served, live_classes, classes, now, stuck_s=STUCK_JOB_S):
@@ -856,7 +868,7 @@ def minutes_warn80(used, cap):
     return cap > 0 and 0.8 * cap <= used < cap
 
 
-def idle_overdue(vm, busy_at, now, idle_s, grace_s=120, boot_grace_s=NO_JOB_STARTUP_S):
+def idle_overdue(vm, busy_at, now, idle_s, grace_s=IDLE_ALERT_EXTRA_S, boot_grace_s=NO_JOB_STARTUP_S):
     """A packed RUNNING VM that has had no busy slot for idle_s + grace_s (since its last busy time, else its
     creation) and is still there: the delete did not happen. Never inside the boot grace (provisioning VMs
     have no busy slot yet)."""

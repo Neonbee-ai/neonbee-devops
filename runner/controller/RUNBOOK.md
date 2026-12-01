@@ -41,14 +41,14 @@ Every alert is one comment on Pulse `71b8be5b` starting with `[nbci]`. Deduped p
 |---|---|
 | `ALERT OPEN: nbci controller down` | GCP uptime check (3 regions, 5 min) failing 10 min. Check the VM is RUNNING; `systemctl status nbci`; `resolved` follows |
 | `controller heartbeat Ns old` | watchdog restarted `nbci` (loop hung) |
-| `churn guard tripped (n/3 ...)` | VMs outnumbered queued jobs: the guard deleted the excess idle VMs (+ disks) and nbci keeps running. Tunables `GUARD_MAX_TRIPS` (3), `GUARD_TRIP_WINDOW_S` (1800) |
-| `nbci STOPPED by the churn guard` | `GUARD_MAX_TRIPS` trips within `GUARD_TRIP_WINDOW_S` (deleting did not cure it); inspect, then `sudo rm -f /run/nbci-stopped-by-guard && sudo systemctl start nbci` |
-| `guard deleted <vm>: no runner online for Ns` | Backstop (runs even while nbci is stopped): a VM had no runner online/busy for `GUARD_UNREG_S` (default 1200 s, always > the 900 s boot grace), so it could never take a job. Check `journalctl -u nbci` for 401s / gce list failures and that nbci is running |
+| `churn guard tripped (n/3 ...)` | VMs outnumbered queued jobs: the guard deleted the excess idle VMs (+ disks) and nbci keeps running. Tunables in ci/policy.json: `guard.max_trips` (3), `guard.trip_window_s` (1800) |
+| `nbci STOPPED by the churn guard` | `guard.max_trips` trips within `guard.trip_window_s` (deleting did not cure it); inspect, then `sudo rm -f /run/nbci-stopped-by-guard && sudo systemctl start nbci` |
+| `guard deleted <vm>: no runner online for Ns` | Backstop (runs even while nbci is stopped): a VM had no runner online/busy for `vm.startup_grace_s + vm.unregistered_extra_s` (default 1200 s, always > the 900 s boot grace), so it could never take a job. Check `journalctl -u nbci` for 401s / gce list failures and that nbci is running |
 | `gce list failed ... 401` | GCP token expired early. Tokens are now cached for `expires_in - 300 s` and a 401 drops the token and retries once (`nbci_io.GCP`); persistent 401 = service-account scope/key problem |
 | `job ... queued N min` | a job waited > 15 min: quota, stock-out or labels with no class |
 | `VM create failed` | GCE refused in every zone (quota/stockout/billing/api); jobs wait (no fallback runner, never a Mac Mini) and retry every pass |
-| `daily VM-minutes cap reached` | `NB_DAILY_VM_MIN` (default 3000, above the $ cap so it is the hard backstop) hit: no VM starts until 00:00 UTC. Raise via metadata `nbci-daily-vm-min` + reboot |
-| `CI spend today ... (capped)` | `$NB_DAILY_CAP_USD` hit: only deploy VMs start |
+| `daily VM-minutes cap reached` | `budget.daily_vm_min` (default 3000, above the $ cap so it is the hard backstop) hit: no VM starts until 00:00 UTC. Raise `budget.daily_vm_min` in ci/policy.json (PR; nbci-update deploys it) |
+| `CI spend today ... (capped)` | `budget.daily_usd` hit: only deploy VMs start |
 | `budget "nbci project budget": N%` | monthly project budget (INR 6000) 50/90/100 % |
 | `AQA failed (exit N)` / `ended without a result` | the AQA VM's `<evidence>/result.json` says exit != 0, or none 15 min after the VM went; evidence.tgz next to it |
 | `AQA env_unhealthy after N re-queue(s)` | the AQA VM's sentinel found the env unhealthy (exit 5, `state: env_unhealthy`) 4 times. Exit 5 is silent and re-queued with backoff 10/20/40 min (no bug, no autofix, daily cap not consumed); this alert only fires when the backoff is exhausted. Check Core/shell/remoteEntry health (`out/health.jsonl` in evidence.tgz) |
@@ -58,7 +58,7 @@ Every alert is one comment on Pulse `71b8be5b` starting with `[nbci]`. Deduped p
 | `VM ... idle > N s and not deleted` | a packed VM had no busy slot for `IDLE_S` + 2 min yet is RUNNING: the delete failed |
 | `memory pressure on VM` | packed VM: available memory < 10 % or swap used > 2048 MB (sampled every 10 min from the serial console) |
 | `orphan disk ...` / `orphan VM ...` | the sweeper found (and, outside DRY_RUN, deleted) an nbci-/aqa- disk or VM nothing owns |
-| `daily VM-minutes at 80%` | 80 % of `NB_DAILY_VM_MIN` used today (the $ cap warns at 50/80/100 %) |
+| `daily VM-minutes at 80%` | 80 % of `budget.daily_vm_min` used today (the $ cap warns at 50/80/100 %) |
 | `weekly image build failed` | runner VMs keep the previous `nb-ci-runner` image; retried after 20 h |
 
 CI failures of a PR (not infra) go to the PR's Pulse task(s) from the commit trailers: comment, status `fixing`,

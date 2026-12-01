@@ -1,0 +1,99 @@
+{
+  "_doc": "THE single source for every CI/CD/AutoQA lifecycle, time and cost value (user decisions 2026-12-01). Code reads it only through runner/controller/nbci_policy.py; workflows mirror ci timeouts asserted equal by tests/test_policy_invariants.py. No env var, instance metadata or code default may override a value here. Change = PR approved by the owner (CODEOWNERS).",
+  "version": 1,
+  "owner": "praveen",
+  "vm": {
+    "_doc": "Seconds unless named otherwise. max_run_s = the GCE maxRunDuration hard life per VM class; the controller deletes a VM still listed backstop_s after its soft limit. Spot for every burst class; standard_classes are the only non-Spot ones (a preemption must not cut a deploy).",
+    "spot": "burst_only",
+    "standard_classes": ["deploy", "legacy-prod"],
+    "idle_delete_s": 180,
+    "idle_alert_extra_s": 120,
+    "no_job_grace_s": 300,
+    "startup_grace_s": 900,
+    "startup_grace_s_comment": "Target is no_job_grace_s (300) once Phase 9 image boot lands; until then boot=startup runs provision.sh (5-8 min) and needs 900.",
+    "unregistered_extra_s": 300,
+    "boot": "startup",
+    "image_max_age_d": 7,
+    "backstop_s": 900,
+    "job_max_s": 5400,
+    "max_run_s": {
+      "job_vm": 5400,
+      "packed_vm": 7200,
+      "aqa_vm": 3600,
+      "builder": 3600
+    }
+  },
+  "routing": {
+    "serve_window_s": 900,
+    "route_spill_s": 90,
+    "stuck_job_s": 1200
+  },
+  "budget": {
+    "_doc": "One daily budget. sub_budgets: a role with its own process and ledger (org-scaler = Moonhive-Pvt-Ltd org) gets a named share of it.",
+    "daily_usd": 4,
+    "daily_vm_min": 3000,
+    "sub_budgets": {
+      "org-scaler": { "daily_usd": 2, "daily_vm_min": 1200 }
+    }
+  },
+  "guard": {
+    "max_vms": 8,
+    "max_trips": 3,
+    "trip_window_s": 1800
+  },
+  "poll": {
+    "poll_s": 30,
+    "reconcile_s": 300,
+    "reconcile_no_webhook_s": 60,
+    "poll_window_h": 2,
+    "health_max_s": 600,
+    "stale_event_s": 600,
+    "mem_sample_s": 600,
+    "report_hour_utc": 3,
+    "aqa_reconcile_s": 600,
+    "aqa_lookback_s": 7200
+  },
+  "aqa": {
+    "daily_cap": 40,
+    "max_live": 3,
+    "requeue_backoff_min": [10, 20, 40],
+    "run_expiry_s": 21600
+  },
+  "roles": {
+    "_doc": "Per-role values for a second controller process (NBCI_ROLE). Keys are dotted paths into this file.",
+    "org-scaler": {
+      "poll.reconcile_s": 60,
+      "poll.poll_window_h": 720,
+      "vm.boot": "image"
+    }
+  },
+  "timeouts_min": {
+    "_doc": "Job timeout-minutes per tier for the reusable workflows; tests assert every job equals its tier here (GitHub needs the number in the YAML).",
+    "route": 5,
+    "notify": 5,
+    "gate": 20,
+    "gate_shell": 40,
+    "pr_unit": 35,
+    "pr_security": 35,
+    "pr_gate_aggregate": 5,
+    "security": 15,
+    "contract": 20,
+    "integration": 20,
+    "build_deploy": 25,
+    "preview_check": 10,
+    "preview_gate_ok": 25,
+    "preview_teardown": 10,
+    "s3_release": 90,
+    "sync_secrets": 15,
+    "rollback": 30
+  },
+  "retries": {
+    "npm_ci_attempts": 3,
+    "npm_ci_backoff_s": 15,
+    "health_checks": 15,
+    "health_check_sleep_s": 2
+  },
+  "gate_hosts": [],
+  "gate_hosts_comment": "Merge-gate hosts for scripts/nb-batch.sh. Empty = the PR checks are the gate (never a Mac Mini).",
+  "forbidden_labels": ["macmini", "macOS", "contabo", "ubuntu-latest"]
+}

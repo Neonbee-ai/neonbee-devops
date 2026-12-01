@@ -268,9 +268,8 @@ class Controller(unittest.TestCase):
 
     def test_every_vm_has_a_90_minute_delete_limit_and_no_service_account(self):
         self.assertIn("'instanceTerminationAction': 'DELETE', 'maxRunDuration': {'seconds': life}", self.src)
-        self.assertIn("life = MAX_VM_S + 900 if slots else MAX_RUN_S", self.src)    # packed VMs: 4 h + 15 min backstop
-        self.assertIn("MAX_RUN_S = int(E('MAX_RUN_S', '5400'))", self.src)
-        self.assertIn("MAX_VM_S = int(E('MAX_VM_S', '14400'))", self.src)
+        self.assertIn("life = L.PACKED_MAX_RUN_S if slots else MAX_RUN_S", self.src)    # hard lives from ci/policy.json
+        self.assertEqual((L.MAX_RUN_S, L.PACKED_MAX_RUN_S), (5400, 7200))
         self.assertIn("'serviceAccounts': L.service_accounts(c, PROJECT)", self.src)
 
     def test_dry_run_is_the_default(self):
@@ -868,7 +867,7 @@ class Aqa(unittest.TestCase):
 
     def test_given_the_contract_then_the_vm_is_spot_with_no_static_ip_and_disks_die_with_it(self):
         import nbci_aqa as A
-        b = A.vm_body({'service_account': 'a@p.iam', 'startup_script': '#!/bin/bash'}, 'n', 'us-central1-a', [], 'nbci', 5400)
+        b = A.vm_body({'service_account': 'a@p.iam', 'startup_script': '#!/bin/bash'}, 'n', 'us-central1-a', [], 'nbci')
         self.assertEqual(b['scheduling']['provisioningModel'], 'SPOT')
         self.assertEqual(b['scheduling']['instanceTerminationAction'], 'DELETE')
         self.assertTrue(b['disks'][0]['autoDelete'])
@@ -907,8 +906,8 @@ class Aqa(unittest.TestCase):
 
     def test_given_an_aqa_vm_older_than_aqa_max_then_the_reaper_deletes_it(self):
         vm = {'status': 'RUNNING', 'created': 0, 'cls': 'aqa'}
-        self.assertIsNone(L.vm_verdict(vm, None, False, 7199))
-        self.assertIn('120 min', L.vm_verdict(vm, None, False, 7200))
+        self.assertIsNone(L.vm_verdict(vm, None, False, L.AQA_MAX_S - 1))     # policy aqa_vm + backstop
+        self.assertIn('%d min' % (L.AQA_MAX_S // 60), L.vm_verdict(vm, None, False, L.AQA_MAX_S))
 
 
 class StandardVm(unittest.TestCase):

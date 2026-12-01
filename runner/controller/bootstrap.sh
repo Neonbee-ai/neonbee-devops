@@ -85,6 +85,8 @@ if [ ! -f $SRC/runner/controller/nbci.py ]; then
   exit 0
 fi
 
+# Lifecycle/time/cost values (budget, boot, poll/reconcile, lifetimes) live only in ci/policy.json; the env files
+# carry identity and secrets references only (metadata nbci-daily-cap / nbci-runner-boot / ... are no longer read).
 cat > /etc/nbci.env <<ENV
 GCP_PROJECT=$P
 GH_APP_ID=$APP
@@ -94,9 +96,6 @@ TRAIN_REPOS=$(attr nbci-train-repos || true)
 PULSE_MCP_URL=$(attr nbci-pulse-url || echo https://pulse.moonhive.in/mcp)
 NBCI_ALERT_TASK=$(attr nbci-alert-task || echo 71b8be5b)
 NBCI_HOST=$(attr nbci-host || echo nbci.moonhive.in)
-NB_DAILY_VM_MIN=$(attr nbci-daily-vm-min || echo 3000)
-NB_DAILY_CAP_USD=$(attr nbci-daily-cap || echo 4)
-RUNNER_BOOT=$(attr nbci-runner-boot || echo image)
 HANDS_OFF_LEGACY=$(attr nbci-hands-off-legacy || echo 1)
 ENV
 cat > /etc/systemd/system/nbci.service <<'U'
@@ -168,17 +167,12 @@ NBCI_ROLE=org-scaler
 NBCI_STEM=nbmh
 NBCI_DEFAULT_CLASS=moonhive
 NBCI_LABELS_FILE=/opt/nbci/src/ci/runner-labels-moonhive.json
-NBCI_POLL_WINDOW_H=$(attr nbci-moonhive-poll-h || echo 720)
 GH_TOKEN_SECRET=nbci-moonhive-gh-token
 STATE_FILE=/var/lib/nbci-moonhive/state.json
 HEARTBEAT_FILE=/var/lib/nbci-moonhive/heartbeat
 DRY_RUN=$([ "$NBMH" = on ] && echo 0 || echo 1)
 HANDS_OFF_LEGACY=0
 STALE_RUNNER_PREFIXES=nbmh-
-POLL_S=30
-RECONCILE_S=60
-NB_DAILY_CAP_USD=$(attr nbci-moonhive-daily-cap || echo 2)
-NB_DAILY_VM_MIN=$(attr nbci-moonhive-daily-vm-min || echo 1200)
 PULSE_MCP_URL=$(attr nbci-pulse-url || echo https://pulse.moonhive.in/mcp)
 NBCI_ALERT_TASK=$(attr nbci-moonhive-alert-task || attr nbci-alert-task || echo 71b8be5b)
 ENV

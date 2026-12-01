@@ -13,7 +13,7 @@
 #                                   merge -> main deploys green (HA) -> report -> routing off -> runners removed -> VM gone
 #   nb-batch.sh status [id]         batch progress, VM, runners, routing variables
 #   nb-batch.sh abort [id]          stop the controller, routing off, VM deleted, runners removed, proof nothing is left
-#   nb-batch.sh handoff [host]      move the running batch's watcher to the Mac Mini (needs gh only; default macmini)
+#   nb-batch.sh handoff <host>      move the running batch's watcher to <host> (needs gh only; no default host)
 #   nb-batch.sh smoke               infra smoke test (~$0.01): 1 runner on c2d-highcpu-2, registration, deploy-target ssh,
 #                                   self-delete on the done signal, full teardown + proof
 #   nb-batch.sh hold <id> [min]     raise the VM idle limit (default 40 min) while more dispatches are still to come
@@ -31,7 +31,7 @@
 # Env: GCP_PROJECT (gen-lang-client-0521938031), GCP_ZONE (europe-west1-b), NB_MACHINE (c2d-standard-16),
 #      NB_RUNNERS (16), NB_DISK_GB (100), NB_LIFETIME_MIN (60 = GCE hard delete), NB_DRAIN_MIN (15: routing expires and
 #      the VM drains this long before the hard delete), NB_IDLE_MIN (3), NB_FIRST_JOB_MIN (15), NB_POLL_S (30),
-#      NB_GATE_MIN (4: est. Mini gate minutes per PR), GATE_HOSTS (macmini), GCLOUD, NB_WS (workspace root)
+#      NB_GATE_MIN (4: est. Mini gate minutes per PR), GATE_HOSTS (default: ci/policy.json gate_hosts, empty = PR checks gate), GCLOUD, NB_WS (workspace root)
 set -euo pipefail
 
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
@@ -286,7 +286,7 @@ discover() {
 estimate() {  # <repos> <legs> <gate:on|ci-only> <machine> <runners>
   local tok=""; have_gcloud && tok=$("$GCLOUD" auth print-access-token 2>/dev/null || true)
   P=$1 LEGS=$2 GATE=$3 MACH=$4 R=$5 TOK=$tok DISK=$DISK_GB LIFE=$LIFETIME_MIN DRAIN=$DRAIN_MIN \
-  GATE_N=$(wc -w <<<"${GATE_HOSTS:-macmini}") GATE_MIN=${NB_GATE_MIN:-4} python3 - <<'EOP'
+  GATE_N=$(n=$(wc -w <<<"${GATE_HOSTS:-$(jq -r '.gate_hosts|join(" ")' "$(dirname "$0")/../ci/policy.json" 2>/dev/null)}"); echo $((n > 0 ? n : 1))) GATE_MIN=${NB_GATE_MIN:-4} python3 - <<'EOP'
 import os,json,time,math,urllib.request
 E=os.environ.get; P=int(E('P')); LEGS=int(E('LEGS')); R=int(E('R')); M=E('MACH')
 fam,kind,n=M.split('-')[0],M.split('-')[1],int(M.split('-')[-1]); ram=n*{'standard':4,'highcpu':2,'highmem':8}.get(kind,4)
@@ -761,8 +761,8 @@ cmd_abort() {
   proof
 }
 
-cmd_handoff() {  # move the watcher to the Mac Mini: gh only there; the VM self-deletes, routing expires on its own
-  local host=${1:-macmini} id d; id=$(need_id ""); d=$ST/$id
+cmd_handoff() {  # move the watcher to <host>: gh only there; the VM self-deletes, routing expires on its own
+  local host=${1:?handoff needs a host (no default host)} id d; id=$(need_id ""); d=$ST/$id
   alive "$id" || die "batch $id is not running"
   python3 - "$d/state.json" <<'EOP' || die "handoff only after every branch is pushed and its PR is open"
 import json,sys; s=json.load(open(sys.argv[1]))
