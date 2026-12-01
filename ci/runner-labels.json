@@ -205,21 +205,5 @@
       "vcpu": 0,
       "ips": 0
     }
-  },
-  "warm": {
-    "class": "legacy-s",
-    "count": 1,
-    "tz_offset_min": 330,
-    "days": [
-      0,
-      1,
-      2,
-      3,
-      4,
-      5
-    ],
-    "start": "09:00",
-    "end": "21:00",
-    "_doc": "Warm floor (user 2026-11-28, Pulse 73478df2): 1 legacy-s VM (e2-standard-2 Spot, 2 slots, labels of class legacy) kept up 09:00-21:00 IST Mon-Sat so PR gates skip the 5-8 min provision boot; ~$0.043/h x ~312 h = ~$13/month + disk. Outside the window, or cron flag /var/lib/nbci/warm != on (runner/controller/nbci-warm.sh, metadata nbci-warm=off), the normal 3-min idle delete applies. count 0 = off."
   }
 }

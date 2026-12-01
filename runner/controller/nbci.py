@@ -51,7 +51,7 @@ MAX_RUN_S = int(E('MAX_RUN_S', '5400'))
 # MAX_VM_S (GCE maxRunDuration = MAX_VM_S + 15 min as the backstop); no slot takes a new job after
 # MAX_VM_S - JOB_MAX_S, so a job that starts always finishes before the hard limit
 MAX_VM_S = int(E('MAX_VM_S', '14400'))
-WARM_FILE = E('WARM_FILE', L.WARM_FILE)   # 'on' / 'off', written by the nbci-warm cron (bootstrap.sh)
+WARM_FILE = E('WARM_FILE', L.WARM_FILE)   # pinned 'off' by bootstrap.sh; warm pool retired 2026-12-01
 JOB_MAX_S = int(E('JOB_MAX_S', '5400'))
 IDLE_S = int(E('IDLE_S', str(L.IDLE_S)))
 # RUNNER_BOOT=image (prebuilt family) | startup (stock ubuntu + provision.sh as startup-script, no image)

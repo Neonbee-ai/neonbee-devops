@@ -1017,11 +1017,10 @@ def update_action(ref, old, new, bad):
     return 'update'
 
 
-# -- Warm floor (user 2026-11-28, Pulse 73478df2): ci/runner-labels.json "warm" keeps `count` packed VMs of `class` up
-# inside the window (local = UTC + tz_offset_min, weekdays `days` 0=Mon, start <= HH:MM < end) so a PR gate never waits
-# for a VM boot (~5-8 min: packed VMs run provision.sh on stock Ubuntu). Approved exception to the 3-min idle delete
-# for those VMs only during those hours. Outside the window, or when the controller cron flag (WARM_FILE) is not 'on',
-# nothing changes: idle 3 min -> deleted, VM + disk. The window is the backstop for a stuck 'on' flag.
+# -- Warm floor: RETIRED (user 2026-12-01, "no warm CI/AutoQA VMs ever"). ci/runner-labels.json must not carry a
+# "warm" entry (tests/test_nbci_warm.py enforces it) and bootstrap.sh removes the cron and pins WARM_FILE to 'off', so
+# warm_on() is always False and every VM follows the 3-min idle delete (VM + disk). The helpers below stay only so an
+# absent config is handled explicitly; with no config they keep nothing and buy nothing.
 WARM_FILE = '/var/lib/nbci/warm'
 WARM_ROTATE_S = 1800    # replace a warm VM this long before its refill closes (caller passes JOB_MAX_S + boot)
 
@@ -1036,7 +1035,9 @@ def warm_window(now, w):
 
 
 def warm_on(now, w, flag):
-    """Warm floor active: the cron flag says 'on' AND the window holds."""
+    """Warm floor active only with a "warm" config AND the flag 'on' AND inside the window. No config -> False."""
+    if not w:
+        return False
     return (flag or '').strip() == 'on' and warm_window(now, w)
 
 

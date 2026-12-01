@@ -42,7 +42,7 @@ def once(gh, gcp, classes, since, now, seen=None):
 
 
 def warm_keep(vms, now):
-    """Warm-floor VMs (ci/runner-labels.json 'warm', cron flag on, inside the window) are never churn."""
+    """Warm floor retired 2026-12-01: no 'warm' config -> empty set, so every idle VM is reaped."""
     try:
         w = L.load(LABELS).get('warm') or {}
     except Exception:
