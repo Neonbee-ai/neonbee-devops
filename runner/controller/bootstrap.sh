@@ -288,14 +288,11 @@ cat > /etc/cron.d/nbci <<'CRON'
 */5 * * * * root /opt/nbci/src/runner/controller/watchdog.sh
 17 4 * * * root /opt/nbci/src/runner/controller/bootstrap.sh >/var/log/nbci-update.log 2>&1
 CRON
-# Warm floor schedule (Pulse 73478df2): 09:00-21:00 IST Mon-Sat = 03:30-15:30 UTC. The controller keeps the
-# ci/runner-labels.json "warm" VMs only while this flag is 'on' AND its own window check holds; 'off' lets the normal
-# 3-min idle delete remove them (VM + disk). Instance metadata nbci-warm=off disables it entirely.
-cat > /etc/cron.d/nbci-warm <<'CRON'
-30 3 * * 1-6 root /opt/nbci/src/runner/controller/nbci-warm.sh on
-30 15 * * * root /opt/nbci/src/runner/controller/nbci-warm.sh off
-CRON
-/opt/nbci/src/runner/controller/nbci-warm.sh auto || true
+# No warm pool, ever (user 2026-12-01): every CI/AutoQA VM follows the 3-min idle delete. Remove any warm-floor
+# cron a previous bootstrap installed and pin the flag off; ci/runner-labels.json has no "warm" entry
+# (tests/test_nbci_warm.py fails if it comes back).
+rm -f /etc/cron.d/nbci-warm
+mkdir -p /var/lib/nbci && echo off > /var/lib/nbci/warm
 systemctl daemon-reload
 systemctl enable --now caddy nbci nbci-guard nbci-update.timer
 if grep -qE "^MT_TRAIN=develop$" /etc/merge-train.env; then systemctl enable --now merge-train.timer; else systemctl disable --now merge-train.timer 2>/dev/null || true; fi

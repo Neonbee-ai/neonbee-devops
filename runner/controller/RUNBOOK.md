@@ -112,6 +112,9 @@ Merges are `gh pr merge --merge --match-head-commit` as the nb-ci App (never --a
   health = `nbci` active + `/healthz` 200 + loop heartbeat written after the restart and < 3 min old (waits up to 5 min).
   Failure: sha -> `/var/lib/nbci/bad-ref`, automatic rollback to the previous sha, alert. A 40-char sha in `nbci-ref` pins it.
   Logs: `journalctl -u nbci-update`. Manual move: `nbci-set-ref.sh <sha|main>` (also sets the scheduling below).
+* No warm pool (user 2026-12-01): no VM is kept up without a queued job; every CI/AutoQA VM is deleted after 3 min idle
+  (~90 s cold boot accepted). `ci/runner-labels.json` must not have a `"warm"` entry and bootstrap pins `/var/lib/nbci/warm`
+  to `off` (enforced by `tests/test_nbci_warm.py`).
 * Controller VM survives GCE events (run once, idempotent; also run by `nbci-set-ref.sh`, never by the controller):
   `gcloud compute instances set-scheduling nbci-controller --zone us-central1-a --project gen-lang-client-0521938031 --restart-on-failure --maintenance-policy=MIGRATE`
 * Stuck jobs: a queued job > 20 min (`NBCI_STUCK_JOB_S`) of a served class with a VM bought but none live is re-bought

@@ -1,4 +1,5 @@
-"""Warm floor (Pulse 73478df2): BDD scenarios for the pure decisions in runner/controller/nbci_logic.py."""
+"""Warm floor (Pulse 73478df2, RETIRED 2026-12-01): pure-decision scenarios in runner/controller/nbci_logic.py plus the
+contract that no warm pool can come back (user: "no warm CI/AutoQA VMs ever")."""
 import calendar, json, os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'runner', 'controller'))
 import nbci_logic as L  # noqa: E402
@@ -99,13 +100,37 @@ class WarmGuard(unittest.TestCase):
         self.assertEqual([x['name'] for x in L.excess_idle_vms(v, {}, {}, now, 8, 0)], ['a'])
 
 
-class WarmConfig(unittest.TestCase):
-    def test_given_canonical_config_then_warm_class_exists_and_is_spot_small(self):
-        cfg = json.load(open(os.path.join(os.path.dirname(__file__), '..', 'ci', 'runner-labels.json')))
-        w = cfg['warm']
-        byname = {c['name']: c for c in cfg['classes'] + L.size_variants(cfg['classes'])}
-        c = byname[w['class']]
-        self.assertEqual((c['machine'], c['spot'], w['count']), ('e2-standard-2', True, 1))
+ROOT = os.path.join(os.path.dirname(__file__), '..')
+
+
+class NoWarmPool(unittest.TestCase):
+    """User decision 2026-12-01: no warm CI/AutoQA VMs ever; every burst VM follows the 3-min idle delete."""
+
+    def cfg(self):
+        return json.load(open(os.path.join(ROOT, 'ci', 'runner-labels.json')))
+
+    def test_given_canonical_config_then_it_has_no_warm_entry(self):
+        self.assertNotIn('warm', self.cfg())
+
+    def test_given_no_config_and_flag_on_inside_window_then_warm_is_off(self):
+        w = self.cfg().get('warm') or {}
+        self.assertFalse(L.warm_on(utc('2026-11-28 04:30'), w, 'on'))
+        self.assertFalse(L.warm_on(utc('2026-11-28 04:30'), None, 'on'))
+
+    def test_given_no_config_then_no_vm_is_bought_or_kept(self):
+        now = utc('2026-11-28 04:30')
+        v = [dict(vm('a', now - 3600), slots=2, slot_names={})]
+        self.assertEqual(L.warm_want([], {}, now, MAX_S, ROT), 0)
+        self.assertEqual(L.warm_keep(v, {}), set())
+        self.assertEqual([x['name'] for x in L.excess_idle_vms(v, {}, {}, now, 8, 0, L.warm_keep(v, {}))], ['a'])
+
+    def test_given_bootstrap_then_warm_cron_removed_and_flag_pinned_off(self):
+        b = open(os.path.join(ROOT, 'runner', 'controller', 'bootstrap.sh')).read()
+        self.assertNotIn('cat > /etc/cron.d/nbci-warm', b)
+        self.assertNotIn('nbci-warm.sh', b)
+        self.assertIn('rm -f /etc/cron.d/nbci-warm', b)
+        self.assertIn('echo off > /var/lib/nbci/warm', b)
+        self.assertFalse(os.path.exists(os.path.join(ROOT, 'runner', 'controller', 'nbci-warm.sh')))
 
 
 if __name__ == '__main__':
