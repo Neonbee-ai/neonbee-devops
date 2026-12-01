@@ -1325,7 +1325,9 @@ def report(st, alert, today):
 
 def _safe(fn, *a):
     try: fn(*a)
-    except Exception as e: log('%s failed: %s' % (fn.__name__, str(e)[:300]))
+    except Exception as e:
+        # callable objects (GitHub) and partials have no __name__; the handler itself must never raise
+        log('%s failed: %s' % (getattr(fn, '__name__', type(fn).__name__), str(e)[:300]))
 
 
 def set_hook(gh, st=None):
