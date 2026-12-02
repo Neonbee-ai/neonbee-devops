@@ -205,7 +205,7 @@ class AqaResults(unittest.TestCase):
         try: nbci.aqa_trigger(self._gh(), G(), st, NOW, '2026-11-27', [])
         finally: nbci.DRY = dry
         self.assertEqual(len(st['aqa_pending']), 1)
-        self.assertNotIn(A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40), st.get('aqa', {}).get('done', {}))
+        self.assertNotIn(A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40, 'dev'), st.get('aqa', {}).get('done', {}))
 
     def test_given_the_bundle_already_exists_then_it_is_not_rebuilt_and_remembered(self):
         st = {}
@@ -262,7 +262,7 @@ class AqaResults(unittest.TestCase):
         self.assertIsNone(A.requeue_plan(3, NOW))
 
     def _unhealthy_run(self, retries=0):
-        key = A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40)
+        key = A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40, 'dev')
         ev = {'repo': 'so360-forms-be', 'run': {'id': 1, 'head_branch': 'develop', 'head_sha': 'd' * 40, 'workflow_id': 9}}
         st = fresh_state()
         st['aqa'] = {'done': {key: NOW - 900}, 'days': {time.strftime('%Y-%m-%d', time.gmtime(NOW)): 3}}
@@ -305,7 +305,7 @@ class AqaResults(unittest.TestCase):
         self.assertNotEqual(A.vm_name('dev', 'd' * 40, 1), A.vm_name('dev', 'd' * 40, 2))
 
     def test_given_a_requeued_event_inside_its_backoff_then_the_trigger_holds_it_and_after_the_backoff_it_proceeds(self):
-        key = A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40)
+        key = A.dedupe_key('so360-forms-be', 'd' * 40, 'f' * 40, 'dev')
         ev = A.requeue_event({'repo': 'so360-forms-be', 'run': {'id': 1, 'head_branch': 'develop', 'head_sha': 'd' * 40, 'workflow_id': 9}}, 1, NOW + 600)
         st, later = fresh_state(), []
 
@@ -612,7 +612,7 @@ class AqaIdempotentCreate(unittest.TestCase):
                 return {'items': [{'name': 'aqa-dev-dddddddd-1', 'status': 'RUNNING'}] if p.startswith('/zones/us-central1-a/') else []}
         st = fresh_state(); self._run(G(), st)
         self.assertEqual(posts, [])
-        self.assertIn('so360-forms-be@' + 'd' * 40, st['aqa']['done'])
+        self.assertIn('so360-forms-be@dev@' + 'd' * 40, st['aqa']['done'])
         self.assertEqual(st['aqa_pending'], [])
 
     def test_given_the_create_returns_409_then_no_other_zone_is_tried_and_the_run_is_recorded(self):
@@ -626,7 +626,7 @@ class AqaIdempotentCreate(unittest.TestCase):
             def wait_op(self, op, z, t): return op
         st = fresh_state(); self._run(G(), st)
         self.assertEqual(len(posts), 1)
-        self.assertIn('so360-forms-be@' + 'd' * 40, st['aqa']['done'])
+        self.assertIn('so360-forms-be@dev@' + 'd' * 40, st['aqa']['done'])
 
     def test_given_ci_jobs_waiting_then_a_big_aqa_run_still_gets_the_small_vm(self):
         self.assertEqual(A.sizing(30, ci_waiting=5), ('e2-standard-2', None))

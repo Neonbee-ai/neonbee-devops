@@ -75,10 +75,17 @@ def gs_split(uri):
     return b, o
 
 
-def dedupe_key(repo, sha, kit_sha=''):
-    """repo@sha@kit_sha: a neonbee-qa change (new kit sha) allows ONE fresh replay of an already-replayed deploy.
-    Without a kit sha (lookup failed) it is the legacy repo@sha."""
-    return '%s@%s@%s' % (repo, sha, kit_sha) if kit_sha else '%s@%s' % (repo, sha)
+def dedupe_key(repo, sha, kit_sha='', env=''):
+    """repo[@env]@sha[@kit_sha]: one AQA run per repo+env+sha. The env is part of the key so the same sha deployed to dev (develop)
+    and later to prod (main) is two runs, never one skipped as a duplicate. A neonbee-qa change (new kit sha) allows ONE fresh
+    replay of an already-replayed deploy. Without env/kit (legacy callers, lookup failed) those parts are left out."""
+    k = '%s@%s@%s' % (repo, env, sha) if env else '%s@%s' % (repo, sha)
+    return '%s@%s' % (k, kit_sha) if kit_sha else k
+
+
+def last_key(repo, env=''):
+    """Key of the last-replay result map: (repo, env), so a green dev replay never hides a red prod one (and vice versa)."""
+    return '%s@%s' % (repo, env) if env else repo
 
 
 REQUEUE_BACKOFF_MIN = tuple(P.get('aqa.requeue_backoff_min'))    # env_unhealthy (exit 5): re-queue after each, then one alert
@@ -102,14 +109,15 @@ def unrecord(state, key, today):
         days[today] -= 1
 
 
-def kit_for(ev, last, kit_sha):
+def kit_for(ev, last, kit_sha, env=''):
     """The kit sha that goes into this event's dedupe key. A neonbee-qa change re-replays an already-replayed deploy only when
     the repo's LAST replay was not green, or the event is a manual backfill; green repos keep the legacy repo@sha key
     (so one kit merge never re-runs every recent deploy and burns the daily cap)."""
     if not kit_sha:
         return ''
-    repo = ev.get('repo')
-    return kit_sha if ev.get('backfill') or (repo in (last or {}) and last[repo] != 'pass') else ''
+    repo, last = ev.get('repo'), last or {}
+    lk = last_key(repo, env) if last_key(repo, env) in last else repo       # legacy per-repo entries still count until replaced
+    return kit_sha if ev.get('backfill') or (lk in last and last[lk] != 'pass') else ''
 
 
 def cap_for(ev, cap):
@@ -204,11 +212,12 @@ def recent_deploy_events(runs, now, window_s=7200):
     return out
 
 
-def merge_pending(pending, extra, done, kit_sha='', last=None):
-    """pending + extra, one event per repo+sha+kit, skipping those that already had their AQA run."""
+def merge_pending(pending, extra, done, kit_sha='', last=None, cfg=None):
+    """pending + extra, one event per repo+env+sha+kit, skipping those that already had their AQA run. cfg = AQA config (derives each event's env)."""
     seen, out = set(done or {}), []
     for e in list(pending) + list(extra):
-        k = dedupe_key(e['repo'], e['run'].get('head_sha') or '', kit_for(e, last, kit_sha))
+        env = (deploy_env(e['run'], cfg) or '') if cfg is not None else ''
+        k = dedupe_key(e['repo'], e['run'].get('head_sha') or '', kit_for(e, last, kit_sha, env), env)
         if k in seen:
             continue
         seen.add(k); out.append(e)
