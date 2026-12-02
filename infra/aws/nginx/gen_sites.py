@@ -109,13 +109,19 @@ def http_conf(cat):
     return "".join(out)
 
 
+INTERNAL_BLOCKED = ("dailystore", "inbox", "forms")
+
+
 def api_conf(cat):
     out = [HEADER, redirect80("api.neonbee.app"), tls_server_head("api.neonbee.app", CF_CERT),
            "    client_max_body_size 50M;\n\n",
            "    location = / {\n        return 200 '{\"service\":\"NeonBee API Gateway\",\"version\":\"2.0\",\"environment\":\"aws\"}';\n"
            "        add_header Content-Type application/json;\n    }\n\n",
            "    location = /health {\n        return 200 '{\"status\":\"ok\",\"environment\":\"aws\"}';\n"
-           "        add_header Content-Type application/json;\n    }\n\n"]
+           "        add_header Content-Type application/json;\n    }\n\n",
+           # Server-to-server routes excluded from the module's global prefix (one-key provision/deprovision)
+           # are reached by Core on private upstreams only; never expose them on the public gateway.
+           "    location ~ ^/(%s)/internal/ {\n        return 404;\n    }\n\n" % "|".join(INTERNAL_BLOCKED)]
     for mod, svc, ws in GATEWAY:
         if svc not in cat:
             continue

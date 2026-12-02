@@ -53,6 +53,12 @@ class NginxSitesTest(unittest.TestCase):
         self.assertIn("proxy_pass http://nb_maintenance_prod;", api)
         self.assertIn("upstream nb_maintenance_prod { server 127.0.0.1:8058;", FILES["00-nb-http.conf"])
 
+    def test_given_internal_module_routes_when_generated_then_gateway_returns_404_before_module_prefix(self):
+        api = FILES["api.neonbee.app.conf"]
+        block = "location ~ ^/(dailystore|inbox|forms)/internal/ {\n        return 404;"
+        self.assertIn(block, api)
+        self.assertLess(api.index(block), api.index("location /dailystore/ {"))
+
     def test_given_mobility_not_in_catalog_when_generated_then_no_mobility_route(self):
         self.assertNotIn("/mobility/", FILES["api.neonbee.app.conf"])
 
