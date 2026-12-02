@@ -94,5 +94,60 @@
   },
   "gate_hosts": [],
   "gate_hosts_comment": "Merge-gate hosts for scripts/nb-batch.sh. Empty = the PR checks are the gate (never a Mac Mini).",
-  "forbidden_labels": ["macmini", "macOS", "contabo", "ubuntu-latest"]
+  "forbidden_labels": ["macmini", "macOS", "contabo", "ubuntu-latest"],
+  "drift": {
+    "_doc": "nbci_drift.py (nbci-drift.timer) compares the live controller with git and this file. Auto-revert only code (nbci-update) and nbci* unit files; everything else alerts. Env files and instance metadata may carry only the keys bootstrap.sh itself writes/reads (parsed from it) plus metadata_allow: any other key (above all a copy of a policy knob) is drift. Names only, never values, in logs and alerts.",
+    "interval_min": 10,
+    "alert_dedupe_s": 3600,
+    "code_settle_s": 1200,
+    "state_file": "/var/lib/nbci/drift.json",
+    "src_dir": "/opt/nbci/src",
+    "unit_dir": "/etc/systemd/system",
+    "unit_prefix": "nbci",
+    "controller": {
+      "name": "nbci-controller",
+      "zone": "us-central1-a"
+    },
+    "cron_allow": [],
+    "cron_d_allow": [
+      "nbci"
+    ],
+    "env_files": [
+      "/etc/nbci-moonhive.env",
+      "/etc/nbci.env"
+    ],
+    "env_knob_names": [
+      "NBCI_DAILY_CAP",
+      "NBCI_RUNNER_BOOT",
+      "NBCI_IDLE_S",
+      "NBCI_MAX_VM_S",
+      "NBCI_STUCK_JOB_S",
+      "NBCI_MAX_VMS",
+      "NBCI_RECONCILE_S",
+      "NBCI_POLL_S",
+      "NBCI_BUDGET_USD",
+      "IDLE_S",
+      "MAX_VM_S",
+      "DAILY_CAP",
+      "RECONCILE_S",
+      "POLL_S",
+      "RUNNER_BOOT",
+      "MAX_VMS",
+      "POLL_WINDOW_H"
+    ],
+    "metadata_allow": [
+      "startup-script",
+      "ssh-keys",
+      "enable-oslogin",
+      "block-project-ssh-keys",
+      "google-logging-enabled",
+      "google-monitoring-enabled"
+    ],
+    "off_values": [
+      "off",
+      "0",
+      "false",
+      ""
+    ]
+  }
 }

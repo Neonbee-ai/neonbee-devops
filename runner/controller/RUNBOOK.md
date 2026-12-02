@@ -187,3 +187,14 @@ Switch: repo variable `AQA_AUTOFIX` = `off` (default) | `dry` (plan + Pulse comm
 (Haiku) per run, `AQA_AUTOFIX_DAILY_USD` (30) across runs, 2 attempts per case (PR body marker `aqa-autofix-case: <key>`).
 Prod replays are classified only. Secrets: `AQA_AUTOFIX_ANTHROPIC_KEY`, `PULSE_TOKEN`, `NBCI_TEAMS_WEBHOOK` (repo), `PAT_TOKEN` (org).
 Manual run: `gh workflow run aqa-autofix.yml -R Neonbee-ai/neonbee-devops -f payload="$(cat payload.json)"`.
+
+## Drift detector (Phase 4)
+
+* `nbci-drift.timer` (every `drift.interval_min` of `ci/policy.json`) runs `nbci_drift.py`: compares code (`/opt/nbci/src` HEAD vs the
+  followed `nbci-ref`, dirty tree), `nbci*` unit files (vs bootstrap.sh / repo units), cron, `/etc/nbci*.env` keys (names only), instance
+  metadata (allow-list) and runner VMs (Spot, max life, idle, static IP). Result: `/var/lib/nbci/drift.json`; alerts deduped per hour.
+* Auto-reverts only code (`systemctl start nbci-update`) and `nbci*` unit files (re-rendered from git, daemon-reload, restart of that unit).
+  Everything else is an alert; VM deletion stays with `nbci-guard`. Logs: `journalctl -u nbci-drift`.
+* One-time owner action (the controller SA cannot write its own metadata, so `nbci-set-ref.sh` fails without it; bootstrap prints it when missing):
+  `SA=$(gcloud compute instances describe nbci-controller --zone us-central1-a --project gen-lang-client-0521938031 --format='value(serviceAccounts[0].email)') && gcloud iam service-accounts add-iam-policy-binding "$SA" --project gen-lang-client-0521938031 --member "serviceAccount:$SA" --role roles/iam.serviceAccountUser`
+  Until then `nbci-set-ref.sh` moves the code once via `NBCI_REF_OVERRIDE` (not persisted); the drift job never writes metadata.
