@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Phase 5 central deploy: the nbci App turns a push into a workflow_dispatch of the central deploy.yml.
+
+Every value comes from ci/policy.json `deploy` (via nbci_policy). Pure functions (tested in tests/test_nbci_deploy.py)
+plus a small CLI used by .github/workflows/deploy.yml:
+  resolve <repo> <branch>        -> JSON: effective mode, kind, service values for that branch, retry values
+  stage <kind> <src> <out>       -> build the artifact tree (FE: dist contents; BE: dist + prod node_modules)
+  verify <kind> <out>            -> exit 1 when the artifact is not complete
+  get KEY | exports              -> one value / vite env exports from env CFG (the resolved config)
+Canary: the dispatch targets `deploy.central_ref`, so only the listed pilot repos reach the new workflow and a
+bad central change never touches the other ~80 repos. Old per-repo workflows keep deploying (rollback path)."""
+import json, os, shutil, subprocess, sys
+
+ZERO = '0' * 40
+BE_EXCLUDES = ['.env*', '.slot', 'dist-prev', '.nb-ecosystem.*.json']     # VM-owned files an artifact sync must never delete
+
+
+def _deploy(policy):
+    return policy['deploy']
+
+
+def branch_of(push):
+    ref = push.get('ref') or ''
+    return ref[len('refs/heads/'):] if ref.startswith('refs/heads/') else ''
+
+
+def effective_mode(policy, repo, branch):
+    """live only when ALL of: policy mode live, the repo's old deploy is switched off (live_repos), branch is live-capable."""
+    d = _deploy(policy)
+    ok = d['mode'] == 'live' and repo in d['live_repos'] and branch in d['live_branches']
+    return 'live' if ok else 'dry-run'
+
+
+def plan(push, policy):
+    """The dispatch for one push event, or None. `push` is a GitHub push payload (+ `_repo`)."""
+    d = _deploy(policy)
+    repo = push.get('_repo') or (push.get('repository') or {}).get('name', '')
+    branch, sha = branch_of(push), push.get('after') or ''
+    if repo not in d['central_pilot'] or branch not in d['central_branches']:
+        return None
+    if push.get('deleted') or not sha or sha == ZERO:
+        return None
+    return {'repo': repo, 'sha': sha, 'branch': branch, 'mode': effective_mode(policy, repo, branch)}
+
+
+def dispatch_request(pl, policy):
+    """(api path, body) for the workflow_dispatch of the central workflow at the canary ref."""
+    d = _deploy(policy)
+    path = 'repos/%s/actions/workflows/%s/dispatches' % (d['devops_repo'], d['central_workflow'])
+    return path, {'ref': d['central_ref'], 'inputs': {'repo': pl['repo'], 'sha': pl['sha'], 'branch': pl['branch']}}
+
+
+def fresh(seen, pl, now, window_s):
+    """Webhook redelivery guard: True once per (repo, branch, sha) inside window_s. Mutates and prunes `seen`."""
+    for k in [k for k, t in seen.items() if now - t >= window_s]:
+        del seen[k]
+    key = '%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha'])
+    if key in seen:
+        return False
+    seen[key] = now
+    return True
+
+
+def handle_pushes(gh, pushes, policy, seen, now, dry, log):
+    """Dispatch the central deploy for each pilot push. Never raises (a failed dispatch must not stall the controller;
+    the old per-repo workflow still deploys). Returns the plans acted on."""
+    done = []
+    for p in pushes:
+        pl = plan(p, policy)
+        if not pl or not fresh(seen, pl, now, _deploy(policy)['dedupe_s']):
+            continue
+        path, body = dispatch_request(pl, policy)
+        if dry:
+            log('DRY central deploy', pl, '->', path, body['ref'])
+        else:
+            try:
+                gh(path, 'POST', body)
+                log('central deploy dispatched', pl)
+            except Exception as e:
+                log('central deploy dispatch failed', pl, e)
+                seen.pop('%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), None)   # a retry may dispatch it again
+                continue
+        done.append(pl)
+    return done
+
+
+# ── artifact layout ─────────────────────────────────────────────────────────────────────────────────
+def layout(kind):
+    """What the artifact holds. FE: the contents of dist/ (rsynced onto the nginx root). BE: dist/ + package files +
+    production node_modules, built on the runner so the VM runs ZERO npm (rule 0: no installs on VMs)."""
+    if kind == 'backend':
+        return {'copy': ['dist', 'package.json', 'package-lock.json'], 'prod_deps': True, 'root_files': ['package.json', 'package-lock.json'],
+                'must_exist': ['dist', 'package.json', 'package-lock.json', 'node_modules'], 'excludes': BE_EXCLUDES}
+    if kind == 'vite-mfe':
+        return {'copy': [], 'flat_dist': True, 'prod_deps': False, 'must_exist': ['index.html'], 'excludes': []}
+    raise ValueError('unknown kind %r' % kind)
+
+
+def devdep_leaks(pkg, installed):
+    """devDependencies names that sit in the artifact's node_modules although they are not production dependencies."""
+    dev, prod = set(pkg.get('devDependencies', {})), set(pkg.get('dependencies', {}))
+    return sorted((dev - prod) & set(installed))
+
+
+def stage(kind, src, out):
+    lay = layout(kind)
+    if os.path.exists(out):
+        shutil.rmtree(out)
+    os.makedirs(out)
+    if lay.get('flat_dist'):
+        shutil.copytree(os.path.join(src, 'dist'), out, dirs_exist_ok=True)
+        return out
+    for name in lay['copy']:
+        s, t = os.path.join(src, name), os.path.join(out, name)
+        shutil.copytree(s, t) if os.path.isdir(s) else shutil.copy2(s, t)
+    if lay['prod_deps']:     # clean prod-only install inside the artifact dir, never the build tree
+        cmd = ['npm', 'ci', '--omit=dev', '--legacy-peer-deps', '--no-audit', '--no-fund']
+        subprocess.run(cmd, cwd=out, check=True)
+    return out
+
+
+def verify(kind, out):
+    """Missing paths (empty list = complete)."""
+    return [m for m in layout(kind)['must_exist'] if not os.path.exists(os.path.join(out, m))]
+
+
+def remote_dir(service_dir, branch):
+    """Dev VM keeps the service under /github/neonbee-dev (old workflow: Deploy to Dev)."""
+    if branch != 'develop':
+        return service_dir
+    if service_dir.startswith('/github/neonbee/'):
+        return '/github/neonbee-dev/' + service_dir[len('/github/neonbee/'):]
+    return service_dir.rstrip('/') + '-dev'
+
+
+def resolve(repo, branch, policy):
+    d = _deploy(policy)
+    if repo not in d['central_pilot'] or branch not in d['central_branches']:
+        raise SystemExit('%s@%s is not in deploy.central_pilot / central_branches' % (repo, branch))
+    svc = d['services'][repo]
+    per = dict(svc.get(branch, {}))
+    cfg = {k: v for k, v in svc.items() if k not in ('develop', 'main', 'qa')}
+    cfg.update(per)
+    cfg.update({'repo': repo, 'branch': branch, 'mode': effective_mode(policy, repo, branch),
+                'env_target': 'dev' if branch == 'develop' else 'prod',
+                'ci_attempts': policy['retries']['npm_ci_attempts'], 'ci_backoff_s': policy['retries']['npm_ci_backoff_s'],
+                'health_checks': policy['retries']['health_checks'], 'health_sleep_s': policy['retries']['health_check_sleep_s']})
+    if cfg['kind'] == 'backend':
+        cfg['target_dir'] = remote_dir(cfg['service_dir'], branch)
+        cfg.setdefault('pm2_name', '%s-%s' % (cfg['service_name'], 'dev' if branch == 'develop' else 'prod'))
+    else:
+        cfg['target_dir'] = cfg['nginx_root']
+    cfg['excludes'] = layout(cfg['kind'])['excludes']
+    return cfg
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ''
+    if cmd == 'resolve':
+        import nbci_policy
+        print(json.dumps(resolve(argv[2], argv[3], nbci_policy.POLICY)))
+    elif cmd == 'get':          # get KEY  (reads the resolved config from env CFG)
+        v = json.loads(os.environ['CFG']).get(argv[2], '')
+        print(' '.join('--exclude=' + x for x in v) if argv[2] == 'excludes' else v)
+    elif cmd == 'exports':      # shell `export` lines for the vite env of the resolved config (env CFG)
+        import shlex
+        for line in str(json.loads(os.environ['CFG']).get('vite_env', '')).splitlines():
+            if '=' in line:
+                k, v = line.split('=', 1)
+                print('export %s=%s' % (shlex.quote(k), shlex.quote(v)))
+    elif cmd == 'stage':
+        print(stage(argv[2], argv[3], argv[4]))
+    elif cmd == 'verify':
+        miss = verify(argv[2], argv[3])
+        if miss:
+            print('artifact incomplete, missing: %s' % ', '.join(miss), file=sys.stderr)
+            return 1
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.exit(main(sys.argv))

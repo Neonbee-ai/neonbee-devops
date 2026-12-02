@@ -274,6 +274,7 @@ TIERS = {
     'neonbee-preview-teardown': {'teardown': 'preview_teardown'},
     'neonbee-sync-secrets-aws': {'sync': 'sync_secrets'},
     'neonbee-rollback': {'rollback': 'rollback', 'notify': 'notify'},
+    'deploy': {'route': 'route', 'unit': 'pr_unit', 'security': 'security', 'build-deploy': 'build_deploy'},
 }
 ROUTED = ('neonbee-deploy-backend', 'neonbee-deploy-nextjs', 'neonbee-deploy-preview', 'neonbee-deploy-prod',
           'neonbee-deploy-vite-mfe', 'neonbee-pr-gate')
