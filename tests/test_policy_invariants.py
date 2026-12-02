@@ -79,20 +79,30 @@ class UserDecisions(unittest.TestCase):
     def test_given_every_vm_class_then_it_has_a_hard_life(self):
         m = POLICY['vm']['max_run_s']
         self.assertEqual(set(m), {'job_vm', 'packed_vm', 'aqa_vm', 'builder'})
-        self.assertEqual(m['packed_vm'], 7200)
+        self.assertEqual(m['packed_vm'], 14400)   # user decision 2026-12-02
         self.assertEqual(m['aqa_vm'], 3600)
-        self.assertTrue(all(isinstance(v, int) and 0 < v <= 7200 for v in m.values()), m)
+        self.assertTrue(all(isinstance(v, int) and 0 < v <= 14400 for v in m.values()), m)
 
     def test_given_packed_vm_then_a_started_job_finishes_before_the_hard_life(self):
         v = POLICY['vm']
         self.assertGreater(v['max_run_s']['packed_vm'] - v['backstop_s'], v['job_max_s'])
 
-    def test_given_budget_then_one_daily_cap_and_sub_budgets_fit_inside_it(self):
+    def test_given_budget_then_one_daily_cap_of_4_and_no_sub_budget(self):
         b = POLICY['budget']
         self.assertEqual(b['daily_usd'], 4)
-        for name, sb in b.get('sub_budgets', {}).items():
-            self.assertLessEqual(sb['daily_usd'], b['daily_usd'], name)
-            self.assertLessEqual(sb['daily_vm_min'], b['daily_vm_min'], name)
+        self.assertEqual(set(k for k in b if not k.startswith('_')), {'daily_usd', 'daily_vm_min'})
+        self.assertNotRegex(json.dumps(POLICY).lower(), r'sub_budget|sub-budget')
+        self.assertNotIn('sub_budgets', json.load(open(SCHEMA_PATH))['properties']['budget']['properties'])
+
+    def test_given_packed_vm_then_it_accepts_jobs_while_one_max_job_can_still_finish(self):
+        import nbci_logic as L
+        v = POLICY['vm']
+        window = v['max_run_s']['packed_vm'] - v['backstop_s'] - v['job_max_s']
+        self.assertEqual(window, 8100)
+        vm = {'created': 1000}
+        c = {'slots': 4}
+        self.assertTrue(L.refill_open(vm, c, 1000 + window - 1, L.MAX_VM_S, L.JOB_MAX_S))
+        self.assertFalse(L.refill_open(vm, c, 1000 + window, L.MAX_VM_S, L.JOB_MAX_S))
 
     def test_given_spot_then_only_the_standard_classes_are_not_spot(self):
         self.assertEqual(POLICY['vm']['spot'], 'burst_only')
@@ -154,13 +164,25 @@ class LoaderEqualsPolicy(unittest.TestCase):
         for k in ('daily_cap', 'max_live', 'max_run_s', 'backstop_s'):
             self.assertNotIn(k, a)
 
-    def test_given_org_scaler_role_then_its_overrides_and_sub_budget_apply(self):
+    def test_given_org_scaler_role_then_its_overrides_apply_and_budget_is_the_one_budget(self):
         p = self.P.load(role='org-scaler')
         self.assertEqual(p['poll']['reconcile_s'], 60)
         self.assertEqual(p['poll']['poll_window_h'], 720)
         self.assertEqual(p['vm']['boot'], 'image')
-        self.assertEqual(p['budget']['daily_usd'], POLICY['budget']['sub_budgets']['org-scaler']['daily_usd'])
-        self.assertEqual(self.P.load(role='main')['budget']['daily_usd'], POLICY['budget']['daily_usd'])
+        self.assertEqual(p['budget'], POLICY['budget'])
+        self.assertEqual(self.P.load(role='main')['budget'], POLICY['budget'])
+
+    def test_given_two_controller_processes_then_total_spend_gates_at_the_one_cap(self):
+        """Main + org-scaler add into one ledger; each gates on the total, so together they stop at $4."""
+        import tempfile, nbci_ledger as G, nbci_logic as L
+        path = os.path.join(tempfile.mkdtemp(), 'ledger.json')
+        cap = POLICY['budget']['daily_usd']
+        self.assertEqual(G.add('2026-12-02', 1.5, 30, path), (1.5, 30))       # main
+        self.assertEqual(L.spend_state(G.add('2026-12-02', 1.5, 30, path)[0], cap), 'warn50')   # org-scaler sees 3.0
+        usd, mins = G.add('2026-12-02', 1.0, 20, path)                          # main again
+        self.assertEqual((usd, mins), (4.0, 80))
+        self.assertEqual(L.spend_state(usd, cap), 'capped')
+        self.assertEqual(G.add('2026-12-03', 0.5, 5, path), (0.5, 5))           # a new UTC day starts at zero
 
     def test_given_a_role_override_for_an_unknown_key_then_load_fails(self):
         import tempfile

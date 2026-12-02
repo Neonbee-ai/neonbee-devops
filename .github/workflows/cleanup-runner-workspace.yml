@@ -10,7 +10,7 @@ on:
 
 jobs:
   cleanup:
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, runner-vm]
     timeout-minutes: 5
     steps:
       - name: Remove stale workspace
@@ -45,7 +45,7 @@ jobs:
     continue-on-error: true
     needs: [cleanup]
     if: always()
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, runner-vm]
     steps:
       - name: Post result to Teams
         env:

@@ -12,7 +12,7 @@
     "vm": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["spot", "standard_classes", "idle_delete_s", "idle_alert_extra_s", "no_job_grace_s", "startup_grace_s", "startup_grace_s_comment", "unregistered_extra_s", "boot", "image_max_age_d", "backstop_s", "job_max_s", "max_run_s"],
+      "required": ["spot", "standard_classes", "idle_delete_s", "idle_alert_extra_s", "no_job_grace_s", "startup_grace_s", "startup_grace_s_comment", "unregistered_extra_s", "boot", "image_max_age_d", "backstop_s", "job_max_s", "settle_s", "max_run_s"],
       "properties": {
         "_doc": { "type": "string" },
         "spot": { "enum": ["burst_only"] },
@@ -27,13 +27,14 @@
         "image_max_age_d": { "type": "integer", "minimum": 1, "maximum": 30 },
         "backstop_s": { "type": "integer", "minimum": 0, "maximum": 900 },
         "job_max_s": { "type": "integer", "minimum": 600, "maximum": 5400 },
+        "settle_s": { "type": "integer", "minimum": 10, "maximum": 300 },
         "max_run_s": {
           "type": "object",
           "additionalProperties": false,
           "required": ["job_vm", "packed_vm", "aqa_vm", "builder"],
           "properties": {
             "job_vm": { "type": "integer", "minimum": 600, "maximum": 5400 },
-            "packed_vm": { "type": "integer", "minimum": 600, "maximum": 7200 },
+            "packed_vm": { "type": "integer", "minimum": 600, "maximum": 14400 },
             "aqa_vm": { "type": "integer", "minimum": 600, "maximum": 3600 },
             "builder": { "type": "integer", "minimum": 600, "maximum": 3600 }
           }
@@ -57,16 +58,7 @@
       "properties": {
         "_doc": { "type": "string" },
         "daily_usd": { "type": "number", "minimum": 0, "maximum": 4 },
-        "daily_vm_min": { "type": "integer", "minimum": 0 },
-        "sub_budgets": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["daily_usd", "daily_vm_min"],
-            "properties": { "daily_usd": { "type": "number", "minimum": 0 }, "daily_vm_min": { "type": "integer", "minimum": 0 } }
-          }
-        }
+        "daily_vm_min": { "type": "integer", "minimum": 0 }
       }
     },
     "guard": {

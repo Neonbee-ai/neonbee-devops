@@ -269,7 +269,7 @@ class Controller(unittest.TestCase):
     def test_every_vm_has_a_90_minute_delete_limit_and_no_service_account(self):
         self.assertIn("'instanceTerminationAction': 'DELETE', 'maxRunDuration': {'seconds': life}", self.src)
         self.assertIn("life = L.PACKED_MAX_RUN_S if slots else MAX_RUN_S", self.src)    # hard lives from ci/policy.json
-        self.assertEqual((L.MAX_RUN_S, L.PACKED_MAX_RUN_S), (5400, 7200))
+        self.assertEqual((L.MAX_RUN_S, L.PACKED_MAX_RUN_S), (5400, 14400))
         self.assertIn("'serviceAccounts': L.service_accounts(c, PROJECT)", self.src)
 
     def test_dry_run_is_the_default(self):

@@ -31,6 +31,7 @@ import base64, hashlib, hmac, http.server, json, os, subprocess, sys, threading,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import nbci_logic as L
+import nbci_ledger as LEDGER  # noqa: E402  the ONE shared daily-spend ledger (main + org-scaler)
 import nbci_policy as P  # noqa: E402  the only source of lifecycle/time/cost values (ci/policy.json)
 import nbci_aqa as A  # noqa: E402
 import nb_release  # noqa: E402
@@ -962,25 +963,29 @@ def tick(gh, gcp, st, mode='scale'):
         vms, gce_ok = [], False; failures.append(('-', L.classify_gce_error(str(e)))); log('gce list failed', str(e)[:200])
     # spend ledger: real price x time each VM ran since the last pass
     dt_h = min(now - st['last'].get('ledger', now), 600) / 3600.0; st['last']['ledger'] = now
-    day['vm_min'] += L.vm_minutes(vms, dt_h * 3600)
-    vm_room = L.minutes_gate(day['vm_min'], DAILY_VM_MIN)
-    if not vm_room:
-        notify(st, 'daily VM-minutes cap reached: %.0f of %.0f min today; no gate or AQA VM starts (deploy VMs are exempt) until 00:00 UTC. '
-               'Raise budget.daily_vm_min in ci/policy.json (PR) to lift it.' % (day['vm_min'], DAILY_VM_MIN), key='vmcap' + today, window_s=86400)
-    if L.minutes_warn80(day['vm_min'], DAILY_VM_MIN):
-        notify(st, 'daily VM-minutes at 80%%: %.0f of %.0f min used today' % (day['vm_min'], DAILY_VM_MIN), key='vm80' + today, window_s=86400)
+    d_min, d_usd = L.vm_minutes(vms, dt_h * 3600), 0.0
     for v in vms:
         if v['status'] in ('RUNNING', 'STAGING', 'PROVISIONING'):
             c = byname.get(v['cls'], byname[DEFAULT_CLS])
-            day['usd'] += L.hourly_usd(dict(c, vcpu=v['vcpu']), prices) * dt_h
+            d_usd += L.hourly_usd(dict(c, vcpu=v['vcpu']), prices) * dt_h
             day['vcpu_h'][v['cls']] = day['vcpu_h'].get(v['cls'], 0) + v['vcpu'] * dt_h
-    spend = L.spend_state(day['usd'], CAP_USD)
+    day['vm_min'] += d_min; day['usd'] += d_usd
+    # ONE budget: the gates read the shared ledger total of every controller process, not this process's own day
+    try: tot_usd, tot_min = LEDGER.add(today, d_usd, d_min)
+    except OSError as e: log('ledger unusable, own totals', e); tot_usd, tot_min = day['usd'], day['vm_min']
+    vm_room = L.minutes_gate(tot_min, DAILY_VM_MIN)
+    if not vm_room:
+        notify(st, 'daily VM-minutes cap reached: %.0f of %.0f min today; no gate or AQA VM starts (deploy VMs are exempt) until 00:00 UTC. '
+               'Raise budget.daily_vm_min in ci/policy.json (PR) to lift it.' % (tot_min, DAILY_VM_MIN), key='vmcap' + today, window_s=86400)
+    if L.minutes_warn80(tot_min, DAILY_VM_MIN):
+        notify(st, 'daily VM-minutes at 80%%: %.0f of %.0f min used today' % (tot_min, DAILY_VM_MIN), key='vm80' + today, window_s=86400)
+    spend = L.spend_state(tot_usd, CAP_USD)
     levels = ('ok', 'warn50', 'warn80', 'capped')
     for lvl in levels[1:]:
         key = today + lvl
         if levels.index(spend) >= levels.index(lvl) and key not in st['alerted']:
             st['alerted'][key] = now
-            alert('CI spend today $%.2f of $%.2f cap (%s)%s' % (day['usd'], CAP_USD, lvl,
+            alert('CI spend today $%.2f of $%.2f cap (%s)%s' % (tot_usd, CAP_USD, lvl,
                   ': only deploy VMs start until 00:00 UTC' if lvl == 'capped' else ''))
     # VMs lost to GCE (Spot preemption: TERMINATED or gone without our delete) -> their failed jobs are re-run once
     if gce_ok and mode == 'scale':
