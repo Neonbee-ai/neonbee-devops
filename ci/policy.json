@@ -187,8 +187,6 @@
       "POLL_WINDOW_H"
     ],
     "metadata_allow": [
-      "nbci-daily-cap",
-      "nbci-runner-boot",
       "startup-script",
       "ssh-keys",
       "enable-oslogin",

@@ -45,12 +45,12 @@ class CommitGreen(unittest.TestCase):
 
 
 class MetadataAllow(unittest.TestCase):
-    def test_given_daily_cap_and_runner_boot_keys_then_no_metadata_drift(self):
+    def test_given_stale_daily_cap_and_runner_boot_keys_then_they_drift_again(self):
         pol = P.get('drift'); boot = open(os.path.join(ROOT, 'runner', 'controller', 'bootstrap.sh')).read()
 
         class FakeP:
             metadata = lambda s: {'nbci-daily-cap': '40', 'nbci-runner-boot': '60', 'nbci-ref': 'main'}
-        self.assertEqual(D.check_metadata(FakeP(), pol, boot), [])
+        self.assertEqual(sorted(i['key'] if isinstance(i, dict) and 'key' in i else str(i) for i in D.check_metadata(FakeP(), pol, boot)).__len__(), 2)
 
     def test_given_an_unknown_key_then_it_still_drifts(self):
         pol = P.get('drift'); boot = open(os.path.join(ROOT, 'runner', 'controller', 'bootstrap.sh')).read()
