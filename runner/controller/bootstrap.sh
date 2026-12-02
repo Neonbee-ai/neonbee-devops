@@ -125,6 +125,8 @@ install -m 644 /opt/nbci/src/runner/controller/nbci-guard.service /etc/systemd/s
 # Drift detector (Phase 4): nbci_drift.py compares these units, cron, env, metadata and VMs with git / ci/policy.json.
 install -m 644 /opt/nbci/src/runner/controller/nbci-drift.service /etc/systemd/system/nbci-drift.service
 install -m 644 /opt/nbci/src/runner/controller/nbci-drift.timer /etc/systemd/system/nbci-drift.timer
+DRIFT_MIN=$(cd /opt/nbci/src/runner/controller && python3 -c "import nbci_policy as P; print(int(P.get('drift')['interval_min']))" 2>/dev/null || echo 10)
+sed -i "s/@DRIFT_INTERVAL_MIN@/$DRIFT_MIN/g" /etc/systemd/system/nbci-drift.timer
 # Auto-update (Pulse 652ffcd8): every 10 min nbci_update.py moves the controller to the new sha of nbci-ref (a branch
 # name such as main; a pinned sha never moves), health-checks it and rolls back + alerts when it fails.
 cat > /etc/systemd/system/nbci-update.service <<'U'
@@ -283,7 +285,7 @@ $HOST, ${IP//./-}.sslip.io {
 C
 cat > /etc/cron.d/nbci <<'CRON'
 */5 * * * * root /opt/nbci/src/runner/controller/watchdog.sh
-17 4 * * * root /opt/nbci/src/runner/controller/bootstrap.sh >/var/log/nbci-update.log 2>&1
+17 4 * * * root flock -n /run/nbci-boot.lock /opt/nbci/src/runner/controller/bootstrap.sh >/var/log/nbci-update.log 2>&1
 CRON
 # No warm pool, ever (user 2026-12-01): every CI/AutoQA VM follows the 3-min idle delete. Remove any warm-floor
 # cron a previous bootstrap installed and pin the flag off; ci/runner-labels.json has no "warm" entry

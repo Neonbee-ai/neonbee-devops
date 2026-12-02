@@ -23,7 +23,7 @@ BANNED_MD = ('nbci-night', 'nbci-nt-')   # retired night train keys: never allow
 
 
 # ---- pure parsing ---------------------------------------------------------------------------------------------
-def rendered_units(boot_text, ctl_dir, unit_dir, prefix):
+def rendered_units(boot_text, ctl_dir, unit_dir, prefix, interval_min=None):
     """{unit file name: text} bootstrap.sh would install: quoted heredocs `cat > <unit_dir>/<name> <<'TAG'` and
     `install ... <ctl_dir file> <unit_dir>/<name>` (repo-held units). Only names starting with prefix."""
     out = {}
@@ -32,7 +32,10 @@ def rendered_units(boot_text, ctl_dir, unit_dir, prefix):
         out[m.group(1)] = m.group(3)
     for m in re.finditer(r'(?m)^install -m \d+ \S+/runner/controller/(\S+) %s/(%s[\w@.-]*)\s*$' % (d, re.escape(prefix)), boot_text):
         try:
-            out[m.group(2)] = open(os.path.join(ctl_dir, m.group(1))).read()
+            txt = open(os.path.join(ctl_dir, m.group(1))).read()
+            if interval_min is not None:     # bootstrap.sh seds the same placeholder from policy drift.interval_min
+                txt = txt.replace('@DRIFT_INTERVAL_MIN@', str(interval_min))
+            out[m.group(2)] = txt
         except OSError:
             pass
     return out
@@ -68,18 +71,25 @@ def item(cls, key, detail, fix=None):
 def check_code(p, pol, state, now):
     out = []
     head = p.head()
+    exp, pinned = p.expected()
     dirty = [l for l in p.dirty() if not any(n in l for n in NOISE)]
     if dirty:
-        out.append(item('code', 'dirty', 'working tree has %d modified/untracked path(s)' % len(dirty), 'update'))
-    exp, pinned = p.expected()
+        tracked = [l for l in dirty if not l.startswith('??')]
+        # only tracked modifications are fixed by the updater's checkout -f; untracked files (or a pinned ref) never
+        # would be, so kicking nbci-update for them would loop every run: alert only
+        out.append(item('code', 'dirty', 'working tree has %d modified/untracked path(s)' % len(dirty),
+                        'update' if tracked and not pinned else None))
     if not head:
         return out + [item('code', 'unknown', 'cannot read HEAD of the controller source')]
+    fs = state['first_seen']
     if not exp:
         return out        # followed ref unreachable (GitHub down): not drift, the next run retries
     if exp == head or exp == p.bad_ref():
-        state['first_seen'].pop('code:behind', None)   # on the ref, or deliberately rolled back from a bad sha
+        for k in [k for k in fs if k.startswith('code:behind')]: del fs[k]   # on the ref, or deliberately rolled back
         return out
-    seen = state['first_seen'].setdefault('code:behind', now)
+    key = 'code:behind:' + exp                          # per expected sha: a moving main restarts the settle clock
+    for k in [k for k in fs if k.startswith('code:behind') and k != key]: del fs[k]
+    seen = fs.setdefault(key, now)
     if now - seen < pol['code_settle_s']:               # the updater has not had its cycles yet
         return out
     if not pinned and not p.green(exp):                 # updater adopts only green commits: waiting, not drift
@@ -91,7 +101,7 @@ def check_code(p, pol, state, now):
 
 def check_units(p, pol, boot_text):
     out = []
-    want = rendered_units(boot_text, HERE, pol['unit_dir'], pol['unit_prefix'])
+    want = rendered_units(boot_text, HERE, pol['unit_dir'], pol['unit_prefix'], pol['interval_min'])
     have = p.unit_files()
     for name, text in sorted(want.items()):
         if name not in have:
@@ -186,13 +196,15 @@ def check_vms(p, pol, vm, state, now):
             out.append(item('vm', n + ':life', 'VM %s is %ds old, past its max life + backstop' % (n, age)))
         if busy is not None:
             if n in busy:
-                state['idle_since'].pop(n, None)
+                state['idle_since'].pop(n, None); state['idle_n'].pop(n, None)
             else:
+                # the guard keeps no idle timestamp, so sample: first-seen-not-busy and >= 2 consecutive idle samples
                 since = state['idle_since'].setdefault(n, now)
-                if age > vm['startup_grace_s'] and now - since > idle_after:
+                state['idle_n'][n] = state['idle_n'].get(n, 0) + 1
+                if age > vm['startup_grace_s'] and now - since > idle_after and state['idle_n'][n] >= 2:
                     out.append(item('vm', n + ':idle', 'VM %s idle %ds, beyond policy idle limit' % (n, now - since)))
     for n in [k for k in state['idle_since'] if k not in live_names]:
-        del state['idle_since'][n]
+        del state['idle_since'][n]; state['idle_n'].pop(n, None)
     for a in p.addresses() or []:
         if set(a.get('users', [])) & live_names or a.get('name', '').startswith('nbci'):
             out.append(item('vm', a.get('name', '?') + ':static_ip', 'static external IP %s attached to / named for a runner VM' % a.get('name', '?')))
@@ -203,7 +215,7 @@ def check_vms(p, pol, vm, state, now):
 def revert_units(p, pol, items, boot_text, sh):
     """Re-render the drifted nbci* units from git, daemon-reload, restart only those units (timers/long-running
     services; a oneshot is just reloaded). Returns action strings."""
-    want = rendered_units(boot_text, HERE, pol['unit_dir'], pol['unit_prefix'])
+    want = rendered_units(boot_text, HERE, pol['unit_dir'], pol['unit_prefix'], pol['interval_min'])
     names = [i['id'].split(':', 1)[1] for i in items if i['fix'] == 'unit' and i['id'].split(':', 1)[1] in want]
     acts = []
     for n in names:
@@ -215,7 +227,7 @@ def revert_units(p, pol, items, boot_text, sh):
         sh(['systemctl', 'daemon-reload']); acts.append('daemon-reload')
         for n in names:
             if n.endswith('.timer') or (n.endswith('.service') and not p.is_oneshot(n) and n != 'nbci-drift.service'):
-                sh(['systemctl', 'restart', n]); acts.append('restart %s' % n)
+                sh(['systemctl', 'try-restart', n]); acts.append('try-restart %s' % n)   # never starts a stopped/disabled unit
     return acts
 
 
@@ -230,9 +242,9 @@ def alert_due(items, state, now, dedupe_s):
     return due
 
 
-def run(p, pol, vm, boot_text, sh, alert, now, state=None):
+def run(p, pol, vm, boot_text, sh, alert, now, state=None, unlock=None):
     state = state if state is not None else p.load_state()
-    for k, d in (('first_seen', {}), ('idle_since', {}), ('alerted', {})):
+    for k, d in (('first_seen', {}), ('idle_since', {}), ('idle_n', {}), ('alerted', {})):
         state.setdefault(k, d)
     errors, items = [], []
     for name, fn in (('code', lambda: check_code(p, pol, state, now)), ('unit', lambda: check_units(p, pol, boot_text)),
@@ -244,6 +256,7 @@ def run(p, pol, vm, boot_text, sh, alert, now, state=None):
             errors.append('%s: %s' % (name, type(e).__name__))
     actions = []
     if any(i['fix'] == 'update' for i in items):
+        if unlock: unlock()      # nbci-update.service flocks /run/nbci-boot.lock too: free it before the kick
         sh(['systemctl', 'start', '--no-block', 'nbci-update']); actions.append('start nbci-update')
     uitems = [i for i in items if i['fix'] == 'unit']
     if uitems:
@@ -393,10 +406,29 @@ def _sh(cmd):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=120).returncode
 
 
-def main():
+LOCK = '/run/nbci-boot.lock'
+
+
+def acquire(path=LOCK):
+    """Non-blocking exclusive flock on the shared bootstrap/update lock; the open file (lock held) or None when busy."""
+    import fcntl
+    f = open(path, 'a')
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close(); return None
+    return f
+
+
+def main(lock_path=LOCK):
     pol, vm = P.get('drift'), P.get('vm')
+    lk = acquire(lock_path)
+    if lk is None:      # bootstrap/update is running: its units and code are mid-change, so skip (no alert, retry next tick)
+        print('drift: skipped, %s held (bootstrap or update running)' % lock_path)
+        return 0
     import nbci_alert
-    st = run(Probes(pol), pol, vm, open(BOOT).read(), _sh, lambda t: nbci_alert.send(t, dry=False), int(time.time()))
+    st = run(Probes(pol), pol, vm, open(BOOT).read(), _sh, lambda t: nbci_alert.send(t, dry=False), int(time.time()),
+             unlock=lk.close)
     print('drift: %d item(s), actions=%s, errors=%s' % (len(st['items']), st['actions'], st['errors']))
     return 0
 

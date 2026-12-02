@@ -1,5 +1,5 @@
 """Phase 4 drift detector (runner/controller/nbci_drift.py): BDD scenarios, all probes faked (no network/GCP/systemd)."""
-import json, os, re, sys, unittest
+import fcntl, json, os, re, subprocess, sys, tempfile, unittest
 CTL = os.path.join(os.path.dirname(__file__), '..', 'runner', 'controller')
 sys.path.insert(0, CTL)
 import nbci_drift as D  # noqa: E402
@@ -7,7 +7,7 @@ import nbci_policy as P  # noqa: E402
 
 POL, VM = P.get('drift'), P.get('vm')
 BOOT = open(os.path.join(CTL, 'bootstrap.sh')).read()
-UNITS = D.rendered_units(BOOT, CTL, POL['unit_dir'], POL['unit_prefix'])
+UNITS = D.rendered_units(BOOT, CTL, POL['unit_dir'], POL['unit_prefix'], POL['interval_min'])
 SHA_A, SHA_B = 'a' * 40, 'b' * 40
 NOW = 1_800_000_000
 SECRET = 'S3CR3T-VALUE-xyz'
@@ -72,7 +72,7 @@ class CleanState(unittest.TestCase):
 class CodeDrift(unittest.TestCase):
     def test_given_head_behind_followed_ref_past_settle_then_drift_and_update_started(self):
         f = Fake(); f.exp = SHA_B
-        st = {'first_seen': {'code:behind': NOW - POL['code_settle_s'] - 1}}
+        st = {'first_seen': {'code:behind:' + SHA_B: NOW - POL['code_settle_s'] - 1}}
         st, cmds, alerts = go(f, st)
         self.assertIn('code:behind', ids(st))
         self.assertIn(['systemctl', 'start', '--no-block', 'nbci-update'], cmds)
@@ -85,12 +85,12 @@ class CodeDrift(unittest.TestCase):
 
     def test_given_followed_sha_not_green_then_waiting_not_drift(self):
         f = Fake(); f.exp, f.grn = SHA_B, False
-        st, _, _ = go(f, {'first_seen': {'code:behind': 0}})
+        st, _, _ = go(f, {'first_seen': {'code:behind:' + SHA_B: 0}})
         self.assertEqual(ids(st), set())
 
     def test_given_head_behind_bad_ref_then_deliberate_rollback_not_drift(self):
         f = Fake(); f.exp = f.bad = SHA_B
-        st, _, _ = go(f, {'first_seen': {'code:behind': 0}})
+        st, _, _ = go(f, {'first_seen': {'code:behind:' + SHA_B: 0}})
         self.assertEqual(ids(st), set())
 
     def test_given_dirty_tree_then_drift_and_update_started_but_pycache_ignored(self):
@@ -100,9 +100,41 @@ class CodeDrift(unittest.TestCase):
         st, cmds, _ = go(f)
         self.assertIn('code:dirty', ids(st)); self.assertIn(['systemctl', 'start', '--no-block', 'nbci-update'], cmds)
 
+    def test_given_untracked_or_pinned_dirty_tree_then_alert_only_no_update_kick(self):
+        f = Fake(); f.dirt = ['?? runner/controller/stray.py']
+        st, cmds, alerts = go(f)
+        self.assertIn('code:dirty', ids(st)); self.assertEqual(cmds, []); self.assertEqual(len(alerts), 1)
+        f = Fake(); f.dirt, f.pin = [' M runner/controller/nbci.py'], True
+        self.assertEqual(go(f)[1], [])
+
+    def test_given_expected_sha_changes_then_settle_clock_restarts_per_sha(self):
+        f = Fake(); f.exp = SHA_B
+        st, cmds, _ = go(f, {'first_seen': {'code:behind:' + SHA_B: NOW - POL['code_settle_s'] - 1}})
+        self.assertIn('code:behind', ids(st))
+        f.exp = 'c' * 40                                     # main moved on: new sha, clock starts again
+        st, cmds, alerts = go(f, st, NOW + 60)
+        self.assertEqual(ids(st), set()); self.assertEqual(cmds, []); self.assertEqual(alerts, [])
+        self.assertEqual(list(st['first_seen']), ['code:behind:' + 'c' * 40])
+
+    def test_given_update_kick_then_lock_is_released_before_systemctl_start(self):
+        f = Fake(); f.exp = SHA_B; order = []
+        D.run(f, POL, VM, BOOT, lambda c: order.append(c[1]) or 0, lambda t: 0, NOW,
+              {'first_seen': {'code:behind:' + SHA_B: 0}}, unlock=lambda: order.append('unlock'))
+        self.assertEqual(order, ['unlock', 'start'])
+
+    def test_given_boot_lock_held_then_run_skipped_no_alert_no_probe(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'lock')
+            held = open(path, 'a'); fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIsNone(D.acquire(path))
+            self.assertEqual(D.main(path), 0)                # returns before any probe or alert (would raise on non-controller)
+            held.close()
+            lk = D.acquire(path); self.assertIsNotNone(lk); lk.close()
+            self.assertIsNotNone(D.acquire(path))            # closing releases it
+
     def test_given_pinned_ref_drift_then_alert_only_no_update(self):
         f = Fake(); f.exp, f.pin = SHA_B, True
-        st, cmds, alerts = go(f, {'first_seen': {'code:behind': 0}})
+        st, cmds, alerts = go(f, {'first_seen': {'code:behind:' + SHA_B: 0}})
         self.assertIn('code:behind', ids(st)); self.assertEqual(cmds, []); self.assertEqual(len(alerts), 1)
 
 
@@ -111,12 +143,13 @@ class UnitDrift(unittest.TestCase):
         f = Fake(); f.units['nbci.service'] = UNITS['nbci.service'] + 'MemoryMax=9G\n'
         st, cmds, _ = go(f)
         self.assertEqual(f.written, {'nbci.service': UNITS['nbci.service']})
-        self.assertEqual(cmds, [['systemctl', 'daemon-reload'], ['systemctl', 'restart', 'nbci.service']])
+        self.assertEqual(cmds, [['systemctl', 'daemon-reload'], ['systemctl', 'try-restart', 'nbci.service']])
+        self.assertFalse(any(c[1] in ('restart', 'start') for c in cmds))
 
     def test_given_missing_timer_then_rewritten_and_timer_restarted(self):
         f = Fake(); del f.units['nbci-update.timer']
         st, cmds, _ = go(f)
-        self.assertIn('nbci-update.timer', f.written); self.assertIn(['systemctl', 'restart', 'nbci-update.timer'], cmds)
+        self.assertIn('nbci-update.timer', f.written); self.assertIn(['systemctl', 'try-restart', 'nbci-update.timer'], cmds)
 
     def test_given_edited_oneshot_unit_then_rewritten_and_reloaded_not_restarted(self):
         f = Fake(); f.units['nbci-update.service'] += 'X=1\n'
@@ -130,7 +163,7 @@ class UnitDrift(unittest.TestCase):
 
     def test_given_any_revert_then_no_command_touches_pm2_or_non_nbci(self):
         f = Fake(); f.units['nbci.service'] += 'x'; f.exp = SHA_B
-        _, cmds, _ = go(f, {'first_seen': {'code:behind': 0}})
+        _, cmds, _ = go(f, {'first_seen': {'code:behind:' + SHA_B: 0}})
         for c in cmds:
             self.assertEqual(c[0], 'systemctl'); self.assertNotIn('pm2', ' '.join(c))
             self.assertTrue(all(a.startswith('nbci') or not a.endswith(('.service', '.timer')) for a in c))
@@ -206,6 +239,13 @@ class VmDrift(unittest.TestCase):
         st, _, _ = go(f, st, NOW + limit + 2)
         self.assertEqual(st['items'], [])
 
+    def test_given_idle_seen_only_once_then_no_alert_until_second_consecutive_idle_sample(self):
+        f = Fake(); f.insts = [vmx('nbci-1', age=VM['startup_grace_s'] + 100, slots=2)]
+        st, _, _ = go(f, {'idle_since': {'nbci-1': 0}})        # clock old, but this is the first idle sample
+        self.assertEqual(st['items'], [])
+        st, _, _ = go(f, st, NOW + 600)
+        self.assertIn('vm:nbci-1:idle', ids(st))
+
     def test_given_static_ip_on_runner_vm_then_reported(self):
         f = Fake(); f.busy = {'nbci-1'}; f.insts = [vmx('nbci-1')]; f.addrs = [{'name': 'ip1', 'users': ['nbci-1']}]
         self.assertIn('vm:ip1:static_ip', ids(go(f)[0]))
@@ -273,7 +313,7 @@ class PolicyKnobs(unittest.TestCase):
         s = json.load(open(os.path.join(CTL, '..', '..', 'ci', 'policy.schema.json')))
         self.assertEqual(set(POL) - {'_doc'}, set(s['properties']['drift']['properties']) - {'_doc'})
         timer = open(os.path.join(CTL, 'nbci-drift.timer')).read()
-        self.assertIn('OnUnitInactiveSec=%dmin' % POL['interval_min'], timer)
+        self.assertIn('OnUnitInactiveSec=%dmin' % POL['interval_min'], UNITS['nbci-drift.timer'])
 
     def test_given_drift_source_then_no_threshold_literals_and_no_env_or_metadata_override(self):
         src = open(os.path.join(CTL, 'nbci_drift.py')).read()
@@ -292,3 +332,37 @@ class PolicyKnobs(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SetRefAndTimer(unittest.TestCase):
+    def run_setref(self, ref):
+        with tempfile.TemporaryDirectory() as d:
+            g = os.path.join(d, 'gcloud'); log = os.path.join(d, 'log')
+            open(g, 'w').write('#!/bin/sh\necho "$@" >>%s\ncase "$*" in *add-metadata*) exit 1;; esac\nexit 0\n' % log)
+            os.chmod(g, 0o755)
+            r = subprocess.run(['bash', os.path.join(CTL, 'nbci-set-ref.sh'), ref], env=dict(os.environ, GCLOUD=g),
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return [l for l in open(log).read().splitlines() if ' ssh ' in l][0]
+
+    def test_given_sha_ref_and_metadata_write_denied_then_abandoned_sha_recorded_as_bad_ref_under_lock(self):
+        ssh = self.run_setref('d' * 40)
+        self.assertIn('rev-parse HEAD >/var/lib/nbci/bad-ref', ssh)
+        self.assertIn('flock -w 900 /run/nbci-boot.lock env NBCI_REF_OVERRIDE=' + 'd' * 40, ssh)
+        self.assertLess(ssh.index('bad-ref'), ssh.index('bootstrap.sh'))
+
+    def test_given_branch_ref_and_metadata_write_denied_then_no_bad_ref_but_still_locked(self):
+        ssh = self.run_setref('main')
+        self.assertNotIn('bad-ref', ssh); self.assertIn('/run/nbci-boot.lock', ssh)
+
+    def test_given_policy_interval_then_timer_rendered_from_it_not_literal(self):
+        raw = open(os.path.join(CTL, 'nbci-drift.timer')).read()
+        self.assertNotRegex(raw, r'\b\d+min')
+        self.assertIn('@DRIFT_INTERVAL_MIN@', raw)
+        r = D.rendered_units(BOOT, CTL, POL['unit_dir'], POL['unit_prefix'], 7)['nbci-drift.timer']
+        self.assertIn('OnUnitInactiveSec=7min', r); self.assertIn('OnBootSec=7min', r)
+        self.assertRegex(BOOT, r"sed -i .*@DRIFT_INTERVAL_MIN@/\$DRIFT_MIN/")
+        self.assertIn("P.get('drift')['interval_min']", BOOT)
+
+    def test_given_cron_bootstrap_then_run_under_boot_lock(self):
+        self.assertRegex(BOOT, r'17 4 \* \* \* root flock -n /run/nbci-boot\.lock /opt/nbci/src/runner/controller/bootstrap\.sh')
