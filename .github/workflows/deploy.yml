@@ -42,11 +42,9 @@ env:
 
 jobs:
   route:
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-ctl]
     timeout-minutes: 5
     outputs:
-      runs_on: ${{ steps.lane.outputs.runs_on }}
-      deploy_runs_on: ${{ vars.NB_CI_MODE == 'auto' && '["self-hosted","nb-deploy"]' || '["self-hosted","runner-vm","lane-dev"]' }}
       cfg: ${{ steps.r.outputs.cfg }}
       kind: ${{ steps.r.outputs.kind }}
       mode: ${{ steps.r.outputs.mode }}
@@ -56,14 +54,6 @@ jobs:
         with: { persist-credentials: false }
       - name: Validate dispatch inputs (before anything uses them)
         run: python3 runner/controller/nbci_deploy.py validate "$IN_REPO" "$IN_BRANCH" "$IN_SHA"
-      - id: lane
-        uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main
-        with:
-          ci_mode: ${{ vars.NB_CI_MODE }}
-          burst: ${{ vars.NB_BURST }}
-          token: ${{ github.token }}
-          dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
-          kind: ${{ endsWith(inputs.repo, '-be') && 'backend' || 'frontend' }}
       - id: r
         name: Resolve per-repo config from ci/policy.json
         run: |
@@ -94,7 +84,7 @@ jobs:
   unit:
     needs: [route]
     if: needs.route.outputs.current == 'true'
-    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    runs-on: [self-hosted, nb-auto]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4.3.1
@@ -154,7 +144,7 @@ jobs:
   security:
     needs: [route]
     if: needs.route.outputs.current == 'true'
-    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    runs-on: [self-hosted, nb-auto]
     timeout-minutes: 15
     steps:
       - uses: actions/create-github-app-token@v1.11.0
@@ -182,7 +172,7 @@ jobs:
   build-deploy:
     needs: [route, unit, security]
     if: needs.route.outputs.current == 'true'
-    runs-on: ${{ fromJSON(needs.route.outputs.deploy_runs_on) }}
+    runs-on: [self-hosted, nb-deploy]
     timeout-minutes: 25
     env:
       CFG: ${{ needs.route.outputs.cfg }}
@@ -285,7 +275,9 @@ jobs:
           flag="--dry-run"; [ "$MODE" = "live" ] && flag=""
           echo "mode=$MODE target=$tgt ($flag)" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$MODE" = "live" ]; then
-            ssh "root@$SERVER_IP" "mkdir -p '$tgt'; rsync -a --delete '$tgt/' '${tgt}-prev/' 2>/dev/null || true"
+            prevd=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get prev_dir)
+            # the snapshot is the rollback: if it cannot be taken, nothing is deployed
+            ssh "root@$SERVER_IP" "mkdir -p '$tgt' '$prevd' && rsync -a --delete '$tgt/' '$prevd/'" || { echo "::error::rollback snapshot failed - aborting before rsync"; exit 1; }
           fi
           rsync -az --delete $flag $ex --itemize-changes --stats artifact/ "root@$SERVER_IP:$tgt/" > rsync.out
           { echo '### rsync'; echo '```'; grep '^\*deleting' rsync.out | head -50 || true; grep -E '^(Number of|Total)' rsync.out; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -303,12 +295,14 @@ jobs:
           tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
           ex=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get excludes)
           NVM='export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh";'
-          prev=$(ssh "root@$SERVER_IP" "$NVM pm2 jlist" | python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" pm2-pids "$pm2n")
+          prevd=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get prev_dir)
           restore() {
-            echo "::error::$1 - restoring ${tgt}-prev"
-            ssh "root@$SERVER_IP" "rsync -a --delete $ex '${tgt}-prev/' '$tgt/' && $NVM pm2 reload '$pm2n' --update-env" || echo "::error::RESTORE FAILED"
+            echo "::error::$1 - restoring $prevd"
+            ssh "root@$SERVER_IP" "rsync -a --delete $ex '$prevd/' '$tgt/' && $NVM pm2 reload '$pm2n' --update-env" || echo "::error::RESTORE FAILED"
             exit 1
           }
+          prev=$(ssh "root@$SERVER_IP" "$NVM pm2 jlist" | python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" pm2-pids "$pm2n") || restore "could not read the current pm2 pids"
+          [ -n "$prev" ] || restore "no current pm2 pids for $pm2n"
           ssh "root@$SERVER_IP" "$NVM pm2 reload '$pm2n' --update-env" || restore "pm2 reload failed"
           ok=0
           for i in $(seq 1 "$n"); do
