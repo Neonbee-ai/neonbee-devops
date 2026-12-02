@@ -177,10 +177,11 @@ def pass_stage(env, cfg):
     return (cfg.get('pass_stage') or {}).get('pr' if env.startswith('pr-') else aqa_env(env), '')
 
 
-def metadata(env, sha, bundle, ids, commits, evidence, stage, repo='', workers=None, shard='', dry=False):
+def metadata(env, sha, bundle, ids, commits, evidence, stage, repo='', workers=None, shard='', dry=False, backfill=False):
     items = {'aqa-env': aqa_env(env), 'aqa-sha': sha, 'aqa-bundle': bundle, 'aqa-tasks': ','.join(ids), 'aqa-commits': commits if isinstance(commits, str) else ','.join(commits),
              'aqa-evidence': evidence, 'aqa-pass-stage': stage, 'aqa-repo': repo, 'aqa-base': base_url(env),
-             'aqa-workers': str(workers) if workers else '', 'aqa-shard': shard, 'aqa-dry': '1' if dry else ''}
+             'aqa-workers': str(workers) if workers else '', 'aqa-shard': shard, 'aqa-dry': '1' if dry else '',
+             'aqa-backfill': '1' if backfill else ''}   # backfill: a human replayed an old deploy on purpose; neonbee-qa never reopens a closed bug for it
     return [{'key': k, 'value': v} for k, v in items.items() if v != '']
 
 

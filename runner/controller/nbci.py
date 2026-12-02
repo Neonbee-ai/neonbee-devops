@@ -682,7 +682,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         commits = json.dumps([{'message': m[:500], 'branch': run['head_branch'], 'prBody': ''} for m in msgs])
         items = A.metadata(env, run['head_sha'], cfg['bundle_template'].format(qa_sha=qa_sha), ids, commits,
                            cfg['evidence_template'].format(env=A.aqa_env(env), sha=run['head_sha'], repo=repo),
-                           A.pass_stage(env, cfg), repo, workers)
+                           A.pass_stage(env, cfg), repo, workers, backfill=bool(ev.get('backfill')))
         vm_cfg = dict(cfg, machine=machine, startup_script=script)
         if DRY:
             log('DRY aqa create', name, env, key); A.record(ast, key, today, now); continue

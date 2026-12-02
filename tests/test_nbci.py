@@ -826,6 +826,12 @@ class Aqa(unittest.TestCase):
         last = {'r': 'pass', 'o': 'pass'}; A.record_last(last, 'r', 'dev', 'failed (exit 1)')
         self.assertEqual(last, {'r@dev': 'failed (exit 1)', 'o': 'pass'})
 
+    def test_given_a_backfill_event_then_the_vm_metadata_carries_aqa_backfill_and_a_normal_one_does_not(self):
+        import nbci_aqa as A
+        m = lambda **k: {i['key']: i['value'] for i in A.metadata('dev', 's' * 40, 'b', ['t1'], [], 'e', 'st', 'r', **k)}
+        self.assertEqual(m(backfill=True)['aqa-backfill'], '1')
+        self.assertNotIn('aqa-backfill', m())
+
     def test_given_no_kit_sha_then_the_key_is_the_legacy_repo_sha(self):
         import nbci_aqa as A
         self.assertEqual(A.dedupe_key('r', 's'), 'r@s')
