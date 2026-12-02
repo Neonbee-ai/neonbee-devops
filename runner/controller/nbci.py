@@ -930,6 +930,10 @@ def alert_once(st, now, text):
 def tick(gh, gcp, st, mode='scale'):
     now = time.time(); today = time.strftime('%Y-%m-%d', time.gmtime(now))
     cfg = L.load(LABELS_FILE or os.path.join(CFG, 'runner-labels.json')); manifest = L.load(os.path.join(CFG, 'release-manifest.json'))
+    ub = L.untrusted_violations(cfg['classes'], P.get('gate.untrusted_label', POL), cfg.get('fallback', {}).get('labels', []))
+    if ub:      # fail closed: an untrusted lane that is not single-use is never served
+        notify(st, 'untrusted lane %s breaks isolation (packed / service account / shared label): not served' % ','.join(ub), key='untrusted', window_s=3600)
+    cfg = dict(cfg, classes=[c for c in cfg['classes'] if c['name'] not in ub])
     classes = cfg['classes']; byname = {c['name']: c for c in classes + L.size_variants(classes)}; prices = cfg['prices_usd']
     alert = lambda t: notify(st, t)  # noqa: E731
     ci_mode = org_var(gh, 'NB_CI_MODE') or 'legacy'        # org default; repo variables override it

@@ -560,6 +560,20 @@ def packed(c):
     return slots_of(c) > 1
 
 
+def untrusted_violations(classes, label, fallback_labels=()):
+    """Names of classes that break the untrusted-lane isolation, which the controller then refuses to serve (fail closed):
+    the class carrying `label` must be single-use (not packed), have no service account, carry no other lane label, and no
+    other class or the fallback runner may carry `label`. A missing class is not a violation (no VM, the job just waits)."""
+    carrying = [c for c in classes if label in c['labels']]
+    bad = [c['name'] for c in carrying if packed(c) or c.get('sa') or c.get('host') == 'controller'
+           or {x.lower() for x in c['labels']} & {'nb-auto', 'nb-deploy', 'nb-ctl', 'runner-vm', 'nb-pool', 'nb-route'}]
+    if len(carrying) > 1:
+        bad += [c['name'] for c in carrying]
+    if label in fallback_labels:
+        bad += [c['name'] for c in carrying]
+    return sorted(set(bad))
+
+
 def slot_name(vm, i, now):
     """Runner name of slot i's next job: unique per refill, <= 64 chars, maps back to its VM (vm_of)."""
     n, out = int(now * 10) % (36 ** 6), ''

@@ -26,7 +26,7 @@ FROM_CALLER = "${{ fromJSON(inputs.runs_on) }}"
 # deploy jobs: non-Spot nb-deploy lane from the route job (NB_CI_MODE=auto), else the routed lane
 DEPLOY = "${{ fromJSON(needs.route.outputs.deploy_runs_on) }}"
 # central deploy.yml pins GCP nb-ci labels (never nb-pool/Contabo/runner-vm)
-CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-auto]", "[self-hosted, nb-deploy]")
+CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-auto]", "[self-hosted, nb-deploy]", "[self-hosted, nb-untrusted]")
 # nb-pool: label on Contabo runner-vm + burst runners, used only for NB_BURST=batch re-runs (either lane).
 LANES = {'["self-hosted","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]', '["self-hosted","nb-auto"]'}
 

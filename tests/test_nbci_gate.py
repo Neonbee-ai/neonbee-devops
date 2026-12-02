@@ -292,6 +292,9 @@ class Redispatch(unittest.TestCase):
         self.assertEqual(len(self.pend), 1)
 
 
+UNTRUSTED_JOBS = {('gate', 'unit'), ('gate', 'security'), ('gate', 'build')}
+
+
 class SecretsNeverMeetRepoCode(unittest.TestCase):
     """Static: a job that executes repo code (npm ci/test/build, audit) holds no secret, no app/write token, no permissions."""
     WF = {n: yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', n + '.yml'))) for n in ('gate', 'deploy')}
@@ -322,7 +325,8 @@ class SecretsNeverMeetRepoCode(unittest.TestCase):
         want = {'route': ['self-hosted', 'nb-ctl'], 'deploy': ['self-hosted', 'nb-deploy']}
         for wf in self.WF:
             for j, d in self.WF[wf]['jobs'].items():
-                self.assertEqual(d['runs-on'], want.get(j, ['self-hosted', 'nb-auto']), '%s.%s' % (wf, j))
+                default = ['self-hosted', 'nb-untrusted'] if (wf, j) in UNTRUSTED_JOBS else ['self-hosted', 'nb-auto']
+                self.assertEqual(d['runs-on'], want.get(j, default), '%s.%s' % (wf, j))
             self.assertNotIn('nb-route', open(os.path.join(ROOT, '.github', 'workflows', wf + '.yml')).read())
 
 
@@ -339,6 +343,98 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('nb-route', s)
         self.assertIn('needs: [route, fetch, unit, security, build]', s)
         self.assertNotIn('ubuntu-latest', s)
+
+
+import nbci_logic as L  # noqa: E402
+
+LABELS = json.load(open(os.path.join(ROOT, 'ci', 'runner-labels.json')))
+CLS = LABELS['classes']
+UL = POLICY['gate']['untrusted_label']
+
+
+def klass(name='untrusted', **kw):
+    return dict({'name': name, 'machine': 'm', 'vcpu': 8, 'ram_gb': 16, 'spot': True, 'labels': ['self-hosted', 'Linux', 'X64', UL]}, **kw)
+
+
+class UntrustedLane(unittest.TestCase):
+    def test_given_a_pr_code_job_then_it_routes_to_the_untrusted_class_only(self):
+        c = L.class_for(['self-hosted', UL], CLS)
+        self.assertEqual(c['name'], 'untrusted')
+
+    def test_given_the_other_lanes_then_none_of_them_can_land_on_the_untrusted_class(self):
+        for lane in (['self-hosted', 'nb-auto'], ['self-hosted', 'nb-deploy'], ['self-hosted', 'nb-ctl'], ['self-hosted', 'runner-vm'],
+                     ['self-hosted', 'nb-auto', 'nb-size-s']):
+            self.assertNotEqual((L.class_for(lane, CLS) or {}).get('name'), 'untrusted', lane)
+
+    def test_given_the_shipped_config_then_the_untrusted_class_is_single_use_and_isolated(self):
+        c = [c for c in CLS if UL in c['labels']]
+        self.assertEqual(len(c), 1)
+        self.assertEqual(L.slots_of(c[0]), 1)
+        self.assertFalse(L.packed(c[0]))
+        self.assertNotIn('sa', c[0])
+        self.assertEqual(L.service_accounts(c[0], 'p'), [])
+        self.assertTrue(c[0]['spot'])
+        self.assertEqual(L.untrusted_violations(CLS, UL, LABELS['fallback']['labels']), [])
+
+    def test_given_the_fallback_runner_then_it_never_receives_the_untrusted_label(self):
+        self.assertNotIn(UL, LABELS['fallback']['labels'])
+        self.assertEqual(L.untrusted_violations(CLS, UL, [UL]), ['untrusted'])
+
+    def test_given_a_packed_or_service_account_or_lane_sharing_class_then_it_is_a_violation(self):
+        self.assertEqual(L.untrusted_violations([klass(slots=4)], UL), ['untrusted'])
+        self.assertEqual(L.untrusted_violations([klass(sa='ro')], UL), ['untrusted'])
+        self.assertEqual(L.untrusted_violations([klass(labels=['self-hosted', UL, 'nb-auto'])], UL), ['untrusted'])
+        self.assertEqual(L.untrusted_violations([klass(), klass('dup')], UL), ['dup', 'untrusted'])
+
+    def test_given_the_gate_workflow_then_exactly_unit_security_build_use_the_policy_label_and_nothing_else_does(self):
+        y = yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', 'gate.yml')))
+        on = {j for j, d in y['jobs'].items() if UL in d['runs-on']}
+        self.assertEqual(on, {'unit', 'security', 'build'})
+        for f in os.listdir(os.path.join(ROOT, '.github', 'workflows')):
+            if f != 'gate.yml':
+                self.assertNotIn(UL, open(os.path.join(ROOT, '.github', 'workflows', f)).read(), f)
+
+    def test_given_a_single_use_class_then_the_controller_deletes_the_vm_when_its_job_completes(self):
+        v = {'name': 'nbci-untrusted-1', 'cls': 'untrusted', 'status': 'RUNNING', 'created': 0, 'slots': 1}
+        r = {'status': 'online', 'busy': False}
+        why = L.vm_verdict(v, r, True, 100, 300, 5400, 3600)
+        self.assertEqual(why, 'job completed')
+
+    def test_given_a_one_job_vm_then_the_controller_registers_a_jit_runner_with_the_class_labels_only(self):
+        src = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
+        self.assertIn("'labels': c['labels']", src)
+        self.assertIn('L.untrusted_violations(', src)
+        self.assertIn("if c['name'] not in ub", src)
+
+
+def secrets_in_run(path):
+    y = yaml.safe_load(open(path))
+    n = 0
+    for j in (y.get('jobs') or {}).values():
+        for st in j.get('steps') or []:
+            if isinstance(st.get('run'), str):
+                n += len(__import__('re').findall(r'\$\{\{\s*[^}]*secrets\.', st['run']))
+    return n
+
+
+class NoSecretsInRunBlocks(unittest.TestCase):
+    WF = os.path.join(ROOT, '.github', 'workflows')
+    BASE = json.load(open(os.path.join(ROOT, 'ci', 'secrets-in-run-baseline.json')))['counts']
+
+    def test_given_the_central_workflows_then_no_secret_is_interpolated_in_a_run_block(self):
+        for f in ('deploy.yml', 'gate.yml'):
+            self.assertEqual(secrets_in_run(os.path.join(self.WF, f)), 0, f)
+
+    def test_given_any_workflow_then_it_has_no_more_run_block_secrets_than_its_baseline(self):
+        for f in sorted(os.listdir(self.WF)):
+            if f.endswith('.yml'):
+                self.assertLessEqual(secrets_in_run(os.path.join(self.WF, f)), self.BASE.get(f, 0), f)
+
+    def test_given_the_deploy_ssh_key_then_it_reaches_the_step_through_env(self):
+        y = yaml.safe_load(open(os.path.join(self.WF, 'deploy.yml')))
+        step = [s for s in y['jobs']['deploy']['steps'] if s.get('name') == 'SSH agent'][0]
+        self.assertEqual(step['env']['SSH_KEY'], '${{ secrets.CONTABO_SSH_KEY }}')
+        self.assertIn('"$SSH_KEY"', step['run'])
 
 
 if __name__ == '__main__':
