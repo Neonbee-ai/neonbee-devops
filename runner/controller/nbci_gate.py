@@ -15,6 +15,9 @@ import json, os, sys
 import nbci_deploy as D
 
 
+PER_PAGE = 100
+
+
 def _gate(policy):
     return policy['gate']
 
@@ -135,7 +138,7 @@ def sweep(gh, pending, policy, now, dry, log, alert):
                 del pending[k]
                 continue
             if runs is None:
-                runs = (gh(runs_path(policy)) or {}).get('workflow_runs', [])
+                runs = paged(gh, runs_path(policy), 'workflow_runs', policy)
             r = latest(runs, e['repo'], e['sha'], policy, e['pr'])
             if r and r.get('status') == 'completed':
                 if upsert_comment(gh, owner, e['repo'], e['pr'], e['sha'], r, policy, dry, log):
@@ -173,8 +176,20 @@ def conclusion(*results):
 
 def runs_path(policy):
     """REST path (actions:read) of the newest gate.yml runs triggered by repository_dispatch in the devops repo."""
-    return 'repos/%s/actions/workflows/%s/runs?event=repository_dispatch&per_page=100' % (
-        policy['deploy']['devops_repo'], _gate(policy)['central_workflow'])
+    return 'repos/%s/actions/workflows/%s/runs?event=repository_dispatch&branch=%s&per_page=%d' % (
+        policy['deploy']['devops_repo'], _gate(policy)['central_workflow'], _gate(policy)['run_branch'], PER_PAGE)
+
+
+def paged(get, path, key, policy):
+    """All items of a list endpoint, newest first, up to gate.max_pages pages (stops at the first short page)."""
+    out = []
+    for n in range(1, _gate(policy)['max_pages'] + 1):
+        d = get('%s%spage=%d' % (path, '&' if '?' in path else '?', n))
+        d = (d or {}).get(key, []) if key else (d or [])
+        out += d
+        if len(d) < PER_PAGE:
+            break
+    return out
 
 
 def counts(r, repo, sha, policy, pr=None):
@@ -182,15 +197,16 @@ def counts(r, repo, sha, policy, pr=None):
     default branch. Only someone with write access to the devops repo can create such a run, so a PR author cannot spoof it:
     the run-name comes from the dispatch payload, never from PR text."""
     g = _gate(policy)
-    name = r.get('name') or r.get('display_title') or ''
+    name = r.get('display_title') or ''          # `name` of a run is the WORKFLOW name; the run-name is `display_title`
     pre = '%s %s#' % (g['run_name_prefix'], repo)
     if not name.startswith(pre) or not name.endswith('@' + sha):
         return False
     num = name[len(pre):-len(sha) - 1]
     if not num.isdigit() or (pr is not None and num != str(pr)):
         return False
-    return (r.get('event') == 'repository_dispatch' and r.get('head_branch') == g['run_branch']
-            and (r.get('actor') or {}).get('login') == g['actor_login'])
+    return (r.get('event') == 'repository_dispatch' and r.get('head_branch') == g['run_branch'] and r.get('run_attempt') == 1
+            and (r.get('actor') or {}).get('login') == g['actor_login']
+            and (r.get('triggering_actor') or {}).get('login') == g['actor_login'])   # a human re-run changes triggering_actor / run_attempt
 
 
 def latest(runs, repo, sha, policy, pr=None):
@@ -213,7 +229,7 @@ def fetch_state(get, repo, sha, policy, pr=None):
     """Gate state of a PR head from the gate.yml runs (never the rollup, never a PR-authored comment). Non-gated repos: None."""
     if not gated(policy, repo):
         return None
-    return run_state((get(runs_path(policy)) or {}).get('workflow_runs', []), repo, sha, policy, pr)
+    return run_state(paged(get, runs_path(policy), 'workflow_runs', policy), repo, sha, policy, pr)
 
 
 def comment_body(policy, sha, r):
@@ -232,7 +248,7 @@ def upsert_comment(gh, owner, repo, pr, sha, r, policy, dry, log):
         return True
     try:
         base = 'repos/%s/%s/issues' % (owner, repo)
-        mine = [c for c in gh('%s/%s/comments?per_page=100' % (base, pr)) or []
+        mine = [c for c in paged(gh, '%s/%s/comments?per_page=%d' % (base, pr, PER_PAGE), None, policy)
                 if g['comment_marker'] in (c.get('body') or '') and (c.get('user') or {}).get('login') == g['actor_login']]
         if mine:
             gh('%s/comments/%s' % (base, mine[0]['id']), 'PATCH', {'body': body})

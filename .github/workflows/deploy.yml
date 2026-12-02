@@ -57,6 +57,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4.3.1
         with: { persist-credentials: false }
+      - name: A repository_dispatch deploy must be triggered by the nbci App (manual workflow_dispatch is owner-only)
+        if: ${{ github.event_name == 'repository_dispatch' }}
+        env:
+          TRIGGER: ${{ github.triggering_actor }}
+        run: python3 runner/controller/nbci_deploy.py check-actor "$TRIGGER"
       - name: Validate dispatch inputs (before anything uses them)
         run: python3 runner/controller/nbci_deploy.py validate "$IN_REPO" "$IN_BRANCH" "$IN_SHA"
       - id: r

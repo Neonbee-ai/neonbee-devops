@@ -45,6 +45,24 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(path, 'repos/Neonbee-ai/neonbee-devops/dispatches')
         self.assertEqual(body, {'event_type': 'nb-deploy', 'client_payload': {'repo': BE, 'sha': SHA, 'branch': 'develop'}})
 
+    def test_given_a_repository_dispatch_then_only_the_nbci_app_actor_is_accepted(self):
+        self.assertTrue(D.actor_ok('nb-ci[bot]', POLICY))
+        for bad in ('mallory', '', None, 'nb-ci', 'NB-CI[bot]'):
+            self.assertFalse(D.actor_ok(bad, POLICY), bad)
+
+    def test_given_the_cli_then_check_actor_exits_1_for_a_stranger_and_0_for_the_app(self):
+        import subprocess
+        cli = lambda who: subprocess.run([sys.executable, os.path.join(ROOT, 'runner', 'controller', 'nbci_deploy.py'), 'check-actor', who], capture_output=True).returncode
+        self.assertEqual((cli('nb-ci[bot]'), cli('mallory')), (0, 1))
+
+    def test_given_the_workflow_then_the_route_job_checks_the_trigger_for_repository_dispatch_only_before_validating(self):
+        import yaml
+        steps = yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')))['jobs']['route']['steps']
+        i = [n for n, s in enumerate(steps) if 'check-actor' in s.get('run', '')][0]
+        self.assertEqual(steps[i]['if'], "${{ github.event_name == 'repository_dispatch' }}")
+        self.assertEqual(steps[i]['env']['TRIGGER'], '${{ github.triggering_actor }}')
+        self.assertIn('validate', steps[i + 1]['run'])
+
     def test_given_the_workflow_then_it_listens_to_the_same_event_type_and_keeps_manual_dispatch(self):
         import yaml
         y = yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')))

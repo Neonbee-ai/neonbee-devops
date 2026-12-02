@@ -27,9 +27,12 @@ def ev(repo=BE, action='opened', sha=SHA, base='develop', n=7, fork=False):
         'base': {'ref': base, 'repo': {'full_name': full}}}}
 
 
-def run(status='completed', conclusion='success', sha=SHA, id=1, repo=BE, pr=7, actor=ACTOR, event='repository_dispatch', branch='main', name=None):
-    return {'id': id, 'name': name if name is not None else '%s %s#%s@%s' % (POLICY['gate']['run_name_prefix'], repo, pr, sha), 'status': status, 'conclusion': conclusion,
-            'event': event, 'head_branch': branch, 'actor': {'login': actor}, 'html_url': 'http://run/%d' % id}
+def run(status='completed', conclusion='success', sha=SHA, id=1, repo=BE, pr=7, actor=ACTOR, event='repository_dispatch', branch='main', name=None,
+        trigger=None, attempt=1):
+    """Shape of GET /actions/workflows/gate.yml/runs items: `name` is the WORKFLOW name, the run-name is `display_title`."""
+    return {'id': id, 'name': 'central-gate', 'display_title': name if name is not None else '%s %s#%s@%s' % (POLICY['gate']['run_name_prefix'], repo, pr, sha),
+            'status': status, 'conclusion': conclusion, 'event': event, 'head_branch': branch, 'run_attempt': attempt,
+            'actor': {'login': actor}, 'triggering_actor': {'login': trigger or actor}, 'html_url': 'http://run/%d' % id}
 
 
 class Dispatch(unittest.TestCase):
@@ -115,6 +118,17 @@ class MergeRequirement(unittest.TestCase):
         self.assertEqual(G.run_state([run(id=1), run(id=2, actor='mallory', conclusion='failure')], BE, SHA, POLICY), 'success')
         self.assertEqual(G.run_state([run(actor='mallory', id=5), run(id=1, conclusion='failure')], BE, SHA, POLICY), 'failure')
 
+    def test_given_only_the_workflow_name_matches_then_the_run_does_not_count(self):
+        r = run(); r['name'] = 'nb-gate %s#7@%s' % (BE, SHA); r['display_title'] = 'Update README'
+        self.assertEqual(G.run_state([r], BE, SHA, POLICY), 'missing')
+
+    def test_given_a_human_rerun_then_it_does_not_count(self):
+        self.assertEqual(G.run_state([run(trigger='mallory')], BE, SHA, POLICY), 'missing')       # triggering_actor changes on re-run
+        self.assertEqual(G.run_state([run(attempt=2)], BE, SHA, POLICY), 'missing')
+        self.assertEqual(G.run_state([run(attempt=2, id=9), run(conclusion='failure', id=1)], BE, SHA, POLICY), 'failure')
+        r = run(); del r['run_attempt']
+        self.assertEqual(G.run_state([r], BE, SHA, POLICY), 'missing')
+
     def test_given_a_run_of_another_event_or_branch_then_it_does_not_count(self):
         self.assertEqual(G.run_state([run(event='workflow_dispatch')], BE, SHA, POLICY), 'missing')
         self.assertEqual(G.run_state([run(event='pull_request')], BE, SHA, POLICY), 'missing')
@@ -145,9 +159,25 @@ class MergeRequirement(unittest.TestCase):
         paths = []
         def get(p): paths.append(p); return {'workflow_runs': [run(actor='mallory'), run(id=2)]}
         self.assertEqual(G.fetch_state(get, BE, SHA, POLICY), 'success')
-        self.assertEqual(paths, ['repos/Neonbee-ai/neonbee-devops/actions/workflows/gate.yml/runs?event=repository_dispatch&per_page=100'])
+        self.assertEqual(paths, ['repos/Neonbee-ai/neonbee-devops/actions/workflows/gate.yml/runs?event=repository_dispatch&branch=main&per_page=100&page=1'])
         self.assertIsNone(G.fetch_state(get, OTHER, SHA, POLICY))
         self.assertEqual(len(paths), 1)                        # a non-gated repo costs no API call
+
+    def test_given_more_than_one_page_of_runs_then_older_pages_are_read_up_to_max_pages(self):
+        pages = []
+        def get(p):
+            n = int(p.rsplit('page=', 1)[1]); pages.append(n)
+            return {'workflow_runs': [run(id=1000 * n + i, sha=OLD) for i in range(100)] if n < 3 else [run(id=1)]}
+        self.assertEqual(G.fetch_state(get, BE, SHA, POLICY), 'success')
+        self.assertEqual(pages, [1, 2, 3])
+        pages.clear()
+        G.fetch_state(lambda p: (pages.append(1), {'workflow_runs': [run(id=i, sha=OLD) for i in range(100)]})[1], BE, SHA, POLICY)
+        self.assertEqual(len(pages), POLICY['gate']['max_pages'])           # bounded
+
+    def test_given_a_short_first_page_then_no_second_request_is_made(self):
+        n = []
+        G.fetch_state(lambda p: (n.append(p), {'workflow_runs': [run()]})[1], BE, SHA, POLICY)
+        self.assertEqual(len(n), 1)
 
     def test_given_a_gated_pr_without_nb_gate_success_then_the_release_flow_does_not_merge(self):
         for runs in ([], [run('in_progress', None)], [run(sha=OLD)], [run(actor='mallory')], [run(conclusion='failure')]):
@@ -212,6 +242,14 @@ class PrComment(unittest.TestCase):
         self.existing = [{'id': 12, 'body': self.MARK + ' forged: passed', 'user': {'login': 'mallory'}}]
         self.up()
         self.assertEqual([c[1] for c in self.calls], ['GET', 'POST'])
+
+    def test_given_the_app_comment_on_page_two_then_it_is_found_and_updated(self):
+        def gh(path, method='GET', body=None):
+            self.calls.append((path, method, body))
+            if method != 'GET': return {}
+            return [{'id': i, 'body': 'x', 'user': {'login': 'u'}} for i in range(100)] if path.endswith('page=1') else [{'id': 500, 'body': self.MARK, 'user': {'login': ACTOR}}]
+        self.up(gh=gh)
+        self.assertEqual(self.calls[-1][:2], ('repos/Neonbee-ai/%s/issues/comments/500' % BE, 'PATCH'))
 
     def test_given_a_running_run_then_the_comment_says_running(self):
         self.up(run('in_progress', None))

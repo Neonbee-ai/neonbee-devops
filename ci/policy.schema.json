@@ -126,11 +126,12 @@
     },
     "deploy": {
       "type": "object", "additionalProperties": false,
-      "required": ["mode", "event_type", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "live_repos", "dedupe_s", "services"],
+      "required": ["mode", "event_type", "actor_login", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "live_repos", "dedupe_s", "services"],
       "properties": {
         "_doc": { "type": "string" },
         "mode": { "enum": ["dry-run", "live"] },
         "event_type": { "type": "string" },
+        "actor_login": { "type": "string" },
         "central_workflow": { "type": "string" },
         "devops_repo": { "type": "string" },
         "central_branches": { "type": "array", "items": { "type": "string" } },
@@ -143,7 +144,7 @@
     },
     "gate": {
       "type": "object", "additionalProperties": false,
-      "required": ["event_type", "central_workflow", "check_name", "run_name_prefix", "run_branch", "actor_login", "comment_marker", "actions", "base_branches", "central_pilot", "redispatch_after_s", "pending_ttl_s", "untrusted_label", "dedupe_s"],
+      "required": ["event_type", "central_workflow", "check_name", "run_name_prefix", "run_branch", "actor_login", "comment_marker", "actions", "base_branches", "central_pilot", "redispatch_after_s", "pending_ttl_s", "max_pages", "untrusted_label", "dedupe_s"],
       "properties": {
         "_doc": { "type": "string" },
         "event_type": { "type": "string" },
@@ -154,6 +155,7 @@
         "actor_login": { "type": "string" },
         "comment_marker": { "type": "string" },
         "pending_ttl_s": { "type": "integer", "minimum": 1 },
+        "max_pages": { "type": "integer", "minimum": 1, "maximum": 10 },
         "actions": { "type": "array", "items": { "type": "string" } },
         "base_branches": { "type": "array", "items": { "type": "string" } },
         "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },

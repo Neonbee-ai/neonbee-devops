@@ -61,6 +61,12 @@ def validate_inputs(repo, branch, sha):
     return errs
 
 
+def actor_ok(login, policy):
+    """A repository_dispatch deploy counts only when the nbci App triggered it (policy deploy.actor_login). A manual
+    workflow_dispatch is owner-only (needs write access) and is not checked here."""
+    return bool(login) and login == _deploy(policy)['actor_login']
+
+
 def abi_match(runner, vm):
     """Native modules built on the runner run on the VM only with the same node ABI (process.versions.modules)."""
     r, v = str(runner).strip(), str(vm).strip()
@@ -228,6 +234,11 @@ def main(argv):
         errs = validate_inputs(argv[2], argv[3], argv[4])
         if errs:
             print('invalid dispatch input: %s' % ', '.join(errs), file=sys.stderr)
+            return 1
+    elif cmd == 'check-actor':  # check-actor LOGIN  (repository_dispatch only)
+        import nbci_policy
+        if not actor_ok(argv[2], nbci_policy.POLICY):
+            print('repository_dispatch deploy not triggered by the nbci App', file=sys.stderr)
             return 1
     elif cmd == 'abi-check':    # abi-check RUNNER VM
         if not abi_match(argv[2], argv[3]):
