@@ -232,5 +232,98 @@ class NoForbiddenHosts(unittest.TestCase):
         self.assertNotRegex(s, r':-macmini')
 
 
+WF = os.path.join(ROOT, '.github', 'workflows')
+# (reusable workflow, job) -> ci/policy.json timeouts_min tier. GitHub needs the number in the YAML; this table is
+# the one mapping, and the test below makes every job equal its policy value. 'gate*' = is_shell ? gate_shell : gate.
+TIERS = {
+    'neonbee-deploy-backend': {'route': 'route', 'gate': 'gate', 'security': 'security', 'contract-tests': 'contract',
+                               'integration-tests': 'integration', 'build-deploy': 'build_deploy', 'notify': 'notify'},
+    'neonbee-deploy-nextjs': {'route': 'route', 'gate': 'gate', 'security': 'security', 'build-deploy': 'build_deploy',
+                              'notify': 'notify'},
+    'neonbee-deploy-preview': {'route': 'route', 'check': 'preview_check', 'gate-ok': 'preview_gate_ok',
+                               'build-deploy': 'build_deploy'},
+    'neonbee-deploy-prod': {'route': 'route', 'gate': 'gate*', 'contract-tests': 'contract',
+                            'integration-tests': 'integration', 'build-deploy': 'build_deploy', 'notify': 'notify'},
+    'neonbee-deploy-vite-mfe': {'route': 'route', 'gate': 'gate*', 'security': 'security',
+                                'build-deploy': 'build_deploy', 'notify': 'notify'},
+    'neonbee-pr-gate': {'route': 'route', 'unit': 'pr_unit', 'security': 'pr_security', 'gate': 'pr_gate_aggregate',
+                        'contract-tests': 'contract', 'integration-tests': 'integration'},
+    'neonbee-deploy-s3-release': {'release': 's3_release'},
+    'neonbee-preview-teardown': {'teardown': 'preview_teardown'},
+    'neonbee-sync-secrets-aws': {'sync': 'sync_secrets'},
+    'neonbee-rollback': {'rollback': 'rollback', 'notify': 'notify'},
+}
+ROUTED = ('neonbee-deploy-backend', 'neonbee-deploy-nextjs', 'neonbee-deploy-preview', 'neonbee-deploy-prod',
+          'neonbee-deploy-vite-mfe', 'neonbee-pr-gate')
+
+
+def _wf(name):
+    import yaml
+    return yaml.safe_load(open(os.path.join(WF, name + '.yml')))
+
+
+def _wf_text():
+    return {f: open(os.path.join(WF, f)).read() for f in sorted(os.listdir(WF)) if f.endswith('.yml')}
+
+
+@unittest.skipUnless(__import__('importlib').util.find_spec('yaml'), 'pyyaml not installed')
+class WorkflowTimeouts(unittest.TestCase):
+    def test_given_every_reusable_workflow_then_each_job_has_a_timeout(self):
+        for f in sorted(os.listdir(WF)):
+            y = _wf(f[:-4])
+            on = y.get(True) or y.get('on') or {}
+            if not (isinstance(on, dict) and 'workflow_call' in on) and f[:-4] not in TIERS:
+                continue
+            self.assertIn(f[:-4], TIERS, '%s: reusable workflow missing from the timeout tier table' % f)
+            for job, d in y['jobs'].items():
+                self.assertIn('timeout-minutes', d, '%s job %s has no timeout' % (f, job))
+                self.assertIn(job, TIERS[f[:-4]], '%s job %s has no policy tier' % (f, job))
+
+    def test_given_every_tiered_job_then_its_timeout_equals_the_policy(self):
+        t = POLICY['timeouts_min']
+        for f, jobs in TIERS.items():
+            y = _wf(f)
+            for job, tier in jobs.items():
+                got = y['jobs'][job]['timeout-minutes']
+                want = ('${{ inputs.is_shell && %d || %d }}' % (t['gate_shell'], t['gate'])) if tier == 'gate*' else t[tier]
+                self.assertEqual(got, want, '%s job %s' % (f, job))
+
+    def test_given_workflows_then_no_repo_name_is_hard_coded(self):
+        for f, s in _wf_text().items():
+            self.assertNotRegex(s, r"github\.repository == 'Neonbee-ai/", f)
+
+
+class SharedRoute(unittest.TestCase):
+    ACTION = os.path.join(ROOT, '.github', 'actions', 'nb-route', 'action.yml')
+
+    def test_given_the_routed_workflows_then_each_uses_the_one_route_action(self):
+        for f in ROUTED:
+            s = open(os.path.join(WF, f + '.yml')).read()
+            self.assertEqual(s.count('uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main'), 1, f)
+            self.assertNotIn('lane=\'["self-hosted","runner-vm"]\'', s, '%s still carries its own route script' % f)
+            self.assertNotIn('prior_pass=$out', s, '%s still carries its own prior-pass script' % f)
+
+    def test_given_the_route_action_then_it_holds_the_lane_and_both_reuse_scripts_once(self):
+        s = open(self.ACTION).read()
+        self.assertEqual(s.count('lane=\'["self-hosted","runner-vm"]\''), 1)
+        self.assertEqual(s.count('echo "prior_pass=$out"'), 2)       # reuse=pr and reuse=gate
+
+
+class WorkflowRetries(unittest.TestCase):
+    def test_given_npm_retry_loops_then_attempts_and_backoff_equal_policy(self):
+        r = POLICY['retries']
+        for f, s in _wf_text().items():
+            for m in re.finditer(r'for attempt in ([0-9 ]+);', s):
+                self.assertEqual(len(m.group(1).split()), r['npm_ci_attempts'], f)
+            for m in re.finditer(r'sleep \$\(\(attempt \* (\d+)\)\)', s):
+                self.assertIn(int(m.group(1)), (r['npm_ci_backoff_s'], r['gitleaks_backoff_s']), f)
+
+    def test_given_backend_health_loop_then_it_equals_policy(self):
+        r = POLICY['retries']
+        s = open(os.path.join(WF, 'neonbee-deploy-backend.yml')).read()
+        for m in re.finditer(r'for i in \{1\.\.(\d+)\}', s):
+            self.assertEqual(int(m.group(1)), r['health_checks'])
+
+
 if __name__ == '__main__':
     unittest.main()

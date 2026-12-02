@@ -22,6 +22,31 @@ jobs:
           done
           echo "All workflow files are valid YAML."
 
+  # ── Shared route action smoke test ──────────────────────────────────────────
+  # The 6 reusable workflows call Neonbee-ai/neonbee-devops/.github/actions/nb-route@main; this runs the PR's copy
+  # on a real runner so a broken action never reaches main.
+  route-action:
+    runs-on: [self-hosted, nb-route]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - id: route
+        uses: ./.github/actions/nb-route
+        with:
+          ci_mode: ${{ vars.NB_CI_MODE }}
+          burst: ${{ vars.NB_BURST }}
+          token: ${{ github.token }}
+          reuse: gate
+          reuse_when: 'false'
+      - name: Outputs are well-formed
+        env:
+          RUNS_ON: ${{ steps.route.outputs.runs_on }}
+          PRIOR: ${{ steps.route.outputs.prior_pass }}
+        run: |
+          echo "runs_on=$RUNS_ON prior_pass=$PRIOR"
+          jq -e 'type == "array" and (.[0] == "self-hosted")' <<<"$RUNS_ON" >/dev/null
+          [ "$PRIOR" = false ]
+
   # ── Contract tests ──────────────────────────────────────────────────────────
   # tests/ asserts the trust invariants across every gate workflow — that a PR
   # gate has no deploy job, that a timeout cannot be swallowed into a pass, that

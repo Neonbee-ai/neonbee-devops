@@ -29,6 +29,14 @@ DEPLOY = "${{ fromJSON(needs.route.outputs.deploy_runs_on) }}"
 LANES = {'["self-hosted","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]', '["self-hosted","nb-auto"]'}
 
 
+def route_text(path):
+    """Workflow text plus the shared route action it calls (the lane script lives in .github/actions/nb-route)."""
+    text = open(path).read()
+    if '.github/actions/nb-route@' in text:
+        text += open(os.path.join(ROOT, '.github', 'actions', 'nb-route', 'action.yml')).read()
+    return text
+
+
 def runs_on(path):
     with open(path) as f:
         return re.findall(r"runs-on: (.*)", f.read())
@@ -62,7 +70,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_when_the_router_picks_a_lane_then_it_is_the_runner_vm_or_burst(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
@@ -70,7 +78,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_given_a_rerun_or_a_failed_previous_run_then_the_router_keeps_contabo(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
@@ -80,7 +88,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_given_nb_burst_batch_then_first_runs_go_to_burst_and_reruns_to_the_shared_pool(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
@@ -91,7 +99,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_given_the_run_history_cannot_be_read_then_the_router_keeps_contabo(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
@@ -99,7 +107,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_when_the_router_reads_run_history_then_it_resolves_the_caller_workflow_from_this_run(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):

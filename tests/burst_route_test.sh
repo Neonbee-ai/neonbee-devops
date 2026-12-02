@@ -48,7 +48,10 @@ route() {
 POOL='["self-hosted","nb-pool"]'; VMLANE='["self-hosted","runner-vm"]'; BURST='["self-hosted","lane-burst"]'
 first=
 for f in "$ROOT"/.github/workflows/neonbee-deploy-{backend,nextjs,preview,prod,vite-mfe}.yml "$ROOT"/.github/workflows/neonbee-pr-gate.yml; do
-  wf=$(basename "$f" .yml); extract "$f" > "$T/r.sh"
+  # the lane script lives once in .github/actions/nb-route; a workflow calling it is tested through that copy
+  src=$f; grep -q 'uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@' "$f" && src="$ROOT/.github/actions/nb-route/action.yml"
+  if [ "$src" != "$f" ]; then grep -q 'dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}' "$f" && ok || bad "$(basename "$f" .yml)" "dispatch token not passed to nb-route"; fi
+  wf=$(basename "$f" .yml); extract "$src" > "$T/r.sh"
   [ -s "$T/r.sh" ] || { bad "$wf" "no route block"; continue; }
   if [ -z "$first" ]; then first=$(cat "$T/r.sh"); elif [ "$first" != "$(cat "$T/r.sh")" ]; then bad "$wf" "route block differs from the others"; else ok; fi
   grep -q 'NB_BURST_DISPATCH_TOKEN:.*required: false' "$f" && ok || bad "$wf" "secret NB_BURST_DISPATCH_TOKEN not declared optional"

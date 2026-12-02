@@ -121,10 +121,11 @@
     "retries": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["npm_ci_attempts", "npm_ci_backoff_s", "health_checks", "health_check_sleep_s"],
+      "required": ["npm_ci_attempts", "npm_ci_backoff_s", "gitleaks_backoff_s", "health_checks", "health_check_sleep_s"],
       "properties": {
         "npm_ci_attempts": { "type": "integer", "minimum": 1, "maximum": 5 },
         "npm_ci_backoff_s": { "type": "integer", "minimum": 0 },
+        "gitleaks_backoff_s": { "type": "integer", "minimum": 0 },
         "health_checks": { "type": "integer", "minimum": 1 },
         "health_check_sleep_s": { "type": "integer", "minimum": 1 }
       }

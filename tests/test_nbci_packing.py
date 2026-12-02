@@ -140,7 +140,7 @@ class RouteSpill(unittest.TestCase):
 class DevopsChecksOffController(unittest.TestCase):
     def test_given_devops_lint_contract_notify_then_they_run_on_nb_route_not_only_the_controller(self):
         w = open(os.path.join(ROOT, '.github', 'workflows', 'validate-workflows.yml')).read()
-        self.assertEqual(w.count('runs-on: [self-hosted, nb-route]'), 3)
+        self.assertEqual(w.count('runs-on: [self-hosted, nb-route]'), 4)   # lint, route-action, contract, notify
         self.assertNotIn('"self-hosted","nb-ctl"', w)
 
     def test_given_an_nb_route_devops_job_waits_then_it_buys_a_packed_slot(self):
