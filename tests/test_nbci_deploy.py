@@ -1,4 +1,4 @@
-"""BDD tests for Phase 5 central deploy: push -> workflow_dispatch plan, pilot gating, dedupe, artifact layout. No network."""
+"""BDD tests for Phase 5 central deploy: push -> repository_dispatch plan, pilot gating, dedupe, artifact layout. No network."""
 import copy, json, os, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,17 +40,48 @@ class Dispatch(unittest.TestCase):
         pl = D.plan({'ref': 'refs/heads/main', 'after': SHA, 'repository': {'name': FE}}, POLICY)
         self.assertEqual((pl['repo'], pl['branch']), (FE, 'main'))
 
-    def test_given_a_plan_then_the_dispatch_targets_the_canary_ref_with_the_three_inputs(self):
+    def test_given_a_plan_then_a_repository_dispatch_carries_the_three_values_in_client_payload(self):
         path, body = D.dispatch_request(D.plan(push(), POLICY), POLICY)
-        self.assertEqual(path, 'repos/Neonbee-ai/neonbee-devops/actions/workflows/deploy.yml/dispatches')
-        self.assertEqual(body, {'ref': 'canary', 'inputs': {'repo': BE, 'sha': SHA, 'branch': 'develop'}})
+        self.assertEqual(path, 'repos/Neonbee-ai/neonbee-devops/dispatches')
+        self.assertEqual(body, {'event_type': 'nb-deploy', 'client_payload': {'repo': BE, 'sha': SHA, 'branch': 'develop'}})
+
+    def test_given_a_repository_dispatch_then_only_the_nbci_app_actor_is_accepted(self):
+        self.assertTrue(D.actor_ok('nb-ci[bot]', POLICY))
+        for bad in ('mallory', '', None, 'nb-ci', 'NB-CI[bot]'):
+            self.assertFalse(D.actor_ok(bad, POLICY), bad)
+
+    def test_given_the_cli_then_check_actor_exits_1_for_a_stranger_and_0_for_the_app(self):
+        import subprocess
+        cli = lambda who: subprocess.run([sys.executable, os.path.join(ROOT, 'runner', 'controller', 'nbci_deploy.py'), 'check-actor', who], capture_output=True).returncode
+        self.assertEqual((cli('nb-ci[bot]'), cli('mallory')), (0, 1))
+
+    def test_given_the_workflow_then_the_route_job_checks_the_trigger_for_repository_dispatch_only_before_validating(self):
+        import yaml
+        steps = yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')))['jobs']['route']['steps']
+        i = [n for n, s in enumerate(steps) if 'check-actor' in s.get('run', '')][0]
+        self.assertEqual(steps[i]['if'], "${{ github.event_name == 'repository_dispatch' }}")
+        self.assertEqual(steps[i]['env']['TRIGGER'], '${{ github.triggering_actor }}')
+        self.assertIn('validate', steps[i + 1]['run'])
+
+    def test_given_the_workflow_then_it_listens_to_the_same_event_type_and_keeps_manual_dispatch(self):
+        import yaml
+        y = yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')))
+        on = y.get('on') or y[True]
+        self.assertEqual(on['repository_dispatch']['types'], [POLICY['deploy']['event_type']])
+        self.assertIn('workflow_dispatch', on)
+
+    def test_given_the_workflow_then_payload_values_reach_it_only_through_env_and_are_validated_first(self):
+        s = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
+        self.assertIn('github.event.client_payload.repo || inputs.repo', s)
+        self.assertIn('nbci_deploy.py validate "$IN_REPO" "$IN_BRANCH" "$IN_SHA"', s)
+        self.assertNotIn('client_payload', ''.join(l for l in s.splitlines(True) if l.lstrip().startswith('run:')))
 
 
 class PilotGating(unittest.TestCase):
     def test_given_the_shipped_policy_then_two_pilots_one_fe_one_be_and_everything_dry_run(self):
         d = POLICY['deploy']
         self.assertEqual(sorted(d['central_pilot']), sorted([FE, BE]))
-        self.assertEqual((d['mode'], d['live_repos'], d['central_ref']), ('dry-run', [], 'canary'))
+        self.assertEqual((d['mode'], d['live_repos'], d['event_type']), ('dry-run', [], 'nb-deploy'))
 
     def test_given_mode_live_but_repo_not_in_live_repos_then_still_dry_run(self):
         self.assertEqual(D.effective_mode(pol(mode='live'), BE, 'develop'), 'dry-run')
@@ -95,7 +126,7 @@ class Handling(unittest.TestCase):
 
     def test_given_a_live_controller_then_one_post_to_the_dispatch_endpoint(self):
         done, calls, _ = self.run_handle([push()], dry=False)
-        self.assertEqual([(c[0].endswith('/deploy.yml/dispatches'), c[1], c[2]['ref']) for c in calls], [(True, 'POST', 'canary')])
+        self.assertEqual([(c[0].endswith('/neonbee-devops/dispatches'), c[1], c[2]['event_type']) for c in calls], [(True, 'POST', 'nb-deploy')])
 
     def test_given_the_same_sha_delivered_twice_then_one_dispatch(self):
         done, calls, _ = self.run_handle([push(), push()], dry=False)
@@ -203,6 +234,7 @@ class InputValidation(unittest.TestCase):
         y = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
         for m in re.finditer(r'\n\s+run: \|\n((?:\s{10,}.*\n|\n)+)', y):
             self.assertNotIn('${{ inputs.', m.group(1))
+            self.assertNotIn('client_payload', m.group(1))
 
     def test_given_the_workflow_then_no_pat_fallback_and_no_persisted_credentials(self):
         import re

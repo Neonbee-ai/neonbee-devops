@@ -56,7 +56,8 @@
     "max_live": 3,
     "requeue_backoff_min": [10, 20, 40],
     "run_expiry_s": 21600,
-    "fetch_timeout_s": 30
+    "fetch_timeout_s": 30,
+    "gh_token": { "metadata_key": "aqa-gh-token", "permissions": { "contents": "read" }, "ttl_s": 3600 }
   },
   "roles": {
     "_doc": "Per-role values for a second controller process (NBCI_ROLE). Keys are dotted paths into this file.",
@@ -97,9 +98,10 @@
     "health_check_sleep_s": 2
   },
   "deploy": {
-    "_doc": "Phase 5 central deploy (runner/controller/nbci_deploy.py, .github/workflows/deploy.yml). The nbci App turns a push to central_branches of a central_pilot repo into a workflow_dispatch of deploy.yml at central_ref (the canary ref: widen the list only after the pilot is green). mode dry-run = build + artifact + rsync --dry-run; the central deploy is live only when mode is live AND the repo is in live_repos AND services.<repo>.old_deploy_disabled=true (its old per-repo deploy workflow switched off by the owner; tests fail otherwise) AND the branch is in live_branches. services = the per-repo values the old caller workflows carry (Option A: no CI files in module repos).",
+    "_doc": "Phase 5 central deploy (runner/controller/nbci_deploy.py, .github/workflows/deploy.yml). The nbci App turns a push to central_branches of a central_pilot repo into a repository_dispatch (event_type) to the devops repo, which starts deploy.yml from the default branch (contents:write is enough; repository_dispatch always runs main, so the canary is the central_pilot list: widen it only after the pilot is green). mode dry-run = build + artifact + rsync --dry-run; the central deploy is live only when mode is live AND the repo is in live_repos AND services.<repo>.old_deploy_disabled=true (its old per-repo deploy workflow switched off by the owner; tests fail otherwise) AND the branch is in live_branches. services = the per-repo values the old caller workflows carry (Option A: no CI files in module repos).",
     "mode": "dry-run",
-    "central_ref": "canary",
+    "event_type": "nb-deploy",
+    "actor_login": "nb-ci[bot]",
     "central_workflow": "deploy.yml",
     "devops_repo": "Neonbee-ai/neonbee-devops",
     "central_branches": ["develop", "main"],
@@ -132,8 +134,8 @@
     }
   },
   "gate": {
-    "_doc": "Phase 6 central PR gate (runner/controller/nbci_gate.py, .github/workflows/gate.yml). The nbci App turns a same-repo pull_request event (actions) of a central_pilot repo into a workflow_dispatch of gate.yml at central_ref (canary). The workflow runs install -> unit || security -> build on the exact head sha and reports a check run named check_name. The merge paths (the nb-ci release flow: merge + promote) refuse to merge a central_pilot PR unless check_name is success on the exact head sha; other repos keep their current behaviour. Org rulesets / required workflows are 403 on this plan, so nb-ci being the only merger IS the enforcement. Dispatch repo = deploy.devops_repo. Jobs that execute PR code (unit/security/build) run on untrusted_label: a class of single-use VMs (one ephemeral JIT runner, one job, then the VM is deleted; never packed, no service account, never shared with other lanes). Only a check run created by the nbci App (id from env app_id_env) counts: another app cannot spoof it. A gated PR still without that check after redispatch_after_s is re-dispatched once, then alerted.",
-    "central_ref": "canary",
+    "_doc": "Phase 6 central PR gate (runner/controller/nbci_gate.py, .github/workflows/gate.yml). The nbci App turns a same-repo pull_request event (actions) of a central_pilot repo into a repository_dispatch (event_type) to the devops repo, which starts gate.yml from the default branch (run_branch; the canary is the central_pilot list). The workflow runs install -> unit || security -> build on the exact head sha; its run-name is `run_name_prefix repo#pr@sha` and its conclusion is the verdict (no checks:write needed). The controller mirrors it in ONE PR comment (comment_marker) updated in place. The merge paths (the nb-ci release flow: merge + promote) refuse to merge a central_pilot PR unless that gate.yml run succeeded on the exact head sha; other repos keep their current behaviour. Org rulesets / required workflows are 403 on this plan, so nb-ci being the only merger IS the enforcement. Dispatch repo = deploy.devops_repo. Jobs that execute PR code (unit/security/build) run on untrusted_label: a class of single-use VMs (one ephemeral JIT runner, one job, then the VM is deleted; never packed, no service account, never shared with other lanes). Only a repository_dispatch run of gate.yml on run_branch, started by actor_login (the nbci App), with the exact run-name and sha counts; latest run wins. Only writers of the devops repo can create such runs, so a PR author cannot spoof one. A gated PR still without a run after redispatch_after_s is re-dispatched once, then alerted; pending_ttl_s forgets stale entries.",
+    "event_type": "nb-gate",
     "central_workflow": "gate.yml",
     "check_name": "nb-gate",
     "actions": ["opened", "synchronize", "reopened"],
@@ -141,7 +143,12 @@
     "central_pilot": ["so360-help-fe", "so360-maintenance-be"],
     "untrusted_label": "nb-untrusted",
     "redispatch_after_s": 600,
-    "app_id_env": "GH_APP_ID",
+    "run_name_prefix": "nb-gate",
+    "run_branch": "main",
+    "actor_login": "nb-ci[bot]",
+    "comment_marker": "<!-- nb-gate -->",
+    "pending_ttl_s": 21600,
+    "max_pages": 3,
     "dedupe_s": 3600
   },
   "forbidden_labels": ["macmini", "macOS", "contabo", "ubuntu-latest"],

@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Phase 6 central PR gate: the nbci App turns a pull_request event into a workflow_dispatch of the central gate.yml,
-which reports a check run (policy gate.check_name) on the PR head sha. The merge paths then refuse a gated repo's PR
-unless that check is success on the exact head sha.
+"""Phase 6 central PR gate: the nbci App turns a pull_request event into a repository_dispatch (event_type gate.event_type)
+to neonbee-devops, which starts the central gate.yml (it runs from the default branch). No checks:write is needed: the verdict is
+the conclusion of that workflow run. The run-name embeds `<prefix> repo#pr@sha`; the merge paths list gate.yml runs (actions:read),
+accept only event=repository_dispatch runs of that exact name+sha started by the nbci App, latest wins, and refuse a gated repo's
+PR unless the run succeeded. The controller mirrors the verdict in ONE PR comment (pull_requests:write), updated in place.
 
 Every value comes from ci/policy.json `gate` (via nbci_policy). Pure functions (tested in tests/test_nbci_gate.py) plus a
 small CLI used by .github/workflows/gate.yml:
   validate REPO PR SHA          -> exit 1 on an input that is not the exact expected shape
-  check-body start SHA URL      -> JSON body to create the in_progress check run
-  check-body done CONCL URL     -> JSON body to complete it (CONCL success|failure|cancelled)
   conclusion UNIT SECURITY BUILD-> success only when all three job results are 'success'
 Shared helpers (name/sha regexes, dedupe) come from nbci_deploy so the two hooks cannot drift."""
 import json, os, sys
 
 import nbci_deploy as D
+
+
+PER_PAGE = 100
 
 
 def _gate(policy):
@@ -57,10 +60,15 @@ def plan(ev, policy):
 
 
 def dispatch_request(pl, policy):
-    """(api path, body) for the workflow_dispatch of the central gate at the canary ref."""
+    """(api path, body) of the repository_dispatch to the devops repo (contents:write is enough)."""
     g = _gate(policy)
-    path = 'repos/%s/actions/workflows/%s/dispatches' % (policy['deploy']['devops_repo'], g['central_workflow'])
-    return path, {'ref': g['central_ref'], 'inputs': {'repo': pl['repo'], 'pr': str(pl['pr']), 'sha': pl['sha']}}
+    return 'repos/%s/dispatches' % policy['deploy']['devops_repo'], {
+        'event_type': g['event_type'], 'client_payload': {'repo': pl['repo'], 'pr': str(pl['pr']), 'sha': pl['sha']}}
+
+
+def run_name(policy, repo, pr, sha):
+    """The run-name gate.yml sets from the validated payload; the merge paths match on it."""
+    return '%s %s#%s@%s' % (_gate(policy)['run_name_prefix'], repo, pr, sha)
 
 
 def key_of(pl):
@@ -103,7 +111,7 @@ def handle_prs(gh, events, policy, seen, now, dry, log, pending=None):
 def _dispatch(gh, pl, policy, dry, log):
     path, body = dispatch_request(pl, policy)
     if dry:
-        log('DRY central gate', pl, '->', path, body['ref'])
+        log('DRY central gate', pl, '->', path, body['event_type'])
         return True
     try:
         gh(path, 'POST', body)
@@ -114,22 +122,36 @@ def _dispatch(gh, pl, policy, dry, log):
         return False
 
 
-def sweep(gh, pending, policy, now, dry, log, alert, env=None):
-    """Lost-dispatch recovery over the persisted `pending` PRs. After redispatch_after_s without a nb-gate check run from
-    the nbci App on the exact sha: dispatch again once; still none after another window: alert once and forget it.
-    A PR that closed, moved to a new head sha, or already has its check run is dropped. Never raises."""
-    wait, owner = _gate(policy)['redispatch_after_s'], policy['deploy']['devops_repo'].split('/')[0]
+def sweep(gh, pending, policy, now, dry, log, alert):
+    """Follow the persisted `pending` PRs. The gate.yml runs are listed ONCE per pass. A finished run (success/failure) is
+    mirrored in the PR comment and the PR is forgotten; a running one is announced once. No run from the nbci App after
+    redispatch_after_s: dispatch again once; still none after another window: alert once and forget it. A PR that closed
+    or moved to a new head sha is dropped. Entries older than pending_ttl_s are dropped. Never raises."""
+    g = _gate(policy)
+    wait, owner = g['redispatch_after_s'], policy['deploy']['devops_repo'].split('/')[0]
+    runs = None
     for k, e in list(pending.items()):
         try:
             disp = e.get('dispatched')
             since = e.get('first', now) if disp is None else disp
+            if now - e.get('first', now) > g['pending_ttl_s']:
+                del pending[k]
+                continue
+            if runs is None:
+                runs = paged(gh, runs_path(policy), 'workflow_runs', policy)
+            r = latest(runs, e['repo'], e['sha'], policy, e['pr'])
+            if r and r.get('status') == 'completed':
+                if upsert_comment(gh, owner, e['repo'], e['pr'], e['sha'], r, policy, dry, log):
+                    del pending[k]
+                continue
+            if r:                                   # queued / in progress: say so once
+                if not e.get('announced') and upsert_comment(gh, owner, e['repo'], e['pr'], e['sha'], r, policy, dry, log):
+                    e['announced'] = True
+                continue
             if disp is not None and now - disp < wait:
                 continue
             pr = gh('repos/%s/%s/pulls/%s' % (owner, e['repo'], e['pr']))
             if pr.get('state') != 'open' or (pr.get('head') or {}).get('sha') != e['sha']:
-                del pending[k]
-                continue
-            if app_runs(gh, owner, e['repo'], e['sha'], policy, env):
                 del pending[k]
                 continue
             if disp is None or not e.get('redispatched'):
@@ -137,26 +159,14 @@ def sweep(gh, pending, policy, now, dry, log, alert, env=None):
                     e['redispatched'] = disp is not None
                     e['dispatched'] = now
                 continue
-            alert('central gate: %s#%s has no %s check from the nbci App %ds after a second dispatch (head %s)' % (
-                e['repo'], e['pr'], _gate(policy)['check_name'], now - since, e['sha'][:9]))
+            alert('central gate: %s#%s has no %s run from the nbci App %ds after a second dispatch (head %s)' % (
+                e['repo'], e['pr'], g['check_name'], now - since, e['sha'][:9]))
             del pending[k]
         except Exception as ex:
             log('central gate sweep error', k, ex)
 
 
-# ── check run ───────────────────────────────────────────────────────────────────────────────────────
-def check_start_body(policy, sha, url):
-    return {'name': _gate(policy)['check_name'], 'head_sha': sha, 'status': 'in_progress', 'details_url': url,
-            'output': {'title': 'Central gate running', 'summary': 'install, unit tests || security, build: %s' % url}}
-
-
-def check_done_body(conclusion, url):
-    if conclusion not in ('success', 'failure', 'cancelled'):
-        conclusion = 'failure'
-    return {'status': 'completed', 'conclusion': conclusion, 'details_url': url,
-            'output': {'title': 'Central gate %s' % conclusion, 'summary': 'Run: %s' % url}}
-
-
+# ── verdict = the gate.yml run ──────────────────────────────────────────────────────────────────────
 def conclusion(*results):
     """success only when every job result is 'success'; a cancelled run is 'cancelled', anything else 'failure'."""
     if results and all(r == 'success' for r in results):
@@ -164,49 +174,90 @@ def conclusion(*results):
     return 'cancelled' if 'failure' not in results and 'cancelled' in results else 'failure'
 
 
-# ── merge requirement ───────────────────────────────────────────────────────────────────────────────
-def app_id(policy, env=None):
-    """The nbci App id (env named by policy gate.app_id_env), or '' when unset: then no check run is trusted."""
-    return str((os.environ if env is None else env).get(_gate(policy)['app_id_env']) or '')
+def runs_path(policy):
+    """REST path (actions:read) of the newest gate.yml runs triggered by repository_dispatch in the devops repo."""
+    return 'repos/%s/actions/workflows/%s/runs?event=repository_dispatch&branch=%s&per_page=%d' % (
+        policy['deploy']['devops_repo'], _gate(policy)['central_workflow'], _gate(policy)['run_branch'], PER_PAGE)
 
 
-def runs_path(owner, repo, sha, policy, env=None):
-    """REST path of the gate check runs of exactly `sha`, created by the nbci App only (None when the app id is unknown)."""
-    aid = app_id(policy, env)
-    if not aid.isdigit():
-        return None
-    return 'repos/%s/%s/commits/%s/check-runs?check_name=%s&app_id=%s&per_page=100' % (owner, repo, sha, _gate(policy)['check_name'], aid)
+def paged(get, path, key, policy):
+    """All items of a list endpoint, newest first, up to gate.max_pages pages (stops at the first short page)."""
+    out = []
+    for n in range(1, _gate(policy)['max_pages'] + 1):
+        d = get('%s%spage=%d' % (path, '&' if '?' in path else '?', n))
+        d = (d or {}).get(key, []) if key else (d or [])
+        out += d
+        if len(d) < PER_PAGE:
+            break
+    return out
 
 
-def app_runs(get, owner, repo, sha, policy, env=None):
-    """The gate check runs for exactly `sha` that the nbci App created (the REST filter plus a client-side re-check:
-    another app's run of the same name is ignored). `get(path)` -> parsed JSON."""
-    path = runs_path(owner, repo, sha, policy, env)
-    if not path:
-        return []
-    aid = int(app_id(policy, env))
-    return [c for c in (get(path) or {}).get('check_runs', []) if (c.get('app') or {}).get('id') == aid]
+def counts(r, repo, sha, policy, pr=None):
+    """True when run `r` is a gate run of exactly repo@sha (and PR `pr` when given) that the nbci App started from the
+    default branch. Only someone with write access to the devops repo can create such a run, so a PR author cannot spoof it:
+    the run-name comes from the dispatch payload, never from PR text."""
+    g = _gate(policy)
+    name = r.get('display_title') or ''          # `name` of a run is the WORKFLOW name; the run-name is `display_title`
+    pre = '%s %s#' % (g['run_name_prefix'], repo)
+    if not name.startswith(pre) or not name.endswith('@' + sha):
+        return False
+    num = name[len(pre):-len(sha) - 1]
+    if not num.isdigit() or (pr is not None and num != str(pr)):
+        return False
+    return (r.get('event') == 'repository_dispatch' and r.get('head_branch') == g['run_branch'] and r.get('run_attempt') == 1
+            and (r.get('actor') or {}).get('login') == g['actor_login']
+            and (r.get('triggering_actor') or {}).get('login') == g['actor_login'])   # a human re-run changes triggering_actor / run_attempt
 
 
-def run_state(check_runs, sha, policy, env=None):
-    """'success' | 'pending' | 'failure' | 'missing' for the gate check on exactly `sha`, counting only check runs created
-    by the nbci App with head_sha == sha (latest run wins). A run of another app or of another sha never counts."""
-    name, aid = _gate(policy)['check_name'], app_id(policy, env)
-    mine = [c for c in check_runs if c.get('name') == name and c.get('head_sha') == sha
-            and aid.isdigit() and (c.get('app') or {}).get('id') == int(aid)]
-    if not mine:
+def latest(runs, repo, sha, policy, pr=None):
+    mine = [r for r in runs if counts(r, repo, sha, policy, pr)]
+    return max(mine, key=lambda r: r.get('id', 0)) if mine else None
+
+
+def run_state(runs, repo, sha, policy, pr=None):
+    """'success' | 'pending' | 'failure' | 'missing' for the gate on exactly `sha` (latest counted run wins). A run of
+    another sha, another actor, another event or without the exact name never counts."""
+    r = latest(runs, repo, sha, policy, pr)
+    if not r:
         return 'missing'
-    c = max(mine, key=lambda c: c.get('id', 0))
-    if c.get('status') != 'completed':
+    if r.get('status') != 'completed':
         return 'pending'
-    return 'success' if c.get('conclusion') == 'success' else 'failure'
+    return 'success' if r.get('conclusion') == 'success' else 'failure'
 
 
-def fetch_state(get, owner, repo, sha, policy, env=None):
-    """Gate state of a PR head straight from the REST check runs of that exact sha (never the rollup). Non-gated repos: None."""
+def fetch_state(get, repo, sha, policy, pr=None):
+    """Gate state of a PR head from the gate.yml runs (never the rollup, never a PR-authored comment). Non-gated repos: None."""
     if not gated(policy, repo):
         return None
-    return run_state(app_runs(get, owner, repo, sha, policy, env), sha, policy, env)
+    return run_state(paged(get, runs_path(policy), 'workflow_runs', policy), repo, sha, policy, pr)
+
+
+def comment_body(policy, sha, r):
+    g = _gate(policy)
+    state = 'running' if r.get('status') != 'completed' else ('passed' if r.get('conclusion') == 'success' else 'failed (%s)' % (r.get('conclusion') or 'unknown'))
+    return '%s\n**%s** %s on `%s` - [run](%s)' % (g['comment_marker'], g['check_name'], state, sha[:9], r.get('html_url') or '')
+
+
+def upsert_comment(gh, owner, repo, pr, sha, r, policy, dry, log):
+    """Create or update the ONE gate comment of a PR. Only a comment of the nbci App itself (marker + actor_login) is
+    updated: a PR author's comment carrying the marker is never touched. Returns True on success. Never raises."""
+    g = _gate(policy)
+    body = comment_body(policy, sha, r)
+    if dry:
+        log('DRY gate comment', repo, pr, body.split('\n')[1])
+        return True
+    try:
+        base = 'repos/%s/%s/issues' % (owner, repo)
+        mine = [c for c in paged(gh, '%s/%s/comments?per_page=%d' % (base, pr, PER_PAGE), None, policy)
+                if g['comment_marker'] in (c.get('body') or '') and (c.get('user') or {}).get('login') == g['actor_login']]
+        if mine:
+            gh('%s/comments/%s' % (base, mine[0]['id']), 'PATCH', {'body': body})
+        else:
+            gh('%s/%s/comments' % (base, pr), 'POST', {'body': body})
+        return True
+    except Exception as e:
+        log('central gate comment failed', repo, pr, e)
+        return False
 
 
 def merge_ok(repo, state, policy):
@@ -232,11 +283,6 @@ def main(argv):
         if errs:
             print('invalid dispatch input: %s' % ', '.join(errs), file=sys.stderr)
             return 1
-    elif cmd == 'check-body':
-        if argv[2] == 'start':
-            print(json.dumps(check_start_body(nbci_policy.POLICY, argv[3], argv[4])))
-        else:
-            print(json.dumps(check_done_body(argv[3], argv[4])))
     elif cmd == 'conclusion':
         print(conclusion(*argv[2:]))
     else:

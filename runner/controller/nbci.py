@@ -697,7 +697,8 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         commits = json.dumps([{'message': m[:500], 'branch': run['head_branch'], 'prBody': ''} for m in msgs])
         items = A.metadata(env, run['head_sha'], cfg['bundle_template'].format(qa_sha=qa_sha), ids, commits,
                            cfg['evidence_template'].format(env=A.aqa_env(env), sha=run['head_sha'], repo=repo),
-                           A.pass_stage(env, cfg), repo, workers, backfill=bool(ev.get('backfill')))
+                           A.pass_stage(env, cfg), repo, workers, backfill=bool(ev.get('backfill')),
+                           gh_token='' if DRY else A.gh_token_for(gh, repo, log))
         vm_cfg = dict(cfg, machine=machine, startup_script=script)
         if DRY:
             log('DRY aqa create', name, env, key); A.record(ast, key, today, now); continue
@@ -1234,12 +1235,12 @@ def tick(gh, gcp, st, mode='scale'):
         notify(st, '%d job(s) queued > 15 min; oldest %d min: %s / %s (labels %s). VMs live %d, wanted %d, free vCPU %d%s' % (
             len(late), (now - o['created']) // 60, o['repo'], o['name'], o['labels'], len(live), len(want), room,
             ', spend capped' if spend == 'capped' else (', VM-minutes cap' if not vm_room else '')), key='queue', window_s=3600)
-    if not SCALER:          # Phase 5: pilot repos' develop/main pushes -> central deploy.yml at the canary ref
+    if not SCALER:          # Phase 5: pilot repos' develop/main pushes -> repository_dispatch nb-deploy (pilot list = canary)
         try:
             D.handle_pushes(gh, pushes, P.POLICY, st.setdefault('deploy_seen', {}), now, DRY, log)
         except Exception as e:      # central deploy must never stall the controller cycle
             log('central deploy hook failed', e)
-        try:                        # Phase 6: pilot repos' PR events -> central gate.yml at the canary ref
+        try:                        # Phase 6: pilot repos' PR events -> repository_dispatch nb-gate (pilot list = canary)
             GT.handle_prs(gh, prs, P.POLICY, st.setdefault('gate_seen', {}), now, DRY, log, st.setdefault('gate_pending', {}))
             GT.sweep(gh, st['gate_pending'], P.POLICY, now, DRY, log, alert)
         except Exception as e:      # the central gate must never stall the controller cycle

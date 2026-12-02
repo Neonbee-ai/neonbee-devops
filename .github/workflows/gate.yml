@@ -1,20 +1,27 @@
 # =============================================================================
 # Neonbee - Phase 6 central PR gate (canary)
 # =============================================================================
-# Dispatched by the nbci GitHub App controller (runner/controller/nbci_gate.py) on a same-repo pull_request event
-# (opened/synchronize/reopened) of a repo listed in ci/policy.json gate.central_pilot, at ref gate.central_ref.
+# Triggered by the nbci GitHub App controller (runner/controller/nbci_gate.py) with a repository_dispatch (event_type nb-gate,
+# client_payload repo/pr/sha) on a same-repo pull_request event (opened/synchronize/reopened) of a repo listed in
+# ci/policy.json gate.central_pilot. The App needs only contents:write for that. repository_dispatch runs this file from the
+# DEFAULT branch (main), so the canary is the policy pilot list. workflow_dispatch stays for manual runs.
 # Module repos carry NO CI files for this path.
 #
 # Pipeline (fixed): fetch -> install -> unit tests || security (both pass or STOP) -> build check, all on the exact PR head sha.
-# Secrets never meet PR code: route/fetch/verdict hold the app key and run none; unit/security/build run PR code with NO secrets
+# Secrets never meet PR code: only fetch holds the app key and runs none; unit/security/build run PR code with NO secrets
 # and `permissions: {}`. Labels are pinned GCP nb-ci (route nb-ctl, the rest nb-auto), no route action.
-# Result = a check run named gate.check_name on that sha (in_progress -> success/failure, linking to this run). The
-# nb-ci merge paths refuse a gated repo's PR unless that check is success on the exact head sha. Verification only:
+# Verdict = the conclusion of THIS run, found by the controller through its run-name `nb-gate <repo>#<pr>@<sha>` (no check run,
+# no checks:write). The nb-ci merge paths refuse a gated repo's PR unless that run, started by the nb-ci App from main via
+# repository_dispatch, succeeded on the exact head sha. The controller mirrors the verdict in one PR comment. Verification only:
 # nothing here builds an artifact, deploys or merges. The old per-repo gate workflows stay untouched until Phase 7.
 # =============================================================================
 name: central-gate
 
+run-name: nb-gate ${{ github.event.client_payload.repo || inputs.repo }}#${{ github.event.client_payload.pr || inputs.pr }}@${{ github.event.client_payload.sha || inputs.sha }}
+
 on:
+  repository_dispatch:
+    types: [nb-gate]
   workflow_dispatch:
     inputs:
       repo:
@@ -34,14 +41,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: central-gate-${{ inputs.repo }}-${{ inputs.pr }}
+  group: central-gate-${{ (github.event.client_payload.repo || inputs.repo) }}-${{ (github.event.client_payload.pr || inputs.pr) }}
   cancel-in-progress: true
 
 env:
-  IN_REPO: ${{ inputs.repo }}
-  IN_PR: ${{ inputs.pr }}
-  IN_SHA: ${{ inputs.sha }}
-  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  IN_REPO: ${{ (github.event.client_payload.repo || inputs.repo) }}
+  IN_PR: ${{ (github.event.client_payload.pr || inputs.pr) }}
+  IN_SHA: ${{ (github.event.client_payload.sha || inputs.sha) }}
 
 jobs:
   route:
@@ -50,7 +56,6 @@ jobs:
     outputs:
       cfg: ${{ steps.r.outputs.cfg }}
       kind: ${{ steps.r.outputs.kind }}
-      check_id: ${{ steps.check.outputs.id }}
     steps:
       - uses: actions/checkout@v4.3.1
         with: { persist-credentials: false }
@@ -62,24 +67,6 @@ jobs:
           cfg=$(python3 runner/controller/nbci_deploy.py resolve "$IN_REPO" develop)
           echo "cfg=$cfg" >> "$GITHUB_OUTPUT"
           echo "kind=$(CFG="$cfg" python3 runner/controller/nbci_deploy.py get kind)" >> "$GITHUB_OUTPUT"
-      - uses: actions/create-github-app-token@v1.11.0
-        id: app
-        with:
-          app-id: ${{ vars.NBCI_APP_ID }}
-          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ inputs.repo }}
-          permission-contents: read
-          permission-checks: write
-      - id: check
-        name: Check run nb-gate -> in_progress on the PR head sha
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          id=$(python3 runner/controller/nbci_gate.py check-body start "$IN_SHA" "$RUN_URL" \
-            | gh api "repos/$OWNER/$IN_REPO/check-runs" --input - --jq .id)
-          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   fetch:
     needs: [route]
@@ -98,12 +85,12 @@ jobs:
           app-id: ${{ vars.NBCI_APP_ID }}
           private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ inputs.repo }},so360-shell-fe
+          repositories: ${{ env.IN_REPO }},so360-shell-fe
           permission-contents: read
       - uses: actions/checkout@v4.3.1
         with:
-          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
-          ref: ${{ inputs.sha }}
+          repository: ${{ github.repository_owner }}/${{ env.IN_REPO }}
+          ref: ${{ env.IN_SHA }}
           token: ${{ steps.app.outputs.token }}
           persist-credentials: false
           fetch-depth: 0
@@ -233,32 +220,23 @@ jobs:
 
   verdict:
     needs: [route, fetch, unit, security, build]
-    if: ${{ always() && needs.route.outputs.check_id != '' }}
+    if: ${{ always() }}
     runs-on: [self-hosted, nb-auto]
     timeout-minutes: 5
+    permissions: {}
+    # No token, no secret: this job only turns the job results into THIS run's conclusion, which is the verdict the
+    # controller reads (actions:read). It fails unless route, fetch, unit, security and build all passed.
     steps:
       - uses: actions/checkout@v4.3.1
         with: { persist-credentials: false }
-      - uses: actions/create-github-app-token@v1.11.0
-        id: app
-        with:
-          app-id: ${{ vars.NBCI_APP_ID }}
-          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ inputs.repo }}
-          permission-contents: read
-          permission-checks: write
-      - name: Check run nb-gate -> completed (success only when unit, security and build all passed)
+      - name: nb-gate verdict
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          OWNER: ${{ github.repository_owner }}
-          CHECK_ID: ${{ needs.route.outputs.check_id }}
+          R_ROUTE: ${{ needs.route.result }}
+          R_FETCH: ${{ needs.fetch.result }}
           R_UNIT: ${{ needs.unit.result }}
           R_SEC: ${{ needs.security.result }}
           R_BUILD: ${{ needs.build.result }}
         run: |
-          c=$(python3 runner/controller/nbci_gate.py conclusion "$R_UNIT" "$R_SEC" "$R_BUILD")
-          python3 runner/controller/nbci_gate.py check-body done "$c" "$RUN_URL" \
-            | gh api -X PATCH "repos/$OWNER/$IN_REPO/check-runs/$CHECK_ID" --input -
-          echo "nb-gate: $c" | tee -a "$GITHUB_STEP_SUMMARY"
+          c=$(python3 runner/controller/nbci_gate.py conclusion "$R_ROUTE" "$R_FETCH" "$R_UNIT" "$R_SEC" "$R_BUILD")
+          echo "nb-gate $IN_REPO#$IN_PR@$IN_SHA: $c" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$c" = success ]

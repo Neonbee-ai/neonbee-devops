@@ -177,12 +177,28 @@ def pass_stage(env, cfg):
     return (cfg.get('pass_stage') or {}).get('pr' if env.startswith('pr-') else aqa_env(env), '')
 
 
-def metadata(env, sha, bundle, ids, commits, evidence, stage, repo='', workers=None, shard='', dry=False, backfill=False):
+def metadata(env, sha, bundle, ids, commits, evidence, stage, repo='', workers=None, shard='', dry=False, backfill=False, gh_token=''):
     items = {'aqa-env': aqa_env(env), 'aqa-sha': sha, 'aqa-bundle': bundle, 'aqa-tasks': ','.join(ids), 'aqa-commits': commits if isinstance(commits, str) else ','.join(commits),
              'aqa-evidence': evidence, 'aqa-pass-stage': stage, 'aqa-repo': repo, 'aqa-base': base_url(env),
              'aqa-workers': str(workers) if workers else '', 'aqa-shard': shard, 'aqa-dry': '1' if dry else '',
-             'aqa-backfill': '1' if backfill else ''}   # backfill: a human replayed an old deploy on purpose; neonbee-qa never reopens a closed bug for it
+             'aqa-backfill': '1' if backfill else '',
+             P.get('aqa.gh_token.metadata_key'): gh_token}   # gh_token: repo-scoped contents:read, 1h; vm-startup.sh exports it as GH_TOKEN for aqa/gh.mjs. Never log `items`.
+    # backfill: a human replayed an old deploy on purpose; neonbee-qa never reopens a closed bug for it
     return [{'key': k, 'value': v} for k, v in items.items() if v != '']
+
+
+def gh_token_for(gh, repo, log):
+    """Repo-scoped read-only installation token for one AQA VM, or '' when it cannot be minted (the VM then falls back to
+    the aqa-GH_TOKEN secret if it exists, else unauthenticated note-only). Scope + permissions come from policy aqa.gh_token.
+    The token is returned to the caller only: this function logs the repo and the error class, never the token."""
+    if not repo:
+        return ''
+    try:
+        return gh.scoped_token(repo, dict(P.get('aqa.gh_token.permissions')))
+    except Exception as e:
+        log('aqa gh token not minted', repo, str(e)[:80])
+        return ''
+
 
 
 def vm_body(cfg, name, zone, items, stem):

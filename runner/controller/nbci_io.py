@@ -169,6 +169,20 @@ class GitHub:
             self._tok = (time.time(), d['token'])
         return self._tok[1]
 
+    def scoped_token(self, repo, permissions):
+        """A fresh installation token limited to ONE repo and `permissions` (e.g. {'contents': 'read'}); lifetime is GitHub's
+        fixed 1h. Needs no extra App permission (it can only narrow what the installation has). The caller must never log it.
+        Raises RuntimeError WITHOUT the response body on failure."""
+        try:
+            _, d, _ = req('https://api.github.com/app/installations/%s/access_tokens' % self.inst, 'POST',
+                          {'repositories': [repo], 'permissions': permissions},
+                          {'Authorization': 'Bearer ' + self.jwt(), 'Accept': 'application/vnd.github+json'})
+        except Exception as e:
+            raise RuntimeError('scoped token request failed: %s' % type(e).__name__)
+        if not d.get('token'):
+            raise RuntimeError('scoped token response had no token')
+        return d['token']
+
     def __call__(self, path, method='GET', body=None, cache=False, app=False):
         h = {'Authorization': 'Bearer ' + (self.jwt() if app else self.token()),
              'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}

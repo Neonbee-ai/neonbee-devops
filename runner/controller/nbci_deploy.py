@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Phase 5 central deploy: the nbci App turns a push into a workflow_dispatch of the central deploy.yml.
+"""Phase 5 central deploy: the nbci App turns a push into a repository_dispatch (event_type deploy.event_type) to neonbee-devops
+which starts the central deploy.yml (contents:write is enough; no actions:write needed).
 
 Every value comes from ci/policy.json `deploy` (via nbci_policy). Pure functions (tested in tests/test_nbci_deploy.py)
 plus a small CLI used by .github/workflows/deploy.yml:
@@ -8,8 +9,9 @@ plus a small CLI used by .github/workflows/deploy.yml:
   verify <kind> <out>            -> exit 1 when the artifact is not complete
   validate REPO BRANCH SHA | abi-check A B | pm2-pids N | pm2-reloaded N 'pids'  -> workflow helpers
   get KEY | exports              -> one value / vite env exports from env CFG (the resolved config)
-Canary: the dispatch targets `deploy.central_ref`, so only the listed pilot repos reach the new workflow and a
-bad central change never touches the other ~80 repos. Old per-repo workflows keep deploying (rollback path)."""
+Canary: repository_dispatch always runs the workflow from the default branch (main), so the canary is the policy pilot
+list (`deploy.central_pilot`): only those repos are ever dispatched and a bad central change never touches the other ~80
+repos. Old per-repo workflows keep deploying (rollback path)."""
 import json, os, re, shutil, subprocess, sys
 
 ZERO = '0' * 40
@@ -48,7 +50,7 @@ RE_REPO, RE_SHA = re.compile(r'^[A-Za-z0-9._-]+$'), re.compile(r'^[0-9a-f]{40}$'
 
 
 def validate_inputs(repo, branch, sha):
-    """Dispatch inputs reach shell and checkout: refuse anything but the exact expected shapes. Returns error list."""
+    """Dispatch payload values reach shell and checkout: refuse anything but the exact expected shapes. Returns error list."""
     errs = []
     if not RE_REPO.match(repo or '') or repo in ('.', '..'):
         errs.append('repo')
@@ -57,6 +59,12 @@ def validate_inputs(repo, branch, sha):
     if not RE_SHA.match(sha or ''):
         errs.append('sha')
     return errs
+
+
+def actor_ok(login, policy):
+    """A repository_dispatch deploy counts only when the nbci App triggered it (policy deploy.actor_login). A manual
+    workflow_dispatch is owner-only (needs write access) and is not checked here."""
+    return bool(login) and login == _deploy(policy)['actor_login']
 
 
 def abi_match(runner, vm):
@@ -90,10 +98,10 @@ def plan(push, policy):
 
 
 def dispatch_request(pl, policy):
-    """(api path, body) for the workflow_dispatch of the central workflow at the canary ref."""
+    """(api path, body) of the repository_dispatch to the devops repo (payload is validated again by deploy.yml)."""
     d = _deploy(policy)
-    path = 'repos/%s/actions/workflows/%s/dispatches' % (d['devops_repo'], d['central_workflow'])
-    return path, {'ref': d['central_ref'], 'inputs': {'repo': pl['repo'], 'sha': pl['sha'], 'branch': pl['branch']}}
+    return 'repos/%s/dispatches' % d['devops_repo'], {
+        'event_type': d['event_type'], 'client_payload': {'repo': pl['repo'], 'sha': pl['sha'], 'branch': pl['branch']}}
 
 
 def fresh(seen, pl, now, window_s):
@@ -117,7 +125,7 @@ def handle_pushes(gh, pushes, policy, seen, now, dry, log):
             continue
         path, body = dispatch_request(pl, policy)
         if dry:
-            log('DRY central deploy', pl, '->', path, body['ref'])
+            log('DRY central deploy', pl, '->', path, body['event_type'])
         else:
             try:
                 gh(path, 'POST', body)
@@ -226,6 +234,11 @@ def main(argv):
         errs = validate_inputs(argv[2], argv[3], argv[4])
         if errs:
             print('invalid dispatch input: %s' % ', '.join(errs), file=sys.stderr)
+            return 1
+    elif cmd == 'check-actor':  # check-actor LOGIN  (repository_dispatch only)
+        import nbci_policy
+        if not actor_ok(argv[2], nbci_policy.POLICY):
+            print('repository_dispatch deploy not triggered by the nbci App', file=sys.stderr)
             return 1
     elif cmd == 'abi-check':    # abi-check RUNNER VM
         if not abi_match(argv[2], argv[3]):
