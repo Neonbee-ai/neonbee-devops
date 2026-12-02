@@ -36,6 +36,7 @@ import nbci_policy as P  # noqa: E402  the only source of lifecycle/time/cost va
 import nbci_aqa as A  # noqa: E402
 import nb_release  # noqa: E402
 import nb_pulse  # noqa: E402
+import nbci_deploy as D  # noqa: E402  Phase 5 central deploy dispatch
 from nbci_io import GCP, GitHub, job_log, log, meta, req, teams  # noqa: E402
 
 E = os.environ.get
@@ -1213,6 +1214,11 @@ def tick(gh, gcp, st, mode='scale'):
         notify(st, '%d job(s) queued > 15 min; oldest %d min: %s / %s (labels %s). VMs live %d, wanted %d, free vCPU %d%s' % (
             len(late), (now - o['created']) // 60, o['repo'], o['name'], o['labels'], len(live), len(want), room,
             ', spend capped' if spend == 'capped' else (', VM-minutes cap' if not vm_room else '')), key='queue', window_s=3600)
+    if not SCALER:          # Phase 5: pilot repos' develop/main pushes -> central deploy.yml at the canary ref
+        try:
+            D.handle_pushes(gh, pushes, P.POLICY, st.setdefault('deploy_seen', {}), now, DRY, log)
+        except Exception as e:      # central deploy must never stall the controller cycle
+            log('central deploy hook failed', e)
     train = set(x.strip() for x in E('TRAIN_REPOS', '').split(',') if x.strip())
     for p in pushes:
         if not train or (train != {'*'} and p['_repo'] not in train):

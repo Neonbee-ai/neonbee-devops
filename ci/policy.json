@@ -92,6 +92,41 @@
     "health_checks": 15,
     "health_check_sleep_s": 2
   },
+  "deploy": {
+    "_doc": "Phase 5 central deploy (runner/controller/nbci_deploy.py, .github/workflows/deploy.yml). The nbci App turns a push to central_branches of a central_pilot repo into a workflow_dispatch of deploy.yml at central_ref (the canary ref: widen the list only after the pilot is green). mode dry-run = build + artifact + rsync --dry-run; the central deploy is live only when mode is live AND the repo is in live_repos AND services.<repo>.old_deploy_disabled=true (its old per-repo deploy workflow switched off by the owner; tests fail otherwise) AND the branch is in live_branches. services = the per-repo values the old caller workflows carry (Option A: no CI files in module repos).",
+    "mode": "dry-run",
+    "central_ref": "canary",
+    "central_workflow": "deploy.yml",
+    "devops_repo": "Neonbee-ai/neonbee-devops",
+    "central_branches": ["develop", "main"],
+    "live_branches": ["develop"],
+    "central_pilot": ["so360-help-fe", "so360-maintenance-be"],
+    "live_repos": [],
+    "dedupe_s": 3600,
+    "services": {
+      "so360-help-fe": {
+        "kind": "vite-mfe",
+        "service_name": "help-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/contact-support",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/contact-support/\nVITE_CORE_API_URL=https://dev-api.skyoffice360.com/core"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/contact-support",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/contact-support/\nVITE_CORE_API_URL=https://api.neonbee.app/core\nVITE_ENVIRONMENT=cloud"
+        }
+      },
+      "so360-maintenance-be": {
+        "kind": "backend",
+        "service_name": "maintenance-be",
+        "service_dir": "/github/neonbee/so360-maintenance-be",
+        "health_path": "/health",
+        "develop": {"port": 6058},
+        "main": {"port": 8058, "pm2_name": "maintenance-prod"}
+      }
+    }
+  },
   "gate_hosts": [],
   "gate_hosts_comment": "Merge-gate hosts for scripts/nb-batch.sh. Empty = the PR checks are the gate (never a Mac Mini).",
   "forbidden_labels": ["macmini", "macOS", "contabo", "ubuntu-latest"],

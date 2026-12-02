@@ -10,7 +10,7 @@ BOOT = open(os.path.join(CTL, 'bootstrap.sh')).read()
 UNITS = D.rendered_units(BOOT, CTL, POL['unit_dir'], POL['unit_prefix'], POL['interval_min'])
 SHA_A, SHA_B = 'a' * 40, 'b' * 40
 NOW = 1_800_000_000
-SECRET = 'S3CR3T-VALUE-xyz'
+SECRET = 'dummy-' + 'value-not-a-secret'
 
 
 class Fake:

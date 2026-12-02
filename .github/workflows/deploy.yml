@@ -1,0 +1,323 @@
+# =============================================================================
+# Neonbee - Phase 5 central deploy (canary)
+# =============================================================================
+# Dispatched by the nbci GitHub App controller (runner/controller/nbci_deploy.py) on a push to develop/main of a repo
+# listed in ci/policy.json deploy.central_pilot, at ref deploy.central_ref (the canary ref). Module repos carry NO CI
+# files for this path. Per-repo values (ports, nginx roots, env) live in policy.json deploy.services.
+#
+# Pipeline (fixed): install -> unit tests || security (both pass or STOP) -> build -> artifact -> rsync dist -> VM.
+# No build/install on the VM, no Docker, no raw source. Backend artifact ships PRODUCTION node_modules (rule 0).
+# Dry-run (default): everything up to `rsync --dry-run`; live needs policy mode=live + repo in live_repos + live branch.
+# The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
+# =============================================================================
+name: central-deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Target repo name (must be in policy deploy.central_pilot)'
+        required: true
+        type: string
+      sha:
+        description: 'Commit to deploy'
+        required: true
+        type: string
+      branch:
+        description: 'develop or main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-deploy-${{ inputs.repo }}-${{ inputs.branch }}
+  cancel-in-progress: false
+
+env:
+  IN_REPO: ${{ inputs.repo }}
+  IN_BRANCH: ${{ inputs.branch }}
+  IN_SHA: ${{ inputs.sha }}
+
+jobs:
+  route:
+    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    timeout-minutes: 5
+    outputs:
+      runs_on: ${{ steps.lane.outputs.runs_on }}
+      deploy_runs_on: ${{ vars.NB_CI_MODE == 'auto' && '["self-hosted","nb-deploy"]' || '["self-hosted","runner-vm","lane-dev"]' }}
+      cfg: ${{ steps.r.outputs.cfg }}
+      kind: ${{ steps.r.outputs.kind }}
+      mode: ${{ steps.r.outputs.mode }}
+      current: ${{ steps.tip.outputs.current }}
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { persist-credentials: false }
+      - name: Validate dispatch inputs (before anything uses them)
+        run: python3 runner/controller/nbci_deploy.py validate "$IN_REPO" "$IN_BRANCH" "$IN_SHA"
+      - id: lane
+        uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main
+        with:
+          ci_mode: ${{ vars.NB_CI_MODE }}
+          burst: ${{ vars.NB_BURST }}
+          token: ${{ github.token }}
+          dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
+          kind: ${{ endsWith(inputs.repo, '-be') && 'backend' || 'frontend' }}
+      - id: r
+        name: Resolve per-repo config from ci/policy.json
+        run: |
+          cfg=$(python3 runner/controller/nbci_deploy.py resolve "$IN_REPO" "$IN_BRANCH")
+          echo "cfg=$cfg" >> "$GITHUB_OUTPUT"
+          echo "kind=$(CFG="$cfg" python3 runner/controller/nbci_deploy.py get kind)" >> "$GITHUB_OUTPUT"
+          echo "mode=$(CFG="$cfg" python3 runner/controller/nbci_deploy.py get mode)" >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repo }}
+          permission-contents: read
+      - id: tip
+        name: Skip when a newer commit already landed (never deploy an older sha over a newer one)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          head=$(gh api "repos/$OWNER/$IN_REPO/commits/$IN_BRANCH" --jq .sha)
+          if [ "$head" = "$IN_SHA" ]; then echo "current=true" >> "$GITHUB_OUTPUT"; else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::superseded: $IN_BRANCH is at $head, not $IN_SHA; skipping"
+          fi
+
+  unit:
+    needs: [route]
+    if: needs.route.outputs.current == 'true'
+    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { path: devops, persist-credentials: false }
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repo }},so360-shell-fe
+          permission-contents: read
+      - uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
+          ref: ${{ inputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          path: app
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Shared @so360 packages (sibling so360-shell-fe for file:../so360-shell-fe deps)
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/so360-shell-fe
+          ref: develop
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          sparse-checkout: packages
+          path: so360-shell-fe
+      - name: Build shared packages
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        run: |
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "so360-shell-fe/packages/$p" ] || continue
+            if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed - refusing to ship CSS from a stale dist"; exit 1; }
+              echo "::warning::could not rebuild @so360/$p - using its committed dist"
+            fi
+          done
+      - name: Install and run unit tests
+        working-directory: app
+        env:
+          CFG: ${{ needs.route.outputs.cfg }}
+        run: |
+          att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
+          bo=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_backoff_s)
+          for i in $(seq 1 "$att"); do
+            rm -rf node_modules
+            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
+            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
+            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
+          done
+          npm test --if-present
+
+  security:
+    needs: [route]
+    if: needs.route.outputs.current == 'true'
+    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repo }},so360-shell-fe
+          permission-contents: read
+      - uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
+          ref: ${{ inputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Dependency audit (critical, production deps) and secret scan
+        run: |
+          npm audit --audit-level=critical --omit=dev
+          if command -v gitleaks >/dev/null 2>&1; then gitleaks detect --no-banner --redact; fi
+
+  build-deploy:
+    needs: [route, unit, security]
+    if: needs.route.outputs.current == 'true'
+    runs-on: ${{ fromJSON(needs.route.outputs.deploy_runs_on) }}
+    timeout-minutes: 25
+    env:
+      CFG: ${{ needs.route.outputs.cfg }}
+      MODE: ${{ needs.route.outputs.mode }}
+      KIND: ${{ needs.route.outputs.kind }}
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { path: devops, persist-credentials: false }
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repo }},so360-shell-fe
+          permission-contents: read
+      - uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
+          ref: ${{ inputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          path: app
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Shared @so360 packages (sibling so360-shell-fe for file:../so360-shell-fe deps)
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/so360-shell-fe
+          ref: develop
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          sparse-checkout: packages
+          path: so360-shell-fe
+      - name: Build shared packages
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        run: |
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "so360-shell-fe/packages/$p" ] || continue
+            if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed - refusing to ship CSS from a stale dist"; exit 1; }
+              echo "::warning::could not rebuild @so360/$p - using its committed dist"
+            fi
+          done
+      - name: Install and build
+        working-directory: app
+        run: |
+          att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
+          bo=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_backoff_s)
+          for i in $(seq 1 "$att"); do
+            rm -rf node_modules
+            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
+            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
+            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
+          done
+          if [ -d "$GITHUB_WORKSPACE/so360-shell-fe" ]; then      # plain node resolution needs the real packages in node_modules
+            mkdir -p node_modules/@so360
+            for p in shell-context design-system event-bus formatters cross-link theme; do
+              [ -d "$GITHUB_WORKSPACE/so360-shell-fe/packages/$p" ] && { rm -rf "node_modules/@so360/$p"; cp -r "$GITHUB_WORKSPACE/so360-shell-fe/packages/$p" "node_modules/@so360/$p"; }
+            done
+          fi
+          if [ "$KIND" = "vite-mfe" ]; then
+            eval "$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" exports)"
+          fi
+          npm run build
+
+      - name: Stage the artifact (FE dist contents; BE dist + production node_modules)
+        run: |
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" stage "$KIND" app artifact
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" verify "$KIND" artifact
+          du -sh artifact | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: SSH agent
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          eval "$(ssh-agent -s)"
+          echo "${{ secrets.CONTABO_SSH_KEY }}" | ssh-add -
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+
+      - name: Node ABI must match the VM (live backend only; native modules ship prebuilt)
+        if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
+        env:
+          SERVER_IP: ${{ inputs.branch == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+        run: |
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          r=$(node -p process.versions.modules)
+          v=$(ssh "root@$SERVER_IP" 'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"; node -p process.versions.modules')
+          echo "node ABI runner=$r vm=$v" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" abi-check "$r" "$v"
+
+      - name: rsync the artifact (--dry-run unless mode is live)
+        env:
+          SERVER_IP: ${{ inputs.branch == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+        run: |
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
+          ex=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get excludes)
+          flag="--dry-run"; [ "$MODE" = "live" ] && flag=""
+          echo "mode=$MODE target=$tgt ($flag)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$MODE" = "live" ]; then
+            ssh "root@$SERVER_IP" "mkdir -p '$tgt'; rsync -a --delete '$tgt/' '${tgt}-prev/' 2>/dev/null || true"
+          fi
+          rsync -az --delete $flag $ex --itemize-changes --stats artifact/ "root@$SERVER_IP:$tgt/" > rsync.out
+          { echo '### rsync'; echo '```'; grep '^\*deleting' rsync.out | head -50 || true; grep -E '^(Number of|Total)' rsync.out; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Activate, verify new pid online, health-check, auto-restore on failure (live backend only)
+        if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
+        env:
+          SERVER_IP: ${{ inputs.branch == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+        run: |
+          pm2n=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get pm2_name)
+          port=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get port)
+          hp=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get health_path)
+          n=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get health_checks)
+          sl=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get health_sleep_s)
+          tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
+          ex=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get excludes)
+          NVM='export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh";'
+          prev=$(ssh "root@$SERVER_IP" "$NVM pm2 jlist" | python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" pm2-pids "$pm2n")
+          restore() {
+            echo "::error::$1 - restoring ${tgt}-prev"
+            ssh "root@$SERVER_IP" "rsync -a --delete $ex '${tgt}-prev/' '$tgt/' && $NVM pm2 reload '$pm2n' --update-env" || echo "::error::RESTORE FAILED"
+            exit 1
+          }
+          ssh "root@$SERVER_IP" "$NVM pm2 reload '$pm2n' --update-env" || restore "pm2 reload failed"
+          ok=0
+          for i in $(seq 1 "$n"); do
+            if ssh "root@$SERVER_IP" "$NVM pm2 jlist" | python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" pm2-reloaded "$pm2n" "$prev"; then ok=1; break; fi
+            sleep "$sl"
+          done
+          [ "$ok" = 1 ] || restore "pm2 did not come online on a new pid"
+          for i in $(seq 1 "$n"); do
+            ssh "root@$SERVER_IP" "curl -fsS http://127.0.0.1:$port$hp >/dev/null" && { echo "healthy"; exit 0; }
+            sleep "$sl"
+          done
+          restore "health check failed"
