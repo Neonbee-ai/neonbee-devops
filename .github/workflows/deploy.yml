@@ -5,7 +5,8 @@
 # listed in ci/policy.json deploy.central_pilot, at ref deploy.central_ref (the canary ref). Module repos carry NO CI
 # files for this path. Per-repo values (ports, nginx roots, env) live in policy.json deploy.services.
 #
-# Pipeline (fixed): install -> unit tests || security (both pass or STOP) -> build -> artifact -> rsync dist -> VM.
+# Pipeline (fixed): fetch -> install -> unit tests || security (both pass or STOP) -> build -> artifact -> rsync dist -> VM.
+# Secrets never meet repo code: only route/fetch hold the app key (they run none), build/unit/security hold nothing, deploy holds the SSH key and runs none.
 # No build/install on the VM, no Docker, no raw source. Backend artifact ships PRODUCTION node_modules (rule 0).
 # Dry-run (default): everything up to `rsync --dry-run`; live needs policy mode=live + repo in live_repos + live branch.
 # The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
@@ -81,11 +82,15 @@ jobs:
             echo "::notice::superseded: $IN_BRANCH is at $head, not $IN_SHA; skipping"
           fi
 
-  unit:
+  fetch:
     needs: [route]
     if: needs.route.outputs.current == 'true'
     runs-on: [self-hosted, nb-auto]
-    timeout-minutes: 35
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # The ONLY job besides route that holds the app key. It executes NO repo code: it checks the sources out with a
+    # read-only repo-scoped token and archives them. unit/security/build below download the archive and hold no secret.
     steps:
       - uses: actions/checkout@v4.3.1
         with: { path: devops, persist-credentials: false }
@@ -103,9 +108,8 @@ jobs:
           ref: ${{ inputs.sha }}
           token: ${{ steps.app.outputs.token }}
           persist-credentials: false
+          fetch-depth: 0
           path: app
-      - uses: actions/setup-node@v4.4.0
-        with: { node-version: '22' }
       - name: Shared @so360 packages (sibling so360-shell-fe for file:../so360-shell-fe deps)
         if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
         uses: actions/checkout@v4.3.1
@@ -116,13 +120,35 @@ jobs:
           persist-credentials: false
           sparse-checkout: packages
           path: so360-shell-fe
+      - name: Archive the sources (no repo code runs here)
+        run: tar -czf src.tgz devops app $(test -d so360-shell-fe && echo so360-shell-fe)
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: src-${{ github.run_id }}
+          path: src.tgz
+          retention-days: 1
+
+  unit:
+    needs: [route, fetch]
+    if: needs.route.outputs.current == 'true'
+    runs-on: [self-hosted, nb-auto]
+    timeout-minutes: 35
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: src-${{ github.run_id }}
+      - name: Extract the sources
+        run: tar -xzf src.tgz
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
       - name: Build shared packages
         if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
         run: |
           for p in shell-context design-system event-bus formatters; do
             [ -d "so360-shell-fe/packages/$p" ] || continue
             if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
-              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed - refusing to ship CSS from a stale dist"; exit 1; }
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
               echo "::warning::could not rebuild @so360/$p - using its committed dist"
             fi
           done
@@ -142,79 +168,49 @@ jobs:
           npm test --if-present
 
   security:
-    needs: [route]
+    needs: [route, fetch]
     if: needs.route.outputs.current == 'true'
     runs-on: [self-hosted, nb-auto]
     timeout-minutes: 15
+    permissions: {}
     steps:
-      - uses: actions/create-github-app-token@v1.11.0
-        id: app
+      - uses: actions/download-artifact@v4.3.0
         with:
-          app-id: ${{ vars.NBCI_APP_ID }}
-          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ inputs.repo }},so360-shell-fe
-          permission-contents: read
-      - uses: actions/checkout@v4.3.1
-        with:
-          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
-          ref: ${{ inputs.sha }}
-          token: ${{ steps.app.outputs.token }}
-          persist-credentials: false
-          fetch-depth: 0
+          name: src-${{ github.run_id }}
+      - name: Extract the sources
+        run: tar -xzf src.tgz
       - uses: actions/setup-node@v4.4.0
         with: { node-version: '22' }
       - name: Dependency audit (critical, production deps) and secret scan
+        working-directory: app
         run: |
           npm audit --audit-level=critical --omit=dev
           if command -v gitleaks >/dev/null 2>&1; then gitleaks detect --no-banner --redact; fi
 
-  build-deploy:
-    needs: [route, unit, security]
+  build:
+    needs: [route, fetch, unit, security]
     if: needs.route.outputs.current == 'true'
-    runs-on: [self-hosted, nb-deploy]
+    runs-on: [self-hosted, nb-auto]
     timeout-minutes: 25
+    permissions: {}
     env:
       CFG: ${{ needs.route.outputs.cfg }}
-      MODE: ${{ needs.route.outputs.mode }}
       KIND: ${{ needs.route.outputs.kind }}
     steps:
-      - uses: actions/checkout@v4.3.1
-        with: { path: devops, persist-credentials: false }
-      - uses: actions/create-github-app-token@v1.11.0
-        id: app
+      - uses: actions/download-artifact@v4.3.0
         with:
-          app-id: ${{ vars.NBCI_APP_ID }}
-          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ inputs.repo }},so360-shell-fe
-          permission-contents: read
-      - uses: actions/checkout@v4.3.1
-        with:
-          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
-          ref: ${{ inputs.sha }}
-          token: ${{ steps.app.outputs.token }}
-          persist-credentials: false
-          path: app
+          name: src-${{ github.run_id }}
+      - name: Extract the sources
+        run: tar -xzf src.tgz
       - uses: actions/setup-node@v4.4.0
         with: { node-version: '22' }
-      - name: Shared @so360 packages (sibling so360-shell-fe for file:../so360-shell-fe deps)
-        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
-        uses: actions/checkout@v4.3.1
-        with:
-          repository: ${{ github.repository_owner }}/so360-shell-fe
-          ref: develop
-          token: ${{ steps.app.outputs.token }}
-          persist-credentials: false
-          sparse-checkout: packages
-          path: so360-shell-fe
       - name: Build shared packages
         if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
         run: |
           for p in shell-context design-system event-bus formatters; do
             [ -d "so360-shell-fe/packages/$p" ] || continue
             if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
-              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed - refusing to ship CSS from a stale dist"; exit 1; }
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
               echo "::warning::could not rebuild @so360/$p - using its committed dist"
             fi
           done
@@ -245,6 +241,33 @@ jobs:
           python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" stage "$KIND" app artifact
           python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" verify "$KIND" artifact
           du -sh artifact | tee -a "$GITHUB_STEP_SUMMARY"
+          tar -czf artifact.tgz artifact
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: dist-${{ github.run_id }}
+          path: artifact.tgz
+          retention-days: 1
+
+  deploy:
+    needs: [route, build]
+    if: needs.route.outputs.current == 'true'
+    runs-on: [self-hosted, nb-deploy]
+    timeout-minutes: 15
+    # Holds the deploy secrets (SSH key, server IPs). Runs NO repo code: it only ships the artifact built above.
+    env:
+      CFG: ${{ needs.route.outputs.cfg }}
+      MODE: ${{ needs.route.outputs.mode }}
+      KIND: ${{ needs.route.outputs.kind }}
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { path: devops, persist-credentials: false }
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: dist-${{ github.run_id }}
+      - name: Extract the artifact
+        run: tar -xzf artifact.tgz
 
       - name: SSH agent
         run: |

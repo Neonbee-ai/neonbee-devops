@@ -84,7 +84,10 @@
     "preview_teardown": 10,
     "s3_release": 90,
     "sync_secrets": 15,
-    "rollback": 30
+    "rollback": 30,
+    "gate_build": 25,
+    "fetch": 10,
+    "ship": 15
   },
   "retries": {
     "npm_ci_attempts": 3,
@@ -127,6 +130,18 @@
         "main": {"port": 8058, "pm2_name": "maintenance-prod"}
       }
     }
+  },
+  "gate": {
+    "_doc": "Phase 6 central PR gate (runner/controller/nbci_gate.py, .github/workflows/gate.yml). The nbci App turns a same-repo pull_request event (actions) of a central_pilot repo into a workflow_dispatch of gate.yml at central_ref (canary). The workflow runs install -> unit || security -> build on the exact head sha and reports a check run named check_name. The merge paths (the nb-ci release flow: merge + promote) refuse to merge a central_pilot PR unless check_name is success on the exact head sha; other repos keep their current behaviour. Org rulesets / required workflows are 403 on this plan, so nb-ci being the only merger IS the enforcement. Dispatch repo = deploy.devops_repo. Only a check run created by the nbci App (id from env app_id_env) counts: another app cannot spoof it. A gated PR still without that check after redispatch_after_s is re-dispatched once, then alerted.",
+    "central_ref": "canary",
+    "central_workflow": "gate.yml",
+    "check_name": "nb-gate",
+    "actions": ["opened", "synchronize", "reopened"],
+    "base_branches": ["develop", "main"],
+    "central_pilot": ["so360-help-fe", "so360-maintenance-be"],
+    "redispatch_after_s": 600,
+    "app_id_env": "GH_APP_ID",
+    "dedupe_s": 3600
   },
   "gate_hosts": [],
   "gate_hosts_comment": "Merge-gate hosts for scripts/nb-batch.sh. Empty = the PR checks are the gate (never a Mac Mini).",

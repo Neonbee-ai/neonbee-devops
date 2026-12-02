@@ -4,7 +4,7 @@
   "description": "Every key is closed (additionalProperties false): a new knob is a schema change reviewed with the policy. No warm pool, no night train.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "owner", "vm", "routing", "budget", "guard", "poll", "aqa", "roles", "timeouts_min", "retries", "deploy", "gate_hosts", "forbidden_labels", "drift"],
+  "required": ["version", "owner", "vm", "routing", "budget", "guard", "poll", "aqa", "roles", "timeouts_min", "retries", "deploy", "gate", "gate_hosts", "forbidden_labels", "drift"],
   "properties": {
     "_doc": { "type": "string" },
     "version": { "const": 1 },
@@ -138,6 +138,22 @@
         "live_repos": { "type": "array", "items": { "type": "string" } },
         "dedupe_s": { "type": "integer", "minimum": 0 },
         "services": { "type": "object" }
+      }
+    },
+    "gate": {
+      "type": "object", "additionalProperties": false,
+      "required": ["central_ref", "central_workflow", "check_name", "actions", "base_branches", "central_pilot", "redispatch_after_s", "app_id_env", "dedupe_s"],
+      "properties": {
+        "_doc": { "type": "string" },
+        "central_ref": { "type": "string" },
+        "central_workflow": { "type": "string" },
+        "check_name": { "type": "string" },
+        "actions": { "type": "array", "items": { "type": "string" } },
+        "base_branches": { "type": "array", "items": { "type": "string" } },
+        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+        "redispatch_after_s": { "type": "integer", "minimum": 1 },
+        "app_id_env": { "type": "string" },
+        "dedupe_s": { "type": "integer", "minimum": 0 }
       }
     },
     "gate_hosts": { "type": "array", "items": { "type": "string" } },

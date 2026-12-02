@@ -1,0 +1,264 @@
+# =============================================================================
+# Neonbee - Phase 6 central PR gate (canary)
+# =============================================================================
+# Dispatched by the nbci GitHub App controller (runner/controller/nbci_gate.py) on a same-repo pull_request event
+# (opened/synchronize/reopened) of a repo listed in ci/policy.json gate.central_pilot, at ref gate.central_ref.
+# Module repos carry NO CI files for this path.
+#
+# Pipeline (fixed): fetch -> install -> unit tests || security (both pass or STOP) -> build check, all on the exact PR head sha.
+# Secrets never meet PR code: route/fetch/verdict hold the app key and run none; unit/security/build run PR code with NO secrets
+# and `permissions: {}`. Labels are pinned GCP nb-ci (route nb-ctl, the rest nb-auto), no route action.
+# Result = a check run named gate.check_name on that sha (in_progress -> success/failure, linking to this run). The
+# nb-ci merge paths refuse a gated repo's PR unless that check is success on the exact head sha. Verification only:
+# nothing here builds an artifact, deploys or merges. The old per-repo gate workflows stay untouched until Phase 7.
+# =============================================================================
+name: central-gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Target repo name (must be in policy gate.central_pilot)'
+        required: true
+        type: string
+      pr:
+        description: 'Pull request number'
+        required: true
+        type: string
+      sha:
+        description: 'PR head commit to verify'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-gate-${{ inputs.repo }}-${{ inputs.pr }}
+  cancel-in-progress: true
+
+env:
+  IN_REPO: ${{ inputs.repo }}
+  IN_PR: ${{ inputs.pr }}
+  IN_SHA: ${{ inputs.sha }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  route:
+    runs-on: [self-hosted, nb-ctl]
+    timeout-minutes: 5
+    outputs:
+      cfg: ${{ steps.r.outputs.cfg }}
+      kind: ${{ steps.r.outputs.kind }}
+      check_id: ${{ steps.check.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { persist-credentials: false }
+      - name: Validate dispatch inputs (before anything uses them)
+        run: python3 runner/controller/nbci_gate.py validate "$IN_REPO" "$IN_PR" "$IN_SHA"
+      - id: r
+        name: Resolve per-repo build config from ci/policy.json
+        run: |
+          cfg=$(python3 runner/controller/nbci_deploy.py resolve "$IN_REPO" develop)
+          echo "cfg=$cfg" >> "$GITHUB_OUTPUT"
+          echo "kind=$(CFG="$cfg" python3 runner/controller/nbci_deploy.py get kind)" >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repo }}
+          permission-contents: read
+          permission-checks: write
+      - id: check
+        name: Check run nb-gate -> in_progress on the PR head sha
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          id=$(python3 runner/controller/nbci_gate.py check-body start "$IN_SHA" "$RUN_URL" \
+            | gh api "repos/$OWNER/$IN_REPO/check-runs" --input - --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  fetch:
+    needs: [route]
+    runs-on: [self-hosted, nb-auto]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # The ONLY job besides route that holds the app key. It executes NO repo code: it checks the sources out with a
+    # read-only repo-scoped token and archives them. unit/security/build below download the archive and hold no secret.
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { path: devops, persist-credentials: false }
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repo }},so360-shell-fe
+          permission-contents: read
+      - uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
+          ref: ${{ inputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          fetch-depth: 0
+          path: app
+      - name: Shared @so360 packages (sibling so360-shell-fe for file:../so360-shell-fe deps)
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/so360-shell-fe
+          ref: develop
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          sparse-checkout: packages
+          path: so360-shell-fe
+      - name: Archive the sources (no repo code runs here)
+        run: tar -czf src.tgz devops app $(test -d so360-shell-fe && echo so360-shell-fe)
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: src-${{ github.run_id }}
+          path: src.tgz
+          retention-days: 1
+
+  unit:
+    needs: [route, fetch]
+    runs-on: [self-hosted, nb-auto]
+    timeout-minutes: 35
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: src-${{ github.run_id }}
+      - name: Extract the sources
+        run: tar -xzf src.tgz
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Build shared packages
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        run: |
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "so360-shell-fe/packages/$p" ] || continue
+            if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
+              echo "::warning::could not rebuild @so360/$p - using its committed dist"
+            fi
+          done
+      - name: Install and run unit tests
+        working-directory: app
+        env:
+          CFG: ${{ needs.route.outputs.cfg }}
+        run: |
+          att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
+          bo=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_backoff_s)
+          for i in $(seq 1 "$att"); do
+            rm -rf node_modules
+            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
+            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
+            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
+          done
+          npm test --if-present
+
+  security:
+    needs: [route, fetch]
+    runs-on: [self-hosted, nb-auto]
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: src-${{ github.run_id }}
+      - name: Extract the sources
+        run: tar -xzf src.tgz
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Dependency audit (critical, production deps) and secret scan
+        working-directory: app
+        run: |
+          npm audit --audit-level=critical --omit=dev
+          if command -v gitleaks >/dev/null 2>&1; then gitleaks detect --no-banner --redact; fi
+
+  build:
+    needs: [route, fetch, unit, security]
+    runs-on: [self-hosted, nb-auto]
+    timeout-minutes: 25
+    permissions: {}
+    env:
+      CFG: ${{ needs.route.outputs.cfg }}
+      KIND: ${{ needs.route.outputs.kind }}
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: src-${{ github.run_id }}
+      - name: Extract the sources
+        run: tar -xzf src.tgz
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Build shared packages
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        run: |
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "so360-shell-fe/packages/$p" ] || continue
+            if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
+              echo "::warning::could not rebuild @so360/$p - using its committed dist"
+            fi
+          done
+      - name: Install and build (check only, nothing is staged or shipped)
+        working-directory: app
+        run: |
+          att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
+          bo=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_backoff_s)
+          for i in $(seq 1 "$att"); do
+            rm -rf node_modules
+            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
+            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
+            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
+          done
+          if [ -d "$GITHUB_WORKSPACE/so360-shell-fe" ]; then      # plain node resolution needs the real packages in node_modules
+            mkdir -p node_modules/@so360
+            for p in shell-context design-system event-bus formatters cross-link theme; do
+              [ -d "$GITHUB_WORKSPACE/so360-shell-fe/packages/$p" ] && { rm -rf "node_modules/@so360/$p"; cp -r "$GITHUB_WORKSPACE/so360-shell-fe/packages/$p" "node_modules/@so360/$p"; }
+            done
+          fi
+          if [ "$KIND" = "vite-mfe" ]; then
+            eval "$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" exports)"
+          fi
+          npm run build
+
+  verdict:
+    needs: [route, fetch, unit, security, build]
+    if: ${{ always() && needs.route.outputs.check_id != '' }}
+    runs-on: [self-hosted, nb-auto]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { persist-credentials: false }
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repo }}
+          permission-contents: read
+          permission-checks: write
+      - name: Check run nb-gate -> completed (success only when unit, security and build all passed)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+          CHECK_ID: ${{ needs.route.outputs.check_id }}
+          R_UNIT: ${{ needs.unit.result }}
+          R_SEC: ${{ needs.security.result }}
+          R_BUILD: ${{ needs.build.result }}
+        run: |
+          c=$(python3 runner/controller/nbci_gate.py conclusion "$R_UNIT" "$R_SEC" "$R_BUILD")
+          python3 runner/controller/nbci_gate.py check-body done "$c" "$RUN_URL" \
+            | gh api -X PATCH "repos/$OWNER/$IN_REPO/check-runs/$CHECK_ID" --input -
+          echo "nb-gate: $c" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$c" = success ]

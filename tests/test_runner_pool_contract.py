@@ -53,7 +53,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
             for target in runs_on(path):
                 with self.subTest(workflow=name):
                     self.assertIn(target.strip(), (RUNNER_VM, RUNNER_VM_AUTO, ROUTER, ROUTER_AUTO, ROUTED, FROM_CALLER, DEPLOY)
-                                  + (CENTRAL_PINNED if name == 'deploy.yml' else ()))
+                                  + (CENTRAL_PINNED if name in ('deploy.yml', 'gate.yml') else ()))
 
     def test_when_a_job_is_routed_then_its_workflow_has_a_route_job_on_the_router(self):
         for path in WORKFLOWS:

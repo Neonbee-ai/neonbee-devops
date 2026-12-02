@@ -274,7 +274,10 @@ TIERS = {
     'neonbee-preview-teardown': {'teardown': 'preview_teardown'},
     'neonbee-sync-secrets-aws': {'sync': 'sync_secrets'},
     'neonbee-rollback': {'rollback': 'rollback', 'notify': 'notify'},
-    'deploy': {'route': 'route', 'unit': 'pr_unit', 'security': 'security', 'build-deploy': 'build_deploy'},
+    'deploy': {'route': 'route', 'fetch': 'fetch', 'unit': 'pr_unit', 'security': 'security', 'build': 'build_deploy',
+               'deploy': 'ship'},
+    'gate': {'route': 'route', 'fetch': 'fetch', 'unit': 'pr_unit', 'security': 'security', 'build': 'gate_build',
+             'verdict': 'pr_gate_aggregate'},
 }
 ROUTED = ('neonbee-deploy-backend', 'neonbee-deploy-nextjs', 'neonbee-deploy-preview', 'neonbee-deploy-prod',
           'neonbee-deploy-vite-mfe', 'neonbee-pr-gate')

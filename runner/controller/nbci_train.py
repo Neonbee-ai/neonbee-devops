@@ -13,6 +13,9 @@ P0/P1 tasks, and the develop->main PR checks are all green. not_tested, failed, 
 else one alert (nbci_alert -> Pulse alert task + Teams). Pure decisions are module functions; I/O goes through the
 `GH` / `Store` objects so tests inject fakes."""
 import json, os, re, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nbci_gate as G
+import nbci_policy
 from concurrent.futures import ThreadPoolExecutor
 
 E = os.environ.get
@@ -63,8 +66,9 @@ def checks_state(rollup):
     return 'failed' if failed else 'pending' if pending else 'green'
 
 
-def pr_verdict(repo, pr, files):
-    """(eligible, reason) for one open PR."""
+def pr_verdict(repo, pr, files, policy=None, gate=None):
+    """(eligible, reason) for one open PR. Gated repos (policy gate.central_pilot) also need `gate` (G.fetch_state of the exact head sha) == success."""
+    policy = policy or nbci_policy.POLICY
     if repo in SKIP_REPOS:
         return False, 'repo %s is merged by hand' % repo
     if '%s#%s' % (repo, pr.get('number')) in SKIP_PRS:
@@ -82,6 +86,9 @@ def pr_verdict(repo, pr, files):
     cs = checks_state(pr.get('statusCheckRollup'))
     if cs != 'green':
         return False, 'checks ' + cs
+    gok, gwhy = G.merge_ok(repo, gate, policy)
+    if not gok:
+        return False, gwhy
     if pr.get('mergeable') != 'MERGEABLE' or pr.get('mergeStateStatus') not in CLEAN:
         return False, 'not mergeable: %s/%s' % (pr.get('mergeable'), pr.get('mergeStateStatus'))
     return True, 'green'
@@ -217,6 +224,11 @@ class GH:
         return self.j('pr', 'view', str(n), '-R', repo, '--json',
                       'number,state,isDraft,baseRefName,headRefOid,mergeable,mergeStateStatus,labels,statusCheckRollup,createdAt,url,mergeCommit')
 
+    def gate_state(self, repo, sha):
+        """nb-gate state of exactly `sha` from the nbci App's check runs (None for a non-gated repo). `repo` = owner/name."""
+        owner, name = repo.split('/')
+        return G.fetch_state(lambda p: self.j('api', p), owner, name, sha, nbci_policy.POLICY)
+
     def files(self, repo, n):
         return [x for x in self.run('api', '--paginate', 'repos/%s/pulls/%s/files?per_page=100' % (repo, n), '-q', '.[].filename').split('\n') if x]
 
@@ -300,7 +312,9 @@ def train_tick(gh, cap=10, dry=False):
             pr = gh.view(repo, n)
             if pr.get('baseRefName') != 'develop' or repo.split('/')[-1] in SKIP_REPOS:
                 return None
-            ok, why = pr_verdict(repo.split('/')[-1], pr, gh.files(repo, n) if checks_state(pr.get('statusCheckRollup')) == 'green' else [])
+            green = checks_state(pr.get('statusCheckRollup')) == 'green'
+            ok, why = pr_verdict(repo.split('/')[-1], pr, gh.files(repo, n) if green else [],
+                                 gate=gh.gate_state(repo, pr['headRefOid']) if green and G.gated(nbci_policy.POLICY, repo.split('/')[-1]) else None)
             log('pr', repo, n, 'ok' if ok else 'skip: ' + why)
             return {'repo': repo, 'n': n, 'sha': pr['headRefOid'], 'createdAt': pr.get('createdAt')} if ok else None
         except Exception as e:
@@ -363,6 +377,9 @@ def promote_tick(gh, store, now=None, dry=False):
             pr = gh.view(repo, n)
             if pr['headRefOid'] != head or checks_state(pr.get('statusCheckRollup')) != 'green' or pr.get('mergeStateStatus') not in CLEAN:
                 log('promote wait', repo, 'PR checks/head'); continue
+            gok, gwhy = G.merge_ok(repo.split('/')[-1], gh.gate_state(repo, head) if G.gated(nbci_policy.POLICY, repo.split('/')[-1]) else None, nbci_policy.POLICY)
+            if not gok:
+                log('promote wait', repo, gwhy); continue
             if dry:
                 acts.append((repo, 'would merge #%s' % n)); continue
             ok, why = gh.merge(repo, n, head, 'merge')
