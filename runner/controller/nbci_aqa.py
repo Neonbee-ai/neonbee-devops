@@ -75,10 +75,17 @@ def gs_split(uri):
     return b, o
 
 
-def dedupe_key(repo, sha, kit_sha=''):
-    """repo@sha@kit_sha: a neonbee-qa change (new kit sha) allows ONE fresh replay of an already-replayed deploy.
-    Without a kit sha (lookup failed) it is the legacy repo@sha."""
-    return '%s@%s@%s' % (repo, sha, kit_sha) if kit_sha else '%s@%s' % (repo, sha)
+def dedupe_key(repo, sha, kit_sha='', env=''):
+    """repo[@env]@sha[@kit_sha]: one AQA run per repo+env+sha. The env is part of the key so the same sha deployed to dev (develop)
+    and later to prod (main) is two runs, never one skipped as a duplicate. A neonbee-qa change (new kit sha) allows ONE fresh
+    replay of an already-replayed deploy. Without env/kit (legacy callers, lookup failed) those parts are left out."""
+    k = '%s@%s@%s' % (repo, env, sha) if env else '%s@%s' % (repo, sha)
+    return '%s@%s' % (k, kit_sha) if kit_sha else k
+
+
+def last_key(repo, env=''):
+    """Key of the last-replay result map: (repo, env), so a green dev replay never hides a red prod one (and vice versa)."""
+    return '%s@%s' % (repo, env) if env else repo
 
 
 REQUEUE_BACKOFF_MIN = tuple(P.get('aqa.requeue_backoff_min'))    # env_unhealthy (exit 5): re-queue after each, then one alert
@@ -102,14 +109,22 @@ def unrecord(state, key, today):
         days[today] -= 1
 
 
-def kit_for(ev, last, kit_sha):
+def kit_for(ev, last, kit_sha, env=''):
     """The kit sha that goes into this event's dedupe key. A neonbee-qa change re-replays an already-replayed deploy only when
     the repo's LAST replay was not green, or the event is a manual backfill; green repos keep the legacy repo@sha key
     (so one kit merge never re-runs every recent deploy and burns the daily cap)."""
     if not kit_sha:
         return ''
-    repo = ev.get('repo')
-    return kit_sha if ev.get('backfill') or (repo in (last or {}) and last[repo] != 'pass') else ''
+    repo, last = ev.get('repo'), last or {}
+    lk = last_key(repo, env) if last_key(repo, env) in last else repo       # legacy per-repo entries still count until replaced
+    return kit_sha if ev.get('backfill') or (lk in last and last[lk] != 'pass') else ''
+
+
+def record_last(last, repo, env, what):
+    """Store the last replay result under (repo, env) and drop the legacy per-repo entry (it belongs to no env)."""
+    last[last_key(repo, env)] = what
+    if env:
+        last.pop(repo, None)
 
 
 def cap_for(ev, cap):
@@ -117,9 +132,10 @@ def cap_for(ev, cap):
     return 10 ** 9 if ev.get('backfill') else cap
 
 
-def may_trigger(state, key, today, cap):
-    """(ok, reason): one AQA VM per repo+sha ever, and at most `cap` per UTC day."""
-    if key in state.get('done', {}):
+def may_trigger(state, key, today, cap, legacy=''):
+    """(ok, reason): one AQA VM per repo+env+sha ever, and at most `cap` per UTC day. `legacy` = the pre-env key of the same deploy
+    (dedupe_key without env): a run recorded under it before the rollout still counts as done, so the new key format causes no replay storm."""
+    if key in state.get('done', {}) or (legacy and legacy in state.get('done', {})):
         return False, 'duplicate'
     if state.get('days', {}).get(today, 0) >= cap:
         return False, 'daily cap'
@@ -161,10 +177,11 @@ def pass_stage(env, cfg):
     return (cfg.get('pass_stage') or {}).get('pr' if env.startswith('pr-') else aqa_env(env), '')
 
 
-def metadata(env, sha, bundle, ids, commits, evidence, stage, repo='', workers=None, shard='', dry=False):
+def metadata(env, sha, bundle, ids, commits, evidence, stage, repo='', workers=None, shard='', dry=False, backfill=False):
     items = {'aqa-env': aqa_env(env), 'aqa-sha': sha, 'aqa-bundle': bundle, 'aqa-tasks': ','.join(ids), 'aqa-commits': commits if isinstance(commits, str) else ','.join(commits),
              'aqa-evidence': evidence, 'aqa-pass-stage': stage, 'aqa-repo': repo, 'aqa-base': base_url(env),
-             'aqa-workers': str(workers) if workers else '', 'aqa-shard': shard, 'aqa-dry': '1' if dry else ''}
+             'aqa-workers': str(workers) if workers else '', 'aqa-shard': shard, 'aqa-dry': '1' if dry else '',
+             'aqa-backfill': '1' if backfill else ''}   # backfill: a human replayed an old deploy on purpose; neonbee-qa never reopens a closed bug for it
     return [{'key': k, 'value': v} for k, v in items.items() if v != '']
 
 
@@ -204,12 +221,14 @@ def recent_deploy_events(runs, now, window_s=7200):
     return out
 
 
-def merge_pending(pending, extra, done, kit_sha='', last=None):
-    """pending + extra, one event per repo+sha+kit, skipping those that already had their AQA run."""
+def merge_pending(pending, extra, done, kit_sha='', last=None, cfg=None):
+    """pending + extra, one event per repo+env+sha+kit, skipping those that already had their AQA run. cfg = AQA config (derives each event's env)."""
     seen, out = set(done or {}), []
     for e in list(pending) + list(extra):
-        k = dedupe_key(e['repo'], e['run'].get('head_sha') or '', kit_for(e, last, kit_sha))
-        if k in seen:
+        env = (deploy_env(e['run'], cfg) or '') if cfg is not None else ''
+        sha, kit = e['run'].get('head_sha') or '', kit_for(e, last, kit_sha, env)
+        k = dedupe_key(e['repo'], sha, kit, env)
+        if k in seen or dedupe_key(e['repo'], sha, kit) in seen:
             continue
         seen.add(k); out.append(e)
     return out

@@ -55,7 +55,8 @@
     "daily_cap": 40,
     "max_live": 3,
     "requeue_backoff_min": [10, 20, 40],
-    "run_expiry_s": 21600
+    "run_expiry_s": 21600,
+    "fetch_timeout_s": 30
   },
   "roles": {
     "_doc": "Per-role values for a second controller process (NBCI_ROLE). Keys are dotted paths into this file.",

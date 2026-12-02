@@ -580,7 +580,7 @@ def aqa_trigger(gh, gcp, st, now, today, failures, vm_room=True, ci_waiting=0):
         pending += reconcile_deploys(gh, now)
     try: kit_sha = gh('repos/%s/%s/commits/%s' % (ORG, cfg['qa_repo'], cfg['qa_ref']))['sha']
     except Exception as e: kit_sha = ''; log('aqa kit sha lookup failed', str(e)[:100])
-    pending = A.merge_pending(pending, [], st.get('aqa', {}).get('done', {}), kit_sha, st.get('aqa', {}).get('last', {}))
+    pending = A.merge_pending(pending, [], st.get('aqa', {}).get('done', {}), kit_sha, st.get('aqa', {}).get('last', {}), cfg)
     later = []
     try:
         if not pending or not cfg.get('enabled'):
@@ -630,10 +630,10 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
             later.append(ev); continue
         repo, run = ev['repo'], ev['run']
         env = A.deploy_env(run, cfg)
-        key = A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha))
+        key = A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha, env or ''), env or '')
         if not env:
             continue
-        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, P.get('aqa.daily_cap', POL)))
+        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, P.get('aqa.daily_cap', POL)), A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha, env or '')))
         if not ok:
             log('aqa skip', key, why)
             if why == 'daily cap': alert_once(st, now, 'AQA daily cap reached (%s)' % P.get('aqa.daily_cap', POL))
@@ -682,7 +682,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         commits = json.dumps([{'message': m[:500], 'branch': run['head_branch'], 'prBody': ''} for m in msgs])
         items = A.metadata(env, run['head_sha'], cfg['bundle_template'].format(qa_sha=qa_sha), ids, commits,
                            cfg['evidence_template'].format(env=A.aqa_env(env), sha=run['head_sha'], repo=repo),
-                           A.pass_stage(env, cfg), repo, workers)
+                           A.pass_stage(env, cfg), repo, workers, backfill=bool(ev.get('backfill')))
         vm_cfg = dict(cfg, machine=machine, startup_script=script)
         if DRY:
             log('DRY aqa create', name, env, key); A.record(ast, key, today, now); continue
@@ -818,7 +818,7 @@ def aqa_results(gcp, st, now, gh=None):
                 what, r['repo'], r['sha'][:8], r['env'], ','.join(r.get('tasks') or []) or '-', r['evidence']), key='aqares' + name)
             if gh is not None and what.startswith('failed'):
                 autofix_dispatch(gh, gcp, r, res)
-        st.setdefault('aqa', {}).setdefault('last', {})[r['repo']] = what      # kit_for(): only a repo whose last replay was not green re-replays on a kit change
+        A.record_last(st.setdefault('aqa', {}).setdefault('last', {}), r['repo'], r.get('env', ''), what)      # kit_for(): only a repo whose last replay was not green re-replays on a kit change
         log('aqa result', name, what)
         del runs[name]
     for name in [n for n, r in runs.items() if now - r['created'] > P.get('aqa.run_expiry_s', POL)]:

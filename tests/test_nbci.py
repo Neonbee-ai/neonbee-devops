@@ -789,6 +789,49 @@ class Aqa(unittest.TestCase):
         A.record(st, k2, '2026-11-29', 1001)
         self.assertEqual(A.may_trigger(st, k2, '2026-11-29', 40), (False, 'duplicate'))
 
+    def test_given_the_same_sha_deployed_to_dev_then_prod_then_both_get_their_own_aqa_run(self):
+        import nbci_aqa as A
+        st = {}; kd, kp = A.dedupe_key('r', 's1', '', 'dev'), A.dedupe_key('r', 's1', '', 'prod')
+        A.record(st, kd, '2026-12-02', 1000)
+        self.assertNotEqual(kd, kp)
+        self.assertEqual(A.may_trigger(st, kd, '2026-12-02', 40), (False, 'duplicate'))
+        self.assertEqual(A.may_trigger(st, kp, '2026-12-02', 40), (True, ''))
+
+    def test_given_a_green_dev_replay_and_a_red_prod_replay_then_a_kit_change_replays_only_prod(self):
+        import nbci_aqa as A
+        last = {A.last_key('r', 'dev'): 'pass', A.last_key('r', 'prod'): 'failed (exit 1)'}
+        self.assertEqual(A.kit_for({'repo': 'r'}, last, 'kit2', 'dev'), '')
+        self.assertEqual(A.kit_for({'repo': 'r'}, last, 'kit2', 'prod'), 'kit2')
+
+    def test_given_pending_dev_and_prod_events_of_one_sha_when_dev_already_ran_then_only_prod_remains(self):
+        import nbci_aqa as A
+        cfg = {'deploy_workflows': ['deploy']}
+        ev = lambda br: {'repo': 'r', 'run': {'name': 'Deploy', 'head_branch': br, 'conclusion': 'success', 'event': 'push', 'head_sha': 's1'}}
+        done = {A.dedupe_key('r', 's1', '', 'dev'): 1}
+        self.assertEqual(A.merge_pending([ev('develop'), ev('main')], [], done, '', {}, cfg), [ev('main')])
+
+    def test_given_a_run_recorded_under_the_legacy_key_then_the_env_key_of_the_same_deploy_is_still_done(self):
+        import nbci_aqa as A
+        st = {}; A.record(st, A.dedupe_key('r', 's1'), '2026-12-02', 1000)
+        self.assertEqual(A.may_trigger(st, A.dedupe_key('r', 's1', '', 'dev'), '2026-12-02', 40, A.dedupe_key('r', 's1')), (False, 'duplicate'))
+        self.assertEqual(A.may_trigger(st, A.dedupe_key('r', 's2', '', 'dev'), '2026-12-02', 40, A.dedupe_key('r', 's2')), (True, ''))
+
+    def test_given_a_legacy_done_key_then_merge_pending_does_not_requeue_the_deploy(self):
+        import nbci_aqa as A
+        ev = {'repo': 'r', 'run': {'name': 'Deploy', 'head_branch': 'develop', 'conclusion': 'success', 'event': 'push', 'head_sha': 's1'}}
+        self.assertEqual(A.merge_pending([ev], [], {A.dedupe_key('r', 's1'): 1}, '', {}, {'deploy_workflows': ['deploy']}), [])
+
+    def test_given_a_first_env_result_then_the_legacy_per_repo_entry_is_dropped(self):
+        import nbci_aqa as A
+        last = {'r': 'pass', 'o': 'pass'}; A.record_last(last, 'r', 'dev', 'failed (exit 1)')
+        self.assertEqual(last, {'r@dev': 'failed (exit 1)', 'o': 'pass'})
+
+    def test_given_a_backfill_event_then_the_vm_metadata_carries_aqa_backfill_and_a_normal_one_does_not(self):
+        import nbci_aqa as A
+        m = lambda **k: {i['key']: i['value'] for i in A.metadata('dev', 's' * 40, 'b', ['t1'], [], 'e', 'st', 'r', **k)}
+        self.assertEqual(m(backfill=True)['aqa-backfill'], '1')
+        self.assertNotIn('aqa-backfill', m())
+
     def test_given_no_kit_sha_then_the_key_is_the_legacy_repo_sha(self):
         import nbci_aqa as A
         self.assertEqual(A.dedupe_key('r', 's'), 'r@s')
