@@ -187,6 +187,8 @@
       "POLL_WINDOW_H"
     ],
     "metadata_allow": [
+      "nbci-daily-cap",
+      "nbci-runner-boot",
       "startup-script",
       "ssh-keys",
       "enable-oslogin",
@@ -194,6 +196,7 @@
       "google-logging-enabled",
       "google-monitoring-enabled"
     ],
+    "green_events": ["push", "pull_request"],
     "off_values": [
       "off",
       "0",

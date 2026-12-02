@@ -3,12 +3,13 @@
 Follows instance metadata nbci-ref ('main' = follow main; a 40-char sha is pinned and never moves). When the ref has a
 new sha: run bootstrap.sh (checkout + restart nbci/nbci-guard), then health-check (nbci active, /healthz 200, loop
 heartbeat written after the restart and < 3 min old, one full loop pass logged after the restart). The new sha is only
-adopted when all its GitHub check runs are completed green (bootstrap.sh -> --check-green). On failure: remember the sha in /var/lib/nbci/bad-ref (never
+adopted when all its push/pull_request CI workflow runs (policy drift.green_events; never repository_dispatch/workflow_dispatch/schedule) are completed green (bootstrap.sh -> --check-green). On failure: remember the sha in /var/lib/nbci/bad-ref (never
 retried), roll back to the previous sha (bootstrap with NBCI_REF_OVERRIDE) and alert. Never touches job VMs."""
 import json, os, subprocess, sys, time, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import nbci_logic as L  # noqa: E402
+import nbci_policy as P  # noqa: E402
 
 SRC = '/opt/nbci/src'; BOOT = SRC + '/runner/controller/bootstrap.sh'
 HB = os.environ.get('HEARTBEAT_FILE', '/var/lib/nbci/heartbeat'); BAD = '/var/lib/nbci/bad-ref'
@@ -48,12 +49,12 @@ def journal_since(started):
 
 
 def green(sha, token):
-    """True when every GitHub check run of sha completed successfully (App token). Anything else (none, pending, API error) = no."""
+    """True when every push/pull_request workflow run of sha completed successfully (App token). Anything else (none, pending, API error) = no."""
     try:
-        r = urllib.request.Request('https://api.github.com/repos/Neonbee-ai/neonbee-devops/commits/%s/check-runs?per_page=100' % sha,
+        r = urllib.request.Request('https://api.github.com/repos/Neonbee-ai/neonbee-devops/actions/runs?head_sha=%s&per_page=100' % sha,
                                    headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'})
         with urllib.request.urlopen(r, timeout=20) as f:
-            return L.checks_green(json.loads(f.read()))
+            return L.commit_green(json.loads(f.read()), P.get('drift.green_events'))
     except Exception:
         return False
 
