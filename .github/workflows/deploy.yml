@@ -270,10 +270,12 @@ jobs:
         run: tar -xzf artifact.tgz
 
       - name: SSH agent
+        env:
+          SSH_KEY: ${{ secrets.CONTABO_SSH_KEY }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           eval "$(ssh-agent -s)"
-          echo "${{ secrets.CONTABO_SSH_KEY }}" | ssh-add -
+          printf '%s\n' "$SSH_KEY" | ssh-add -
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
 

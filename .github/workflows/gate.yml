@@ -128,7 +128,7 @@ jobs:
 
   unit:
     needs: [route, fetch]
-    runs-on: [self-hosted, nb-auto]
+    runs-on: [self-hosted, nb-untrusted]
     timeout-minutes: 35
     permissions: {}
     steps:
@@ -166,7 +166,7 @@ jobs:
 
   security:
     needs: [route, fetch]
-    runs-on: [self-hosted, nb-auto]
+    runs-on: [self-hosted, nb-untrusted]
     timeout-minutes: 15
     permissions: {}
     steps:
@@ -185,7 +185,7 @@ jobs:
 
   build:
     needs: [route, fetch, unit, security]
-    runs-on: [self-hosted, nb-auto]
+    runs-on: [self-hosted, nb-untrusted]
     timeout-minutes: 25
     permissions: {}
     env:

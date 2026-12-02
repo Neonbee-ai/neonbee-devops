@@ -73,6 +73,26 @@
       "_doc": "fastest 8-vCPU Spot type the quota allows (us-central1 quotas 2026-11-27: C3 24, N2D 16, C2D 100): c2d-highcpu-8 so 32 vCPU = 4 concurrent jobs; change machine/vcpu/ram_gb/price here only. sa=ro: read-only npm-cache bucket token"
     },
     {
+      "name": "untrusted",
+      "machine": "c2d-highcpu-8",
+      "vcpu": 8,
+      "ram_gb": 16,
+      "spot": true,
+      "priority": 1,
+      "disk_gb": 40,
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "nb-untrusted"
+      ],
+      "price": {
+        "core": 0.01415,
+        "ram": 0.001895
+      },
+      "_doc": "PR-code jobs (central gate.yml unit/security/build; policy gate.untrusted_label). ONE job per VM: a one-job JIT runner, the VM is deleted when it completes. Never packed (no slots), no service account (no cache bucket, no metadata credentials), no other lane label, never the fallback runner. Enforced by nbci_logic.untrusted_violations."
+    },
+    {
       "name": "large",
       "machine": "e2-standard-8",
       "vcpu": 8,
