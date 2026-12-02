@@ -633,7 +633,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         key = A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha, env or ''), env or '')
         if not env:
             continue
-        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, P.get('aqa.daily_cap', POL)))
+        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, P.get('aqa.daily_cap', POL)), A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha, env or '')))
         if not ok:
             log('aqa skip', key, why)
             if why == 'daily cap': alert_once(st, now, 'AQA daily cap reached (%s)' % P.get('aqa.daily_cap', POL))
@@ -818,7 +818,7 @@ def aqa_results(gcp, st, now, gh=None):
                 what, r['repo'], r['sha'][:8], r['env'], ','.join(r.get('tasks') or []) or '-', r['evidence']), key='aqares' + name)
             if gh is not None and what.startswith('failed'):
                 autofix_dispatch(gh, gcp, r, res)
-        st.setdefault('aqa', {}).setdefault('last', {})[A.last_key(r['repo'], r.get('env', ''))] = what      # kit_for(): only a repo whose last replay was not green re-replays on a kit change
+        A.record_last(st.setdefault('aqa', {}).setdefault('last', {}), r['repo'], r.get('env', ''), what)      # kit_for(): only a repo whose last replay was not green re-replays on a kit change
         log('aqa result', name, what)
         del runs[name]
     for name in [n for n, r in runs.items() if now - r['created'] > P.get('aqa.run_expiry_s', POL)]:

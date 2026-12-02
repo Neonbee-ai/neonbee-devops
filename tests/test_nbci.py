@@ -810,6 +810,22 @@ class Aqa(unittest.TestCase):
         done = {A.dedupe_key('r', 's1', '', 'dev'): 1}
         self.assertEqual(A.merge_pending([ev('develop'), ev('main')], [], done, '', {}, cfg), [ev('main')])
 
+    def test_given_a_run_recorded_under_the_legacy_key_then_the_env_key_of_the_same_deploy_is_still_done(self):
+        import nbci_aqa as A
+        st = {}; A.record(st, A.dedupe_key('r', 's1'), '2026-12-02', 1000)
+        self.assertEqual(A.may_trigger(st, A.dedupe_key('r', 's1', '', 'dev'), '2026-12-02', 40, A.dedupe_key('r', 's1')), (False, 'duplicate'))
+        self.assertEqual(A.may_trigger(st, A.dedupe_key('r', 's2', '', 'dev'), '2026-12-02', 40, A.dedupe_key('r', 's2')), (True, ''))
+
+    def test_given_a_legacy_done_key_then_merge_pending_does_not_requeue_the_deploy(self):
+        import nbci_aqa as A
+        ev = {'repo': 'r', 'run': {'name': 'Deploy', 'head_branch': 'develop', 'conclusion': 'success', 'event': 'push', 'head_sha': 's1'}}
+        self.assertEqual(A.merge_pending([ev], [], {A.dedupe_key('r', 's1'): 1}, '', {}, {'deploy_workflows': ['deploy']}), [])
+
+    def test_given_a_first_env_result_then_the_legacy_per_repo_entry_is_dropped(self):
+        import nbci_aqa as A
+        last = {'r': 'pass', 'o': 'pass'}; A.record_last(last, 'r', 'dev', 'failed (exit 1)')
+        self.assertEqual(last, {'r@dev': 'failed (exit 1)', 'o': 'pass'})
+
     def test_given_no_kit_sha_then_the_key_is_the_legacy_repo_sha(self):
         import nbci_aqa as A
         self.assertEqual(A.dedupe_key('r', 's'), 'r@s')

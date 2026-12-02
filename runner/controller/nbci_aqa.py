@@ -120,14 +120,22 @@ def kit_for(ev, last, kit_sha, env=''):
     return kit_sha if ev.get('backfill') or (lk in last and last[lk] != 'pass') else ''
 
 
+def record_last(last, repo, env, what):
+    """Store the last replay result under (repo, env) and drop the legacy per-repo entry (it belongs to no env)."""
+    last[last_key(repo, env)] = what
+    if env:
+        last.pop(repo, None)
+
+
 def cap_for(ev, cap):
     """Daily cap for this event: a manual backfill (a human ran `nbci.py aqa ...`) is exempt; automatic events keep the cap."""
     return 10 ** 9 if ev.get('backfill') else cap
 
 
-def may_trigger(state, key, today, cap):
-    """(ok, reason): one AQA VM per repo+sha ever, and at most `cap` per UTC day."""
-    if key in state.get('done', {}):
+def may_trigger(state, key, today, cap, legacy=''):
+    """(ok, reason): one AQA VM per repo+env+sha ever, and at most `cap` per UTC day. `legacy` = the pre-env key of the same deploy
+    (dedupe_key without env): a run recorded under it before the rollout still counts as done, so the new key format causes no replay storm."""
+    if key in state.get('done', {}) or (legacy and legacy in state.get('done', {})):
         return False, 'duplicate'
     if state.get('days', {}).get(today, 0) >= cap:
         return False, 'daily cap'
@@ -217,8 +225,9 @@ def merge_pending(pending, extra, done, kit_sha='', last=None, cfg=None):
     seen, out = set(done or {}), []
     for e in list(pending) + list(extra):
         env = (deploy_env(e['run'], cfg) or '') if cfg is not None else ''
-        k = dedupe_key(e['repo'], e['run'].get('head_sha') or '', kit_for(e, last, kit_sha, env), env)
-        if k in seen:
+        sha, kit = e['run'].get('head_sha') or '', kit_for(e, last, kit_sha, env)
+        k = dedupe_key(e['repo'], sha, kit, env)
+        if k in seen or dedupe_key(e['repo'], sha, kit) in seen:
             continue
         seen.add(k); out.append(e)
     return out
