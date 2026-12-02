@@ -552,6 +552,15 @@ class UntrustedLane(unittest.TestCase):
         self.assertEqual(L.untrusted_violations([klass(labels=['self-hosted', UL, 'nb-auto'])], UL), ['untrusted'])
         self.assertEqual(L.untrusted_violations([klass(), klass('dup')], UL), ['dup', 'untrusted'])
 
+    def test_given_a_small_variant_of_the_untrusted_class_then_it_must_be_single_use_and_without_a_service_account(self):
+        small = {'machine': 's', 'vcpu': 2, 'ram_gb': 4}
+        self.assertEqual(L.untrusted_violations([klass(small=dict(small))], UL), [])
+        self.assertEqual(L.untrusted_violations([klass(small=dict(small, slots=4))], UL), ['untrusted'])
+        self.assertEqual(L.untrusted_violations([klass(small=dict(small, sa='ro'))], UL), ['untrusted'])
+        self.assertEqual(L.untrusted_violations([klass(small=dict(small, slots=1))], UL), [])
+        # a variant of a class that does not carry the label is none of this check's business
+        self.assertEqual(L.untrusted_violations([klass('other', labels=['self-hosted'], small=dict(small, slots=4))], UL), [])
+
     def test_given_the_gate_workflow_then_exactly_unit_security_build_use_the_policy_label_and_nothing_else_does(self):
         y = yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', 'gate.yml')))
         on = {j for j, d in y['jobs'].items() if UL in d['runs-on']}

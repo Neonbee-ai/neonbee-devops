@@ -1,6 +1,6 @@
 #!/bin/bash
 # Behaviour test of the shared route step (`- id: r`) in every neonbee-* reusable workflow: the burst PR
-# label routes to nb-pool (Contabo fallback built in) and dispatches burst-on-label.yml with the size.
+# label routes to nb-pool (Contabo fallback built in); no burst VM is dispatched (burst-on-label.yml is gone).
 # Plain bash: extracts each run block, runs it against a stub curl. Usage: bash tests/burst_route_test.sh
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -55,19 +55,19 @@ for f in "$ROOT"/.github/workflows/neonbee-deploy-{backend,nextjs,preview,prod,v
   [ -s "$T/r.sh" ] || { bad "$wf" "no route block"; continue; }
   if [ -z "$first" ]; then first=$(cat "$T/r.sh"); elif [ "$first" != "$(cat "$T/r.sh")" ]; then bad "$wf" "route block differs from the others"; else ok; fi
   grep -q 'NB_BURST_DISPATCH_TOKEN:.*required: false' "$f" && ok || bad "$wf" "secret NB_BURST_DISPATCH_TOKEN not declared optional"
-  route "$wf" label            "$POOL"   auto PR_LABELS='["bug","burst"]' DISPATCH_TOKEN=t
-  route "$wf" label-m          "$POOL"   m    PR_LABELS='["burst:m"]' DISPATCH_TOKEN=t
-  route "$wf" label-xl         "$POOL"   xl   PR_LABELS='["burst:xl"]' DISPATCH_TOKEN=t
+  route "$wf" label            "$POOL"   none PR_LABELS='["bug","burst"]' DISPATCH_TOKEN=t
+  route "$wf" label-m          "$POOL"   none    PR_LABELS='["burst:m"]' DISPATCH_TOKEN=t
+  route "$wf" label-xl         "$POOL"   none   PR_LABELS='["burst:xl"]' DISPATCH_TOKEN=t
   route "$wf" bad-size-label   "$VMLANE" none PR_LABELS='["burst:huge","burstable"]' DISPATCH_TOKEN=t
   route "$wf" no-token         "$POOL"   none PR_LABELS='["burst"]'
   route "$wf" dispatch-fails   "$POOL"   none PR_LABELS='["burst:l"]' DISPATCH_TOKEN=t STUB_DISPATCH_FAIL=1
   route "$wf" no-label         "$VMLANE" none DISPATCH_TOKEN=t
   route "$wf" labels-null      "$VMLANE" none PR_LABELS=null DISPATCH_TOKEN=t
-  route "$wf" push-merged-pr   "$POOL"   s    EVENT=push PR_LABELS=null DISPATCH_TOKEN=t STUB_PULLS='[{"number":7,"labels":[{"name":"burst:s"}]}]'
+  route "$wf" push-merged-pr   "$POOL"   none    EVENT=push PR_LABELS=null DISPATCH_TOKEN=t STUB_PULLS='[{"number":7,"labels":[{"name":"burst:s"}]}]'
   route "$wf" push-unlabelled  "$VMLANE" none EVENT=push PR_LABELS=null DISPATCH_TOKEN=t STUB_PULLS='[{"number":7,"labels":[]}]'
   route "$wf" push-api-fails   "$VMLANE" none EVENT=push PR_LABELS=null DISPATCH_TOKEN=t STUB_API_FAIL=1
   route "$wf" batch-unchanged  "$BURST"  none MODE=batch
-  route "$wf" label-beats-batch "$POOL"  auto MODE=batch PR_LABELS='["burst"]' DISPATCH_TOKEN=t
+  route "$wf" label-beats-batch "$POOL"  none MODE=batch PR_LABELS='["burst"]' DISPATCH_TOKEN=t
   route "$wf" batch-expiry-live "$BURST" none MODE="batch@$(( $(date +%s) + 3600 ))"
   route "$wf" batch-expired     "$VMLANE" none MODE="batch@$(( $(date +%s) - 60 ))"
   route "$wf" batch-bad-expiry  "$VMLANE" none MODE="batch@soon"

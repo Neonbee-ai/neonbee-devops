@@ -577,6 +577,9 @@ def untrusted_violations(classes, label, fallback_labels=()):
         bad += [c['name'] for c in carrying]
     if label in fallback_labels:
         bad += [c['name'] for c in carrying]
+    # small-VM variants (size_variants) inherit the labels but take their own slots/sa from the 'small' block: the
+    # variant must be as isolated as its base. Reported under the base name (the class the controller refuses).
+    bad += [v['size_of'] for v in size_variants(carrying) if packed(v) or v.get('sa')]
     return sorted(set(bad))
 
 
