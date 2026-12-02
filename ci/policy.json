@@ -143,8 +143,6 @@
     "app_id_env": "GH_APP_ID",
     "dedupe_s": 3600
   },
-  "gate_hosts": [],
-  "gate_hosts_comment": "Merge-gate hosts for scripts/nb-batch.sh. Empty = the PR checks are the gate (never a Mac Mini).",
   "forbidden_labels": ["macmini", "macOS", "contabo", "ubuntu-latest"],
   "drift": {
     "_doc": "nbci_drift.py (nbci-drift.timer) compares the live controller with git and this file. Auto-revert only code (nbci-update) and nbci* unit files; everything else alerts. Env files and instance metadata may carry only the keys bootstrap.sh itself writes/reads (parsed from it) plus metadata_allow: any other key (above all a copy of a policy knob) is drift. Names only, never values, in logs and alerts.",

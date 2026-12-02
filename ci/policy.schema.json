@@ -4,7 +4,7 @@
   "description": "Every key is closed (additionalProperties false): a new knob is a schema change reviewed with the policy. No warm pool, no night train.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "owner", "vm", "routing", "budget", "guard", "poll", "aqa", "roles", "timeouts_min", "retries", "deploy", "gate", "gate_hosts", "forbidden_labels", "drift"],
+  "required": ["version", "owner", "vm", "routing", "budget", "guard", "poll", "aqa", "roles", "timeouts_min", "retries", "deploy", "gate", "forbidden_labels", "drift"],
   "properties": {
     "_doc": { "type": "string" },
     "version": { "const": 1 },
@@ -156,8 +156,6 @@
         "dedupe_s": { "type": "integer", "minimum": 0 }
       }
     },
-    "gate_hosts": { "type": "array", "items": { "type": "string" } },
-    "gate_hosts_comment": { "type": "string" },
     "forbidden_labels": { "type": "array", "items": { "type": "string" } },
     "drift": {
       "type": "object",

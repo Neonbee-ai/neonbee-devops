@@ -567,6 +567,19 @@ class RunnerBoot(unittest.TestCase):
         src, items = L.boot_plan('image', 'fam-link', self.PROV, 'J')
         self.assertEqual((src, items), ('fam-link', [{'key': 'jit', 'value': 'J'}]))
 
+    def test_given_image_mode_and_family_resolved_then_effective_boot_is_image(self):
+        self.assertEqual(L.effective_boot('image', 'projects/p/global/images/nb-ci-runner-1'), 'image')
+
+    def test_given_image_mode_and_family_missing_then_it_falls_back_to_startup_on_stock_ubuntu(self):
+        self.assertEqual(L.effective_boot('image', L.STOCK_IMAGE), 'startup')
+        self.assertEqual(L.effective_boot('image', None), 'startup')
+        src, items = L.boot_plan(L.effective_boot('image', L.STOCK_IMAGE), L.STOCK_IMAGE, self.PROV, 'J')
+        self.assertEqual(src, L.STOCK_IMAGE)
+        self.assertIn('startup-script', {i['key'] for i in items})
+
+    def test_given_startup_mode_then_effective_boot_stays_startup(self):
+        self.assertEqual(L.effective_boot('startup', 'projects/p/global/images/nb-ci-runner-1'), 'startup')
+
     def test_given_startup_mode_then_stock_ubuntu_boots_with_provision_as_startup_script(self):
         src, items = L.boot_plan('startup', 'fam-link', self.PROV, 'J')
         self.assertEqual(src, 'projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64')
