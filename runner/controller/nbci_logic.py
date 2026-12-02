@@ -350,6 +350,12 @@ def release_blocking(item, now, stale_s=7200):
 STOCK_IMAGE = 'projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64'
 
 
+def effective_boot(mode, image_link):
+    """'image' only when the family image resolved (image_link is not the stock Ubuntu image); otherwise 'startup',
+    so a missing/not-yet-baked nb-ci-runner family boots stock Ubuntu + provision.sh instead of failing."""
+    return 'image' if mode == 'image' and image_link and image_link != STOCK_IMAGE else 'startup'
+
+
 def boot_plan(mode, family_link, provision_sh, jit, slots=None, slots_sh=''):
     """How a job VM boots. 'image': the prebuilt nb-ci-runner family, metadata = the JIT config only.
     'startup': stock ubuntu-2404 (no custom image) that runs runner/image/provision.sh as its

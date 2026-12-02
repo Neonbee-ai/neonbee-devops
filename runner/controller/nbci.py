@@ -299,10 +299,21 @@ def free_vcpu(gcp):
                       cap - int(g['usage'])))
 
 
+BOOT_FALLBACK = False    # set by image_link when vm.boot=image but the family is missing
+
+
 def image_link(gcp):
     if RUNNER_BOOT == 'startup':
         return L.STOCK_IMAGE
-    return gcp.compute('/global/images/family/' + IMAGE_FAMILY)['selfLink']
+    global BOOT_FALLBACK
+    try:
+        link = gcp.compute('/global/images/family/' + IMAGE_FAMILY)['selfLink']
+        BOOT_FALLBACK = False
+        return link
+    except Exception as e:      # family not baked yet (or unreadable): stock Ubuntu + provision.sh, longer boot grace
+        BOOT_FALLBACK = True
+        log('image family %s unavailable (%s): booting stock + provision.sh' % (IMAGE_FAMILY, str(e)[:120]))
+        return L.STOCK_IMAGE
 
 
 def gen_jit(gh, name, c):
@@ -335,9 +346,10 @@ def create_vm(gh, gcp, c, failures, image, issued=None):
              'automaticRestart': False, 'onHostMaintenance': 'TERMINATE' if c['spot'] else 'MIGRATE'}   # e2 standard (deploy) VMs cannot use TERMINATE
     if c['spot']:
         sched['provisioningModel'] = 'SPOT'
-    prov = open(os.path.join(HERE, '..', 'image', 'provision.sh')).read() if RUNNER_BOOT == 'startup' or slots else ''
+    boot = L.effective_boot(RUNNER_BOOT, image)
+    prov = open(os.path.join(HERE, '..', 'image', 'provision.sh')).read() if boot == 'startup' or slots else ''
     slots_sh = open(os.path.join(HERE, '..', 'image', 'slots.sh')).read() if slots else ''
-    src, items = L.boot_plan(RUNNER_BOOT, image, prov, jit and jit['encoded_jit_config'], slots, slots_sh)
+    src, items = L.boot_plan(boot, image, prov, jit and jit['encoded_jit_config'], slots, slots_sh)
     for z in ZONES:
         body = {'name': name, 'machineType': 'zones/%s/machineTypes/%s' % (z, c['machine']),
                 'labels': {STEM: '1', 'nb-class': c['name'], 'nb-slots': str(n_slots)}, 'scheduling': sched,
@@ -1042,7 +1054,7 @@ def tick(gh, gcp, st, mode='scale'):
             rdesc = '%d/%d busy' % (sum(1 for x in r if x.get('busy')), v['slots']) + (' warm' if v['name'] in keep else '')
         else:
             r = rby.get(v['name'])
-            why = L.vm_verdict(v, r, v['name'] in done, now, L.NO_JOB_STARTUP_S if RUNNER_BOOT == 'startup' else L.NO_JOB_S,
+            why = L.vm_verdict(v, r, v['name'] in done, now, L.NO_JOB_STARTUP_S if RUNNER_BOOT == 'startup' or BOOT_FALLBACK else L.NO_JOB_S,
                                MAX_RUN_S + 900, AQA_MAX_S) if mode != 'drain' else 'drain'
             rdesc = r and ('busy' if r['busy'] else r['status'])
             if mode == 'scale': L.acc_busy(vs, bool(r and r.get('busy')), dt_h * 3600)
@@ -1084,7 +1096,7 @@ def tick(gh, gcp, st, mode='scale'):
         return
     # demand -> VMs (one per job), priority + quota + spend cap
     single = [v for v in live if v.get('slots', 1) <= 1]
-    pending = L.pending_by_class(single, rby, now, L.NO_JOB_STARTUP_S if RUNNER_BOOT == 'startup' else L.NO_JOB_S)
+    pending = L.pending_by_class(single, rby, now, L.NO_JOB_STARTUP_S if RUNNER_BOOT == 'startup' or BOOT_FALLBACK else L.NO_JOB_S)
     for v in live:
         if v.get('slots', 1) > 1:
             c_v = dict(byname.get(v['cls'], byname[DEFAULT_CLS]), slots=v['slots'])

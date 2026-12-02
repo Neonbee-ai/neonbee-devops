@@ -33,8 +33,3 @@ runner/controller/nbci_logic.py:knob-literal: def release_blocking(item, now, st
 runner/controller/nbci_logic.py:knob-literal: def trips_exceeded(trips, now, max_trips=3, window_s=1800):
 runner/controller/nbci_update.py:knob-literal: def sh(*a, env=None, timeout=900):
 runner/controller/ops-nbci-dns.yml:knob-literal: BODY=$(jq -nc --arg n "$REC" --arg c "$IP" '{type:"A",name:$n,content:$c,ttl:60,proxied:false,comment:"nbci controller (GCE ephemeral IP, set at boot)"}')
-scripts/burst/burst-up.sh:knob-literal: WAIT=${BURST_ONLINE_WAIT:-300}; MAX_RUN=${BURST_MAX_RUN_S:-10800}
-scripts/burst/size.sh:knob-literal: BURST_MAX_RUNNERS=20
-scripts/nb-batch.sh:knob-literal: IDLE_MIN=${NB_IDLE_MIN:-3}; FIRST_JOB_MIN=${NB_FIRST_JOB_MIN:-15}
-scripts/nb-batch.sh:knob-literal: LIFETIME_MIN=${NB_LIFETIME_MIN:-60}; DRAIN_MIN=${NB_DRAIN_MIN:-15}
-scripts/nb-batch.sh:knob-literal: eta=3+LEGS*leg; life=int(E('LIFE')); billed=min(eta+int(E('IDLE','3')),life)

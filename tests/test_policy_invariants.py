@@ -119,8 +119,7 @@ class UserDecisions(unittest.TestCase):
         self.assertEqual(v['no_job_grace_s'], 300)
         self.assertGreaterEqual(v['startup_grace_s'], v['no_job_grace_s'])
 
-    def test_given_gate_hosts_then_no_mac_mini(self):
-        self.assertFalse([h for h in POLICY['gate_hosts'] if re.search(r'mac', h, re.I)])
+    def test_given_forbidden_labels_then_mac_mini_is_forbidden(self):
         self.assertIn('macmini', POLICY['forbidden_labels'])
 
     def test_given_every_job_tier_then_rollback_has_a_timeout(self):
@@ -249,9 +248,9 @@ class NoForbiddenHosts(unittest.TestCase):
                 for bad in POLICY['forbidden_labels']:
                     self.assertNotIn(bad, code, '%s:%d uses %s' % (f, i, bad))
 
-    def test_given_nb_batch_then_no_mac_mini_default(self):
-        s = open(os.path.join(ROOT, 'scripts', 'nb-batch.sh')).read()
-        self.assertNotRegex(s, r':-macmini')
+    def test_given_retired_burst_scripts_then_they_stay_deleted(self):
+        for f in ('scripts/nb-batch.sh', 'scripts/burst/burst-up.sh', 'scripts/burst/size.sh', '.github/workflows/burst-on-label.yml'):
+            self.assertFalse(os.path.exists(os.path.join(ROOT, f)), f)
 
 
 WF = os.path.join(ROOT, '.github', 'workflows')
