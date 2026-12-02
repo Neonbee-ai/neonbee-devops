@@ -37,6 +37,7 @@ import nbci_aqa as A  # noqa: E402
 import nb_release  # noqa: E402
 import nb_pulse  # noqa: E402
 import nbci_deploy as D  # noqa: E402  Phase 5 central deploy dispatch
+import nbci_gate as GT  # noqa: E402  Phase 6 central PR gate dispatch
 from nbci_io import GCP, GitHub, job_log, log, meta, req, teams  # noqa: E402
 
 E = os.environ.get
@@ -97,7 +98,7 @@ METRICS_BUCKET = E('NBCI_METRICS_BUCKET', 'neonbee-aqa-0521938031')
 STUCK_JOB_S = L.STUCK_JOB_S
 MEM_SAMPLE_S = P.get('poll.mem_sample_s', POL)
 METRICS = L.MetricsBuffer(lambda p, b: None)   # main() wires the GCS uploader
-EVENTS = {'jobs': {}, 'done_runners': set(), 'dirty_repos': set(), 'last_event': 0, 'waits': [], 'pushes': [], 'failed': [], 'aqa': [], 'redruns': []}
+EVENTS = {'jobs': {}, 'done_runners': set(), 'dirty_repos': set(), 'last_event': 0, 'waits': [], 'pushes': [], 'prs': [], 'failed': [], 'aqa': [], 'redruns': []}
 
 
 ts = L.ts   # offset-aware (GCE timestamps are -08:00)
@@ -164,6 +165,8 @@ def on_event(kind, ev):
                                                                      'url': j.get('html_url', '')}])[-200:]
         elif kind in ('pull_request', 'check_suite', 'workflow_run', 'check_run'):
             EVENTS['dirty_repos'].add(repo)
+            if kind == 'pull_request':
+                EVENTS['prs'] = (EVENTS['prs'] + [dict(ev, _repo=repo)])[-200:]
             wr = ev.get('workflow_run') or {}
             if kind == 'workflow_run' and ev.get('action') == 'completed' and wr.get('conclusion') == 'success' \
                     and time.time() - ts(wr.get('updated_at') or wr.get('created_at') or '1970-01-01T00:00:00Z') < 7200:
@@ -946,6 +949,7 @@ def tick(gh, gcp, st, mode='scale'):
         jobs = list(EVENTS['jobs'].values()); done = set(EVENTS['done_runners'])
         waits, EVENTS['waits'] = EVENTS['waits'], []
         pushes, EVENTS['pushes'] = EVENTS['pushes'], []
+        prs, EVENTS['prs'] = EVENTS['prs'], []
         dirty, EVENTS['dirty_repos'] = set(EVENTS['dirty_repos']), set()
         failed, EVENTS['failed'] = EVENTS['failed'], []
         passed, EVENTS['passed'] = EVENTS.get('passed', []), []
@@ -1219,6 +1223,10 @@ def tick(gh, gcp, st, mode='scale'):
             D.handle_pushes(gh, pushes, P.POLICY, st.setdefault('deploy_seen', {}), now, DRY, log)
         except Exception as e:      # central deploy must never stall the controller cycle
             log('central deploy hook failed', e)
+        try:                        # Phase 6: pilot repos' PR events -> central gate.yml at the canary ref
+            GT.handle_prs(gh, prs, P.POLICY, st.setdefault('gate_seen', {}), now, DRY, log)
+        except Exception as e:      # the central gate must never stall the controller cycle
+            log('central gate hook failed', e)
     train = set(x.strip() for x in E('TRAIN_REPOS', '').split(',') if x.strip())
     for p in pushes:
         if not train or (train != {'*'} and p['_repo'] not in train):

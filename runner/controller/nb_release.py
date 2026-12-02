@@ -15,6 +15,8 @@ task -> 'released'.
 import os, time
 import nbci_logic as L
 import nb_pulse as P
+import nbci_gate as G
+import nbci_policy
 from nbci_io import job_log
 
 E = os.environ.get
@@ -130,6 +132,7 @@ class Release:
             grp_ok = L.group_of(repo, self.m) <= open_grp
         pr['_pulse_ok'] = self.refs(repo, pr)[1]
         act = L.train_action(pr, behind, verdict, grp_ok)
+        act = G.train_guard(act, repo, runs, sha, nbci_policy.POLICY)     # gated repos: no merge without nb-gate success on this sha
         fails = []
         if act.startswith('eject:a check failed'):
             fails = self.failing(repo, runs)
