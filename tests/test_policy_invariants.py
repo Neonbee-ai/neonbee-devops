@@ -113,6 +113,22 @@ class UserDecisions(unittest.TestCase):
                 std = c.get('spot') is False
                 self.assertEqual(std, c['name'] in POLICY['vm']['standard_classes'], (f, c['name']))
 
+    def test_given_standard_class_with_a_small_variant_then_the_variant_is_a_standard_class_too(self):
+        # drift reads the nb-class label of the VM, which for a small VM is '<class>-s' (Pulse: false 'not Spot' on legacy-prod-s)
+        std = set(POLICY['vm']['standard_classes'])
+        for f in ('runner-labels.json', 'runner-labels-moonhive.json'):
+            for c in json.load(open(os.path.join(ROOT, 'ci', f)))['classes']:
+                if c.get('small') and c.get('spot') is False:
+                    self.assertIn(c['name'] + '-s', std, (f, c['name']))
+                if c.get('small') and c.get('spot') is not False:
+                    self.assertNotIn(c['name'] + '-s', std, (f, c['name']))
+
+    def test_given_the_dead_burst_dispatch_then_no_file_or_route_step_refers_to_it(self):
+        for f in ('scripts/burst/vm-startup.sh', '.github/workflows/burst-bundle.yml', '.github/workflows/burst-on-label.yml'):
+            self.assertFalse(os.path.exists(os.path.join(ROOT, f)), f)
+        self.assertNotIn('burst-on-label', open(os.path.join(ROOT, '.github/actions/nb-route/action.yml')).read())
+        self.assertNotIn('/dispatches', open(os.path.join(ROOT, '.github/actions/nb-route/action.yml')).read())
+
     def test_given_startup_grace_then_it_is_documented_and_never_below_the_no_job_target(self):
         v = POLICY['vm']
         self.assertIn('startup_grace_s_comment', v)

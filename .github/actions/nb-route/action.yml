@@ -11,7 +11,7 @@ inputs:
   ci_mode:        { description: 'vars.NB_CI_MODE', required: false, default: '' }
   burst:          { description: 'vars.NB_BURST', required: false, default: '' }
   token:          { description: 'github.token', required: true }
-  dispatch_token: { description: 'secrets.NB_BURST_DISPATCH_TOKEN', required: false, default: '' }
+  dispatch_token: { description: 'deprecated and unused (burst dispatch removed)', required: false, default: '' }
   reuse:          { description: 'none | pr | gate', required: false, default: 'none' }
   reuse_when:     { description: "'true' when the caller's reuse condition holds", required: false, default: 'false' }
   kind:           { description: 'frontend | backend (prior-pass job set)', required: false, default: 'frontend' }
@@ -45,7 +45,7 @@ runs:
         lane='["self-hosted","runner-vm"]'; why="NB_BURST=${MODE:-off}"
         # PR label burst / burst:s|m|l|xl (on this PR, or on the PR merged by this push) -> nb-pool: Contabo
         # runner-vm and GCP burst runners both carry it, so each job takes the first free runner and never
-        # waits on the VM (Contabo is the fallback). Also asks neonbee-devops burst-on-label.yml for the VM.
+        # waits on the VM (Contabo is the fallback).
         re='^burst(:(s|m|l|xl))?$'; bsrc="PR label"
         blabel=$(jq -r --arg re "$re" 'if type == "array" then ([.[] | strings | select(test($re))][0] // empty) else empty end' <<<"${PR_LABELS:-null}" 2>/dev/null) || blabel=
         if [ -z "$blabel" ] && [ "$EVENT" = push ]; then
@@ -55,13 +55,6 @@ runs:
           blabel=${bsrc%% *}
         fi
         if [ -n "$blabel" ]; then lane='["self-hosted","nb-pool"]'; why="burst label $blabel ($bsrc) - first free Contabo or GCP burst runner"
-          size=${blabel#burst}; size=${size#:}; size=${size:-auto}
-          if [ -n "$DISPATCH_TOKEN" ] && curl -fsS -m 10 -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H "Accept: application/vnd.github+json" \
-              "$GITHUB_API_URL/repos/Neonbee-ai/neonbee-devops/actions/workflows/burst-on-label.yml/dispatches" \
-              -d "$(jq -cn --arg s "$GITHUB_REPOSITORY $blabel" --arg z "$size" --arg r "$GITHUB_REPOSITORY" --arg h "$SHA" \
-                '{ref: "main", inputs: {source: $s, size: $z, repo: $r, sha: $h}}')" >/dev/null 2>&1; then
-            why="$why; burst VM requested (size $size)"
-          fi
         elif [ "${MODE:-off}" = batch ] && [ "$ATTEMPT" = 1 ]; then lane='["self-hosted","lane-burst"]'; why="NB_BURST=batch - first run on burst"
         elif [ "${MODE:-off}" = batch ]; then lane='["self-hosted","nb-pool"]'; why="NB_BURST=batch - re-run $ATTEMPT on first free Contabo or burst runner"
         elif [ "$ATTEMPT" != 1 ]; then why="re-run attempt $ATTEMPT"

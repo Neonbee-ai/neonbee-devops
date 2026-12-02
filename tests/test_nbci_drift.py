@@ -218,6 +218,12 @@ class VmDrift(unittest.TestCase):
         st, cmds, _ = go(f)
         self.assertEqual(ids(st), {'vm:nbci-1:nonspot'}); self.assertEqual(cmds, [])
 
+    def test_given_small_variants_of_the_standard_classes_then_they_are_not_reported_as_non_spot(self):
+        f = Fake(); f.insts = [vmx('nbci-1', cls='legacy-prod-s', spot=False), vmx('nbci-2', cls='deploy-s', spot=False),
+                               vmx('nbci-3', cls='legacy-s', spot=False)]
+        f.busy = {'nbci-1', 'nbci-2', 'nbci-3'}
+        self.assertEqual(ids(go(f)[0]), {'vm:nbci-3:nonspot'})
+
     def test_given_vm_past_max_life_plus_backstop_then_reported(self):
         f = Fake(); f.busy = {'nbci-1'}
         f.insts = [vmx('nbci-1', age=VM['max_run_s']['job_vm'] + VM['backstop_s'] + 5)]

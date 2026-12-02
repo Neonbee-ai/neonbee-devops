@@ -302,16 +302,20 @@ def free_vcpu(gcp):
 BOOT_FALLBACK = False    # set by image_link when vm.boot=image but the family is missing
 
 
-def image_link(gcp):
+def image_link(gcp, st=None):
+    """Boot image link. The fallback flag is mirrored into state `st` (saved each tick, restored by load_state) so a
+    controller restart keeps the longer startup grace for VMs that booted on the stock image."""
     if RUNNER_BOOT == 'startup':
         return L.STOCK_IMAGE
     global BOOT_FALLBACK
     try:
         link = gcp.compute('/global/images/family/' + IMAGE_FAMILY)['selfLink']
         BOOT_FALLBACK = False
+        if st is not None: st['boot_fallback'] = False
         return link
     except Exception as e:      # family not baked yet (or unreadable): stock Ubuntu + provision.sh, longer boot grace
         BOOT_FALLBACK = True
+        if st is not None: st['boot_fallback'] = True
         log('image family %s unavailable (%s): booting stock + provision.sh' % (IMAGE_FAMILY, str(e)[:120]))
         return L.STOCK_IMAGE
 
@@ -529,8 +533,10 @@ def load_state():
     try: st = json.load(open(STATE_FILE))
     except Exception: st = {}
     for k, v in (('fallback', False), ('fallback_count', 0), ('spend', {}), ('alerted', {}), ('last', {}),
-                 ('release', {}), ('day', {}), ('seen_vm', {})):
+                 ('release', {}), ('day', {}), ('seen_vm', {}), ('boot_fallback', False)):
         st.setdefault(k, v)
+    global BOOT_FALLBACK
+    BOOT_FALLBACK = bool(st.get('boot_fallback', False))     # persisted by image_link: a restart keeps the longer grace
     return st
 
 
@@ -1136,7 +1142,7 @@ def tick(gh, gcp, st, mode='scale'):
         try:
             insts = all_instances(gcp)
             cap = L.capacity(quota(gcp), aqa_usage(insts), cfg['quota'].get('reserve_aqa'))
-            image = image_link(gcp) if any(not L.packed(c) for c in want) else L.STOCK_IMAGE
+            image = image_link(gcp, st) if any(not L.packed(c) for c in want) else L.STOCK_IMAGE
         except Exception as e:
             cap, image = {'vcpu': 0, 'ips': 0, 'instances': 0, 'ssd_gb': 0}, None; failures.append(('-', L.classify_gce_error(str(e))))
         room = cap['vcpu']
