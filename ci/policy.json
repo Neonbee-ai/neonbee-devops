@@ -16,9 +16,10 @@
     "image_max_age_d": 7,
     "backstop_s": 900,
     "job_max_s": 5400,
+    "settle_s": 60,
     "max_run_s": {
       "job_vm": 5400,
-      "packed_vm": 7200,
+      "packed_vm": 14400,
       "aqa_vm": 3600,
       "builder": 3600
     }
@@ -29,12 +30,9 @@
     "stuck_job_s": 1200
   },
   "budget": {
-    "_doc": "One daily budget. sub_budgets: a role with its own process and ledger (org-scaler = Moonhive-Pvt-Ltd org) gets a named share of it.",
+    "_doc": "ONE daily budget for the whole platform (user decision 2026-12-02): every controller process (main + org-scaler) adds its spend to the same shared ledger (runner/controller/nbci_ledger.py) and gates on the total. No role has its own share.",
     "daily_usd": 4,
-    "daily_vm_min": 3000,
-    "sub_budgets": {
-      "org-scaler": { "daily_usd": 2, "daily_vm_min": 1200 }
-    }
+    "daily_vm_min": 3000
   },
   "guard": {
     "max_vms": 8,

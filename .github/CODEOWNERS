@@ -1,0 +1,10 @@
+# Every CI/CD lifecycle, time and cost value lives in ci/policy.json; changing policy, workflows, actions or the
+# controller needs the owner. Branch protection is unavailable on this plan, so the enforcement point is the nb-ci merge
+# gate (Phase 6), which refuses a PR touching these paths without the owner's approval.
+/ci/policy.json            @praveen-vr-moonhive
+/ci/policy.schema.json     @praveen-vr-moonhive
+/ci/policy-lint-baseline.txt @praveen-vr-moonhive
+/.github/workflows/        @praveen-vr-moonhive
+/.github/actions/          @praveen-vr-moonhive
+/runner/controller/        @praveen-vr-moonhive
+/.github/CODEOWNERS        @praveen-vr-moonhive

@@ -21,6 +21,7 @@ BACKSTOP_S = P.get('vm.backstop_s')               # controller deletes a VM this
 MAX_RUN_S = P.get('vm.max_run_s.job_vm')          # single-job VM: GCE maxRunDuration
 PACKED_MAX_RUN_S = P.get('vm.max_run_s.packed_vm')  # packed VM: GCE maxRunDuration (hard life)
 MAX_VM_S = PACKED_MAX_RUN_S - BACKSTOP_S          # packed VM soft life: the controller deletes it here, busy or not
+SETTLE_S = P.get('vm.settle_s')                  # a refilled slot's JIT config younger than this is never scrubbed
 JOB_MAX_S = P.get('vm.job_max_s')                 # no slot takes a job after MAX_VM_S - JOB_MAX_S, so a started job finishes
 AQA_MAX_RUN_S = P.get('vm.max_run_s.aqa_vm')      # AQA VM: GCE maxRunDuration
 AQA_MAX_S = AQA_MAX_RUN_S + BACKSTOP_S            # reaper for an aqa-* VM GCE did not delete
@@ -733,7 +734,7 @@ def pool_verdict(vm, c, rs, last_busy, now, idle_s=IDLE_S, grace_s=NO_JOB_STARTU
     return 'idle %ds' % (now - last_busy) if now - last_busy >= idle_s else None
 
 
-def slot_actions(vm, c, runners, done, issued, now, max_s, job_max_s, settle_s=60, grace_s=NO_JOB_STARTUP_S):
+def slot_actions(vm, c, runners, done, issued, now, max_s, job_max_s, settle_s=SETTLE_S, grace_s=NO_JOB_STARTUP_S):
     """Per packed VM: (slots to refill with a fresh JIT config, slots whose JIT config can be scrubbed).
     A slot needs a new config once its one-job runner finished (done event) or is gone from GitHub (ephemeral
     runners deregister after their job), or never came online within the boot grace, and only while refill is

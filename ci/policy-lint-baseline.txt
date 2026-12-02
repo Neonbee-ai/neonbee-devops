@@ -1,0 +1,40 @@
+# policy-lint ratchet: pre-existing knob literals. Only ever delete lines.
+.github/workflows/neonbee-deploy-backend.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: '30000'
+.github/workflows/neonbee-deploy-backend.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: '2000'
+.github/workflows/neonbee-deploy-nextjs.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: '30000'
+.github/workflows/neonbee-deploy-nextjs.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: '2000'
+.github/workflows/neonbee-deploy-preview.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: '30000'
+.github/workflows/neonbee-deploy-preview.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: '2000'
+.github/workflows/neonbee-deploy-preview.yml:knob-literal: ssh -o BatchMode=yes -o ConnectTimeout=20 "root@$HOST" true || {
+.github/workflows/neonbee-deploy-prod.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: '30000'
+.github/workflows/neonbee-deploy-prod.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: '2000'
+.github/workflows/neonbee-deploy-prod.yml:knob-literal: ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes root@"$IP" "curl -sf -m 20 http://127.0.0.1:$PORT$P" > /tmp/swagger.json 2>/dev/null && br
+.github/workflows/neonbee-deploy-vite-mfe.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: '30000'
+.github/workflows/neonbee-deploy-vite-mfe.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: '2000'
+.github/workflows/neonbee-pr-gate.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: '30000'
+.github/workflows/neonbee-pr-gate.yml:knob-literal: NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: '2000'
+.github/workflows/nightly-db-backup.yml:knob-literal: export PGSSLMODE=require PGCONNECT_TIMEOUT=30
+runner/alert-relay/deploy.sh:knob-literal: B=nbci-alerts-${P##*-}; BUDGET_INR=${BUDGET_INR:-6000}; HERE=$(cd "$(dirname "$0")" && pwd)
+runner/controller/bootstrap.sh:knob-literal: TimeoutStartSec=1500
+runner/controller/bootstrap.sh:knob-literal: TimeoutStartSec=280
+runner/controller/bootstrap.sh:knob-literal: TimeoutStartSec=840
+runner/controller/churn-guard.sh:knob-literal: SEEN_FILE=${SEEN_FILE:?}; MAX_VMS=${MAX_VMS:-1}
+runner/controller/nb_pulse.py:knob-literal: def drain(self, budget=15):
+runner/controller/nbci_aqa.py:knob-literal: def recent_deploy_events(runs, now, window_s=7200):
+runner/controller/nbci_io.py:knob-literal: def _authed(self, url, method='GET', body=None, headers=None, timeout=30, raw=False):
+runner/controller/nbci_io.py:knob-literal: def req(url, method='GET', body=None, headers=None, raw=False, timeout=30):
+runner/controller/nbci_io.py:knob-literal: def storage_bytes(self, bucket, name, timeout=60):
+runner/controller/nbci_io.py:knob-literal: def wait_op(self, op, zone=None, timeout=300):
+runner/controller/nbci_logic.py:knob-literal: def aqa_outcome(result, gone_s, grace_s=900):
+runner/controller/nbci_logic.py:knob-literal: def health_ok(heartbeat, started, now, healthz_code, active, max_age_s=180):
+runner/controller/nbci_logic.py:knob-literal: def image_build_due(age_d, max_age_d, last_try, now, retry_s=20 * 3600):
+runner/controller/nbci_logic.py:knob-literal: def redeliver_ids(deliveries, now, seen, max_age_s=86400):
+runner/controller/nbci_logic.py:knob-literal: def release_blocking(item, now, stale_s=7200):
+runner/controller/nbci_logic.py:knob-literal: def trips_exceeded(trips, now, max_trips=3, window_s=1800):
+runner/controller/nbci_update.py:knob-literal: def sh(*a, env=None, timeout=900):
+runner/controller/ops-nbci-dns.yml:knob-literal: BODY=$(jq -nc --arg n "$REC" --arg c "$IP" '{type:"A",name:$n,content:$c,ttl:60,proxied:false,comment:"nbci controller (GCE ephemeral IP, set at boot)"}')
+scripts/burst/burst-up.sh:knob-literal: WAIT=${BURST_ONLINE_WAIT:-300}; MAX_RUN=${BURST_MAX_RUN_S:-10800}
+scripts/burst/size.sh:knob-literal: BURST_MAX_RUNNERS=20
+scripts/nb-batch.sh:knob-literal: IDLE_MIN=${NB_IDLE_MIN:-3}; FIRST_JOB_MIN=${NB_FIRST_JOB_MIN:-15}
+scripts/nb-batch.sh:knob-literal: LIFETIME_MIN=${NB_LIFETIME_MIN:-60}; DRAIN_MIN=${NB_DRAIN_MIN:-15}
+scripts/nb-batch.sh:knob-literal: eta=3+LEGS*leg; life=int(E('LIFE')); billed=min(eta+int(E('IDLE','3')),life)

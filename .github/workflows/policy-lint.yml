@@ -1,0 +1,27 @@
+name: policy-lint
+
+# ci/policy.json is the only place a CI/CD lifecycle, time or cost knob may live (docs: ci/policy_lint.py).
+# Fails on a hard-coded knob outside it and on any forbidden runs-on / GATE_HOSTS macmini default.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: policy-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: [self-hosted, runner-vm]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4.3.1
+      - name: Scan for knobs outside ci/policy.json
+        run: python3 ci/policy_lint.py
+      - name: Lint and policy invariant tests
+        run: python3 -m unittest tests.test_policy_lint tests.test_policy_invariants -q
