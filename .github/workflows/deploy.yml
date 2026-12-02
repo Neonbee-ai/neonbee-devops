@@ -281,10 +281,14 @@ jobs:
       - name: SSH agent
         env:
           SSH_KEY: ${{ secrets.CONTABO_SSH_KEY }}
+          SSH_KEY_DO: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
         run: |
+          # same key set as the old reusable workflows (neonbee-deploy-backend / -vite-mfe): the VM
+          # accepts one of CONTABO_SSH_KEY / DIGITALOCEAN_SSH_KEY, so load both (the second is optional)
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           eval "$(ssh-agent -s)"
           printf '%s\n' "$SSH_KEY" | ssh-add -
+          [ -z "$SSH_KEY_DO" ] || printf '%s\n' "$SSH_KEY_DO" | ssh-add - 2>/dev/null || true
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
 

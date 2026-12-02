@@ -371,3 +371,29 @@ class OldWorkflowsUntouched(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestDeploySshMatchesOldWorkflows(unittest.TestCase):
+    """Dry-run failed with 'Permission denied (publickey)': the VM key was not loaded. The old reusable workflows load
+    CONTABO_SSH_KEY and DIGITALOCEAN_SSH_KEY into the agent, so central-deploy must too (secrets via env:, never in run:)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import os, yaml
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        wf = os.path.join(root, '.github', 'workflows')
+        cls.new = yaml.safe_load(open(os.path.join(wf, 'deploy.yml')))
+        cls.old = open(os.path.join(wf, 'neonbee-deploy-backend.yml')).read()
+        steps = cls.new['jobs']['deploy']['steps']
+        cls.ssh = next(s for s in steps if s.get('name') == 'SSH agent')
+
+    def test_given_old_workflow_when_ssh_keys_then_both_secrets_loaded(self):
+        self.assertIn('secrets.CONTABO_SSH_KEY', self.old)
+        self.assertIn('secrets.DIGITALOCEAN_SSH_KEY', self.old)
+        env = ' '.join(str(v) for v in self.ssh['env'].values())
+        self.assertIn('secrets.CONTABO_SSH_KEY', env)
+        self.assertIn('secrets.DIGITALOCEAN_SSH_KEY', env)
+
+    def test_given_ssh_step_when_run_then_no_secret_expression_in_run(self):
+        self.assertNotIn('secrets.', self.ssh['run'])
+        self.assertEqual(self.ssh['run'].count('ssh-add'), 2)
