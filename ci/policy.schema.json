@@ -4,7 +4,7 @@
   "description": "Every key is closed (additionalProperties false): a new knob is a schema change reviewed with the policy. No warm pool, no night train.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "owner", "vm", "routing", "budget", "guard", "poll", "aqa", "roles", "timeouts_min", "retries", "gate_hosts", "forbidden_labels"],
+  "required": ["version", "owner", "vm", "routing", "budget", "guard", "poll", "aqa", "roles", "timeouts_min", "retries", "gate_hosts", "forbidden_labels", "drift"],
   "properties": {
     "_doc": { "type": "string" },
     "version": { "const": 1 },
@@ -124,6 +124,108 @@
     },
     "gate_hosts": { "type": "array", "items": { "type": "string" } },
     "gate_hosts_comment": { "type": "string" },
-    "forbidden_labels": { "type": "array", "items": { "type": "string" } }
+    "forbidden_labels": { "type": "array", "items": { "type": "string" } },
+    "drift": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interval_min",
+        "alert_dedupe_s",
+        "code_settle_s",
+        "state_file",
+        "src_dir",
+        "unit_dir",
+        "unit_prefix",
+        "controller",
+        "cron_allow",
+        "cron_d_allow",
+        "env_files",
+        "env_knob_names",
+        "metadata_allow",
+        "off_values"
+      ],
+      "properties": {
+        "_doc": {
+          "type": "string"
+        },
+        "interval_min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "alert_dedupe_s": {
+          "type": "integer",
+          "minimum": 60
+        },
+        "code_settle_s": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state_file": {
+          "type": "string"
+        },
+        "src_dir": {
+          "type": "string"
+        },
+        "unit_dir": {
+          "type": "string"
+        },
+        "unit_prefix": {
+          "type": "string"
+        },
+        "controller": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "zone"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            }
+          }
+        },
+        "cron_allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cron_d_allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env_knob_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "metadata_allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "off_values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
   }
 }

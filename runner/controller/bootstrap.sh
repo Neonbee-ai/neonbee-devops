@@ -122,6 +122,11 @@ Nice=-5
 WantedBy=multi-user.target
 U
 install -m 644 /opt/nbci/src/runner/controller/nbci-guard.service /etc/systemd/system/nbci-guard.service
+# Drift detector (Phase 4): nbci_drift.py compares these units, cron, env, metadata and VMs with git / ci/policy.json.
+install -m 644 /opt/nbci/src/runner/controller/nbci-drift.service /etc/systemd/system/nbci-drift.service
+install -m 644 /opt/nbci/src/runner/controller/nbci-drift.timer /etc/systemd/system/nbci-drift.timer
+DRIFT_MIN=$(cd /opt/nbci/src/runner/controller && python3 -c "import nbci_policy as P; print(int(P.get('drift')['interval_min']))" 2>/dev/null || echo 10)
+sed -i "s/@DRIFT_INTERVAL_MIN@/$DRIFT_MIN/g" /etc/systemd/system/nbci-drift.timer
 # Auto-update (Pulse 652ffcd8): every 10 min nbci_update.py moves the controller to the new sha of nbci-ref (a branch
 # name such as main; a pinned sha never moves), health-checks it and rolls back + alerts when it fails.
 cat > /etc/systemd/system/nbci-update.service <<'U'
@@ -280,7 +285,7 @@ $HOST, ${IP//./-}.sslip.io {
 C
 cat > /etc/cron.d/nbci <<'CRON'
 */5 * * * * root /opt/nbci/src/runner/controller/watchdog.sh
-17 4 * * * root /opt/nbci/src/runner/controller/bootstrap.sh >/var/log/nbci-update.log 2>&1
+17 4 * * * root flock -n /run/nbci-boot.lock /opt/nbci/src/runner/controller/bootstrap.sh >/var/log/nbci-update.log 2>&1
 CRON
 # No warm pool, ever (user 2026-12-01): every CI/AutoQA VM follows the 3-min idle delete. Remove any warm-floor
 # cron a previous bootstrap installed and pin the flag off; ci/runner-labels.json has no "warm" entry
@@ -288,7 +293,7 @@ CRON
 rm -f /etc/cron.d/nbci-warm
 mkdir -p /var/lib/nbci && echo off > /var/lib/nbci/warm
 systemctl daemon-reload
-systemctl enable --now caddy nbci nbci-guard nbci-update.timer
+systemctl enable --now caddy nbci nbci-guard nbci-update.timer nbci-drift.timer
 if grep -qE "^MT_TRAIN=develop$" /etc/merge-train.env; then systemctl enable --now merge-train.timer; else systemctl disable --now merge-train.timer 2>/dev/null || true; fi
 if grep -qE "^NT_MODE=(dry|live)$" /etc/night-train.env; then systemctl enable --now night-train.timer; else systemctl disable --now night-train.timer 2>/dev/null || true; fi
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 &&
@@ -324,3 +329,15 @@ done
 systemctl daemon-reload
 # applied live, no restart (a restart would kill a running job); Nice takes effect at the runner's next start
 for i in 1 2; do systemctl set-property --runtime "actions.runner.Neonbee-ai.nbci-ctl-$i.service" CPUWeight=20 IOWeight=20 MemoryHigh=280M 2>/dev/null || true; done
+# The controller SA needs roles/iam.serviceAccountUser on ITSELF to write its own instance metadata (nbci-set-ref.sh).
+# Idempotent and best-effort: the controller has no setIamPolicy right, so when the binding is missing this only prints
+# the one command the project owner runs once (also in RUNBOOK.md); it never changes IAM by itself on a failure.
+CTL_SA=$(md instance/service-accounts/default/email 2>/dev/null || true)
+if [ -n "$CTL_SA" ] && command -v gcloud >/dev/null 2>&1; then
+  if ! timeout 60 gcloud iam service-accounts get-iam-policy "$CTL_SA" --project "$P" --format=json 2>/dev/null |
+       jq -e --arg m "serviceAccount:$CTL_SA" '.bindings[]? | select(.role=="roles/iam.serviceAccountUser" and (.members|index($m)))' >/dev/null 2>&1; then
+    timeout 60 gcloud iam service-accounts add-iam-policy-binding "$CTL_SA" --project "$P" --member "serviceAccount:$CTL_SA" \
+      --role roles/iam.serviceAccountUser >/dev/null 2>&1 ||
+      echo "nbci: owner action needed once: gcloud iam service-accounts add-iam-policy-binding $CTL_SA --project $P --member serviceAccount:$CTL_SA --role roles/iam.serviceAccountUser"
+  fi
+fi
