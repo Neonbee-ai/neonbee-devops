@@ -1,9 +1,11 @@
 # =============================================================================
 # Neonbee - Phase 5 central deploy (canary)
 # =============================================================================
-# Dispatched by the nbci GitHub App controller (runner/controller/nbci_deploy.py) on a push to develop/main of a repo
-# listed in ci/policy.json deploy.central_pilot, at ref deploy.central_ref (the canary ref). Module repos carry NO CI
-# files for this path. Per-repo values (ports, nginx roots, env) live in policy.json deploy.services.
+# Triggered by the nbci GitHub App controller (runner/controller/nbci_deploy.py) with a repository_dispatch (event_type nb-deploy,
+# client_payload repo/branch/sha) on a push to develop/main of a repo listed in ci/policy.json deploy.central_pilot. The App
+# needs only contents:write for that. repository_dispatch runs this file from the DEFAULT branch (main), so the canary is the
+# policy pilot list, not a ref. workflow_dispatch stays for manual runs with the same inputs.
+# Module repos carry NO CI files for this path. Per-repo values (ports, nginx roots, env) live in policy.json deploy.services.
 #
 # Pipeline (fixed): fetch -> install -> unit tests || security (both pass or STOP) -> build -> artifact -> rsync dist -> VM.
 # Secrets never meet repo code: only route/fetch hold the app key (they run none), build/unit/security hold nothing, deploy holds the SSH key and runs none.
@@ -14,6 +16,8 @@
 name: central-deploy
 
 on:
+  repository_dispatch:
+    types: [nb-deploy]
   workflow_dispatch:
     inputs:
       repo:
@@ -33,13 +37,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: central-deploy-${{ inputs.repo }}-${{ inputs.branch }}
+  group: central-deploy-${{ (github.event.client_payload.repo || inputs.repo) }}-${{ (github.event.client_payload.branch || inputs.branch) }}
   cancel-in-progress: false
 
 env:
-  IN_REPO: ${{ inputs.repo }}
-  IN_BRANCH: ${{ inputs.branch }}
-  IN_SHA: ${{ inputs.sha }}
+  IN_REPO: ${{ (github.event.client_payload.repo || inputs.repo) }}
+  IN_BRANCH: ${{ (github.event.client_payload.branch || inputs.branch) }}
+  IN_SHA: ${{ (github.event.client_payload.sha || inputs.sha) }}
 
 jobs:
   route:
@@ -68,7 +72,7 @@ jobs:
           app-id: ${{ vars.NBCI_APP_ID }}
           private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ inputs.repo }}
+          repositories: ${{ env.IN_REPO }}
           permission-contents: read
       - id: tip
         name: Skip when a newer commit already landed (never deploy an older sha over a newer one)
@@ -100,12 +104,12 @@ jobs:
           app-id: ${{ vars.NBCI_APP_ID }}
           private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ inputs.repo }},so360-shell-fe
+          repositories: ${{ env.IN_REPO }},so360-shell-fe
           permission-contents: read
       - uses: actions/checkout@v4.3.1
         with:
-          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
-          ref: ${{ inputs.sha }}
+          repository: ${{ github.repository_owner }}/${{ env.IN_REPO }}
+          ref: ${{ env.IN_SHA }}
           token: ${{ steps.app.outputs.token }}
           persist-credentials: false
           fetch-depth: 0
@@ -282,7 +286,7 @@ jobs:
       - name: Node ABI must match the VM (live backend only; native modules ship prebuilt)
         if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
         env:
-          SERVER_IP: ${{ inputs.branch == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           r=$(node -p process.versions.modules)
@@ -292,7 +296,7 @@ jobs:
 
       - name: rsync the artifact (--dry-run unless mode is live)
         env:
-          SERVER_IP: ${{ inputs.branch == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
@@ -310,7 +314,7 @@ jobs:
       - name: Activate, verify new pid online, health-check, auto-restore on failure (live backend only)
         if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
         env:
-          SERVER_IP: ${{ inputs.branch == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
         run: |
           pm2n=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get pm2_name)
           port=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get port)

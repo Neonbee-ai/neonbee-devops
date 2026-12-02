@@ -97,7 +97,8 @@
         "max_live": { "type": "integer", "minimum": 0 },
         "requeue_backoff_min": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "maxItems": 5 },
         "run_expiry_s": { "type": "integer", "minimum": 3600 },
-        "fetch_timeout_s": { "type": "integer", "minimum": 5, "maximum": 120 }
+        "fetch_timeout_s": { "type": "integer", "minimum": 5, "maximum": 120 },
+        "gh_token": { "type": "object", "additionalProperties": false, "required": ["metadata_key", "permissions", "ttl_s"], "properties": { "metadata_key": { "type": "string" }, "permissions": { "type": "object" }, "ttl_s": { "type": "integer", "minimum": 60, "maximum": 3600 } } }
       }
     },
     "roles": {
@@ -125,11 +126,11 @@
     },
     "deploy": {
       "type": "object", "additionalProperties": false,
-      "required": ["mode", "central_ref", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "live_repos", "dedupe_s", "services"],
+      "required": ["mode", "event_type", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "live_repos", "dedupe_s", "services"],
       "properties": {
         "_doc": { "type": "string" },
         "mode": { "enum": ["dry-run", "live"] },
-        "central_ref": { "type": "string" },
+        "event_type": { "type": "string" },
         "central_workflow": { "type": "string" },
         "devops_repo": { "type": "string" },
         "central_branches": { "type": "array", "items": { "type": "string" } },
@@ -142,17 +143,21 @@
     },
     "gate": {
       "type": "object", "additionalProperties": false,
-      "required": ["central_ref", "central_workflow", "check_name", "actions", "base_branches", "central_pilot", "redispatch_after_s", "app_id_env", "untrusted_label", "dedupe_s"],
+      "required": ["event_type", "central_workflow", "check_name", "run_name_prefix", "run_branch", "actor_login", "comment_marker", "actions", "base_branches", "central_pilot", "redispatch_after_s", "pending_ttl_s", "untrusted_label", "dedupe_s"],
       "properties": {
         "_doc": { "type": "string" },
-        "central_ref": { "type": "string" },
+        "event_type": { "type": "string" },
         "central_workflow": { "type": "string" },
         "check_name": { "type": "string" },
+        "run_name_prefix": { "type": "string" },
+        "run_branch": { "type": "string" },
+        "actor_login": { "type": "string" },
+        "comment_marker": { "type": "string" },
+        "pending_ttl_s": { "type": "integer", "minimum": 1 },
         "actions": { "type": "array", "items": { "type": "string" } },
         "base_branches": { "type": "array", "items": { "type": "string" } },
         "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
         "redispatch_after_s": { "type": "integer", "minimum": 1 },
-        "app_id_env": { "type": "string" },
         "untrusted_label": { "type": "string" },
         "dedupe_s": { "type": "integer", "minimum": 0 }
       }

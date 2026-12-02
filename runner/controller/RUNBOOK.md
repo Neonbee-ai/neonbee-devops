@@ -126,6 +126,22 @@ Merges are `gh pr merge --merge --match-head-commit` as the nb-ci App (never --a
   Needs the controller SA to create objects under `metrics/` (it already creates `aqa/*.tgz` bundles in that bucket).
   Not written while `DRY_RUN=1`. Records buffered in memory are lost on a restart.
 
+## Central gate, deploy and AQA GitHub auth (works with the App's current permissions)
+
+The nb-ci App needs only `actions:read`, `checks:read`, `contents:write`, `pull_requests:write` (events check_suite, pull_request,
+push, workflow_job, workflow_run). **No owner step: nothing to change on the App, and no `aqa-GH_TOKEN` secret to create.**
+
+| Path | How it works |
+|---|---|
+| Trigger | The controller POSTs `repos/Neonbee-ai/neonbee-devops/dispatches` (`event_type` `nb-deploy` / `nb-gate`, `client_payload`). `deploy.yml` / `gate.yml` run **from main** (repository_dispatch always does), so a workflow change reaches the pilot only after it is merged to main. The canary is the pilot list `deploy.central_pilot` / `gate.central_pilot` in `ci/policy.json`. `workflow_dispatch` stays for manual runs. |
+| Gate verdict | No check run. `gate.yml` sets `run-name: nb-gate <repo>#<pr>@<sha>`; its conclusion is the verdict. The merge paths (release flow, train, promote) list `gate.yml` runs (`event=repository_dispatch`) and count only a run on `main`, started by `gate.actor_login`, with the exact name and sha; latest run wins; success = pass. Only writers of neonbee-devops can create such a run, so a PR author cannot spoof one. |
+| PR comment | The controller keeps ONE comment per PR (marker `gate.comment_marker`, authored by the App) with verdict and run link, updated in place. Informational only: merge decisions never read it. |
+| Lost dispatch | A gated PR without a run after `gate.redispatch_after_s` is dispatched once more, then alerted. Pending entries expire after `gate.pending_ttl_s`. |
+| AQA GitHub auth | Per AQA VM the controller mints an installation token limited to `[<repo under test>]` with `contents:read` and passes it in VM metadata `aqa-gh-token`; `vm-startup.sh` exports it as `GH_TOKEN` for `aqa/gh.mjs`. GitHub fixes its life at 1h, equal to the AQA VM hard life (`vm.max_run_s.aqa_vm` 3600), so no refresh. Never logged; not minted in DRY_RUN. Fallback when it cannot be minted: secret `aqa-GH_TOKEN` if present, else unauthenticated (regression checks become note-only). |
+
+Check `gate.actor_login` (`nb-ci[bot]`) against the `actor.login` of the first live gate run after the first merge to main; if it
+differs, fix the policy value (no code change). Rollback: the old per-repo workflows were never removed.
+
 ## Moving parts and their guards
 
 * Resilience: `Restart=always` (nbci, nbci-guard), watchdog cron (heartbeat), full queued-job poll on every start,

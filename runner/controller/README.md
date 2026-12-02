@@ -9,7 +9,7 @@ at job end / 5 min without a job; stopped VMs and orphan disks swept. route/noti
 | `nbci.py` | controller loop, webhook receiver, VM lifecycle, spend cap, fallback, heartbeat, daily report |
 | `nbci_logic.py` | pure decisions (tested in `tests/test_nbci.py`) |
 | `nbci_io.py` | GitHub App / token, GCE + Secret Manager via the attached SA, Teams |
-| `nbci_deploy.py` | Phase 5 central deploy: pilot push -> `workflow_dispatch` of `.github/workflows/deploy.yml` at the canary ref (policy `deploy`), artifact layout, dedupe |
+| `nbci_deploy.py` | Phase 5 central deploy: pilot push -> `repository_dispatch` `nb-deploy` to neonbee-devops, which runs `.github/workflows/deploy.yml` from main (the policy pilot list is the canary; policy `deploy`), artifact layout, dedupe |
 | `nb_release.py` | merge train, manifest order, migration hold, develop promotion, Pulse `released` |
 | `provision.sh` | one-time: custom role, SA (no keys), secrets, firewall, the e2-micro |
 | `bootstrap.sh` | VM boot: Caddy, code checkout via the App, systemd units, 2 local runners, daily self-update |
@@ -24,7 +24,8 @@ Off switch: org variable `NB_CI_MODE=legacy|auto`. `DRY_RUN=1` (default) logs ev
 Ops: `nbci.py status` (read-only) · `once` · `drain` · `build-image` · `set-hook` · `redeliver`. Runbook (stop, rollback, alerts, secrets): `RUNBOOK.md`.
 
 GitHub App permissions: org self-hosted runners (write), org variables (write); repo actions, checks,
-metadata (read), contents, pull requests, issues (write). Events: workflow_job, push, pull_request,
+metadata (read), contents, pull requests, issues (write). The central gate/deploy and AQA auth need only actions:read,
+contents:write, pull_requests:write (see RUNBOOK "Central gate, deploy and AQA GitHub auth"); checks:write is not used. Events: workflow_job, push, pull_request,
 check_suite, workflow_run. Measured: a reconcile pass costs 29 calls cold, 1 call warm (+28 free 304s).
 
 Isolation (v3.1): `NB_CI_MODE` per repo (repo variable overrides org). Auto repos route to `nb-auto` / `nb-deploy` /
