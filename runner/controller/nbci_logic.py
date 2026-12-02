@@ -1023,6 +1023,19 @@ def checks_green(payload):
     return all(r.get('status') == 'completed' and r.get('conclusion') in ('success', 'skipped', 'neutral') for r in runs)
 
 
+def commit_green(payload, events):
+    """GitHub actions/runs payload (?head_sha=) of a commit: green only from workflow runs whose event is in `events`
+    (policy drift.green_events: push / pull_request CI). repository_dispatch (aqa-autofix), workflow_dispatch and
+    schedule runs never decide it, red or green. Needs >= 1 such run, all completed success/skipped/neutral, and the
+    whole list on the page. Pending, failed or none = not green."""
+    d = payload or {}
+    runs = d.get('workflow_runs') or []
+    if d.get('total_count', 0) > len(runs):
+        return False
+    ci = [r for r in runs if r.get('event') in set(events or ())]
+    return bool(ci) and all(r.get('status') == 'completed' and r.get('conclusion') in ('success', 'skipped', 'neutral') for r in ci)
+
+
 def update_action(ref, old, new, bad):
     """What the 10-min updater does. ref: nbci-ref metadata; old/new: current and fetched sha; bad: sha that failed
     health before. 'pinned' = ref is a sha (never auto-moves); 'skip' = nothing new or known bad; 'update'."""

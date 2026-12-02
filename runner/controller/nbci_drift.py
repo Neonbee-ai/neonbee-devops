@@ -322,7 +322,7 @@ class Probes:
 
     def green(self, sha):
         import nbci_logic as L
-        try: return L.checks_green(self.gh()('repos/Neonbee-ai/neonbee-devops/commits/%s/check-runs?per_page=100' % sha))
+        try: return L.commit_green(self.gh()('repos/Neonbee-ai/neonbee-devops/actions/runs?head_sha=%s&per_page=100' % sha), self.pol['green_events'])
         except Exception: return False
 
     def unit_files(self):

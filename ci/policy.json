@@ -194,6 +194,7 @@
       "google-logging-enabled",
       "google-monitoring-enabled"
     ],
+    "green_events": ["push", "pull_request"],
     "off_values": [
       "off",
       "0",

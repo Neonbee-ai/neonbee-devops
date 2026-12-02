@@ -36,6 +36,10 @@ jobs:
       human: ${{ steps.plan.outputs.human }}
     steps:
       - uses: actions/checkout@v4
+      # Exit 127 fix (runs 46872117881, 46868345915): the runner image keeps Node only in /opt/hostedtoolcache, not on PATH,
+      # so `npm i` of the Haiku step was 'command not found'. Every job that runs npm gets Node from setup-node.
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
       - name: Payload
         env:
           CP: ${{ toJSON(github.event.client_payload) }}
@@ -99,6 +103,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
       - uses: actions/download-artifact@v4
         with: { name: plan, path: '${{ runner.temp }}/af' }
       - uses: actions/checkout@v4
@@ -160,6 +166,8 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
       - uses: actions/download-artifact@v4
         with: { name: plan, path: '${{ runner.temp }}/af' }
       - uses: actions/checkout@v4
