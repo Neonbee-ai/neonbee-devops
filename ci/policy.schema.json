@@ -142,7 +142,7 @@
     },
     "gate": {
       "type": "object", "additionalProperties": false,
-      "required": ["central_ref", "central_workflow", "check_name", "actions", "base_branches", "central_pilot", "dedupe_s"],
+      "required": ["central_ref", "central_workflow", "check_name", "actions", "base_branches", "central_pilot", "redispatch_after_s", "app_id_env", "dedupe_s"],
       "properties": {
         "_doc": { "type": "string" },
         "central_ref": { "type": "string" },
@@ -151,6 +151,8 @@
         "actions": { "type": "array", "items": { "type": "string" } },
         "base_branches": { "type": "array", "items": { "type": "string" } },
         "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+        "redispatch_after_s": { "type": "integer", "minimum": 1 },
+        "app_id_env": { "type": "string" },
         "dedupe_s": { "type": "integer", "minimum": 0 }
       }
     },

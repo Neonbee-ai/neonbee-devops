@@ -2,6 +2,8 @@
 merge refused without nb-gate success on the exact sha, non-pilot repos unchanged, hook never crashes. No network."""
 import copy, importlib.util, json, os, sys, unittest
 
+import yaml
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'runner', 'controller'))
 import nbci_gate as G  # noqa: E402
@@ -10,6 +12,8 @@ import nb_release  # noqa: E402
 spec = importlib.util.spec_from_file_location('nbci_train_g', os.path.join(ROOT, 'runner', 'controller', 'nbci_train.py'))
 T = importlib.util.module_from_spec(spec); spec.loader.exec_module(T)
 
+APP, OTHER_APP = 4242, 99
+os.environ['GH_APP_ID'] = str(APP)
 POLICY = json.load(open(os.path.join(ROOT, 'ci', 'policy.json')))
 SHA, OLD = 'a' * 40, 'b' * 40
 FE, BE, OTHER = 'so360-help-fe', 'so360-maintenance-be', 'so360-crm-fe'
@@ -23,8 +27,8 @@ def ev(repo=BE, action='opened', sha=SHA, base='develop', n=7, fork=False):
         'base': {'ref': base, 'repo': {'full_name': full}}}}
 
 
-def run(status='completed', conclusion='success', sha=SHA, id=1, name=NAME):
-    return {'id': id, 'name': name, 'status': status, 'conclusion': conclusion, 'head_sha': sha}
+def run(status='completed', conclusion='success', sha=SHA, id=1, name=NAME, app=APP):
+    return {'id': id, 'name': name, 'status': status, 'conclusion': conclusion, 'head_sha': sha, 'app': {'id': app}}
 
 
 class Dispatch(unittest.TestCase):
@@ -103,6 +107,26 @@ class MergeRequirement(unittest.TestCase):
         self.assertEqual(G.run_state([run()], SHA, POLICY), 'success')
         self.assertEqual(G.run_state([run(conclusion='failure')], SHA, POLICY), 'failure')
 
+    def test_given_a_check_run_from_another_app_then_it_is_ignored(self):
+        self.assertEqual(G.run_state([run(app=OTHER_APP)], SHA, POLICY), 'missing')
+        self.assertEqual(G.run_state([run(id=1), run(id=2, app=OTHER_APP, conclusion='failure')], SHA, POLICY), 'success')
+        self.assertEqual(G.run_state([run(app=OTHER_APP, id=5), run(id=1, conclusion='failure')], SHA, POLICY), 'failure')
+
+    def test_given_the_app_id_is_unknown_then_nothing_counts_and_no_rest_path_is_built(self):
+        self.assertEqual(G.run_state([run()], SHA, POLICY, env={}), 'missing')
+        self.assertIsNone(G.runs_path('o', BE, SHA, POLICY, env={}))
+
+    def test_given_the_rest_lookup_then_it_filters_by_sha_check_name_and_app_id(self):
+        paths = []
+        def get(p): paths.append(p); return {'check_runs': [run(app=OTHER_APP), run(id=2)]}
+        self.assertEqual(G.fetch_state(get, 'o', BE, SHA, POLICY), 'success')
+        self.assertEqual(paths, ['repos/o/%s/commits/%s/check-runs?check_name=%s&app_id=%d&per_page=100' % (BE, SHA, NAME, APP)])
+        self.assertIsNone(G.fetch_state(get, 'o', OTHER, SHA, POLICY))
+
+    def test_given_a_run_without_head_sha_then_it_does_not_count(self):
+        r = run(); del r['head_sha']
+        self.assertEqual(G.run_state([r], SHA, POLICY), 'missing')
+
     def test_given_a_success_on_an_older_sha_then_it_does_not_count(self):
         self.assertEqual(G.run_state([run(sha=OLD)], SHA, POLICY), 'missing')
 
@@ -111,18 +135,18 @@ class MergeRequirement(unittest.TestCase):
         self.assertEqual(G.run_state([run(id=1), run(conclusion='failure', id=2)], SHA, POLICY), 'failure')
 
     def test_given_a_gated_pr_without_nb_gate_success_then_the_release_flow_does_not_merge(self):
-        for runs in ([], [run('in_progress', None)], [run(sha=OLD)]):
-            self.assertEqual(G.train_guard('merge', BE, runs, SHA, POLICY), 'wait')
+        for runs in ([], [run('in_progress', None)], [run(sha=OLD)], [run(app=OTHER_APP)]):
+            self.assertEqual(G.train_guard('merge', BE, G.run_state(runs, SHA, POLICY), POLICY), 'wait')
 
     def test_given_a_gated_pr_with_nb_gate_success_then_the_release_flow_merges(self):
-        self.assertEqual(G.train_guard('merge', BE, [run()], SHA, POLICY), 'merge')
+        self.assertEqual(G.train_guard('merge', BE, G.run_state([run()], SHA, POLICY), POLICY), 'merge')
 
     def test_given_other_actions_then_the_guard_leaves_them_alone(self):
         for a in ('update', 'wait', 'eject:x', 'hold:y'):
-            self.assertEqual(G.train_guard(a, BE, [], SHA, POLICY), a)
+            self.assertEqual(G.train_guard(a, BE, 'missing', POLICY), a)
 
     def test_given_a_non_gated_repo_then_behaviour_is_unchanged(self):
-        self.assertEqual(G.train_guard('merge', OTHER, [], SHA, POLICY), 'merge')
+        self.assertEqual(G.train_guard('merge', OTHER, None, POLICY), 'merge')
         self.assertEqual(G.merge_ok(OTHER, 'missing', POLICY), (True, ''))
 
     def test_given_release_evaluate_for_a_gated_pr_then_green_checks_without_nb_gate_wait(self):
@@ -148,15 +172,19 @@ class TrainVerdict(unittest.TestCase):
                 'mergeable': 'MERGEABLE', 'mergeStateStatus': 'CLEAN'}
 
     def test_given_a_gated_repo_without_nb_gate_then_the_train_skips_it(self):
-        ok, why = T.pr_verdict(BE, self.pr([self.OKC]), [])
+        ok, why = T.pr_verdict(BE, self.pr([self.OKC]), [], gate='missing')
         self.assertFalse(ok)
         self.assertIn(NAME, why)
 
     def test_given_a_gated_repo_with_nb_gate_success_then_the_train_merges_it(self):
-        self.assertTrue(T.pr_verdict(BE, self.pr([self.OKC, dict(self.OKC, name=NAME)]), [])[0])
+        self.assertTrue(T.pr_verdict(BE, self.pr([self.OKC, dict(self.OKC, name=NAME)]), [], gate='success')[0])
 
     def test_given_a_gated_repo_with_nb_gate_in_progress_then_it_waits(self):
-        self.assertFalse(T.pr_verdict(BE, self.pr([self.OKC, {'name': NAME, 'status': 'IN_PROGRESS'}]), [])[0])
+        self.assertFalse(T.pr_verdict(BE, self.pr([self.OKC]), [], gate='pending')[0])
+
+    def test_given_a_rollup_nb_gate_success_but_no_app_check_then_the_train_still_refuses(self):
+        spoof = self.pr([self.OKC, dict(self.OKC, name=NAME)])
+        self.assertFalse(T.pr_verdict(BE, spoof, [], gate=None)[0])
 
     def test_given_a_non_gated_repo_then_the_train_is_unchanged(self):
         self.assertEqual(T.pr_verdict(OTHER, self.pr([self.OKC]), []), (True, 'green'))
@@ -200,6 +228,105 @@ class Hook(unittest.TestCase):
         self.go([ev(repo=OTHER)])
         self.assertEqual(self.calls, [])
 
+    def test_given_the_dispatch_is_recorded_before_it_is_sent_then_a_failed_one_stays_pending(self):
+        def boom(*a, **k): raise RuntimeError('403')
+        pend = {}
+        G.handle_prs(boom, [ev()], POLICY, {}, 1000, False, lambda *a: None, pend)
+        self.assertEqual(pend['%s#7' % BE]['dispatched'], None)
+        self.assertEqual(pend['%s#7' % BE]['sha'], SHA)
+
+
+class Redispatch(unittest.TestCase):
+    W = POLICY['gate']['redispatch_after_s']
+
+    def setUp(self):
+        self.posts, self.alerts, self.runs, self.pr = [], [], [], {'state': 'open', 'head': {'sha': SHA}}
+        self.pend = {'%s#7' % BE: {'repo': BE, 'pr': 7, 'sha': SHA, 'first': 0, 'dispatched': 0, 'redispatched': False}}
+
+    def gh(self, path, method='GET', body=None):
+        if method == 'POST':
+            self.posts.append(path); return {}
+        return self.pr if '/pulls/' in path else {'check_runs': self.runs}
+
+    def sweep(self, now):
+        G.sweep(self.gh, self.pend, POLICY, now, False, lambda *a: None, self.alerts.append)
+
+    def test_given_no_nb_gate_check_before_the_window_then_nothing_happens(self):
+        self.sweep(self.W - 1)
+        self.assertEqual((self.posts, self.alerts), ([], []))
+
+    def test_given_no_nb_gate_check_after_the_window_then_it_is_dispatched_once_more(self):
+        self.sweep(self.W)
+        self.assertEqual(len(self.posts), 1)
+        self.assertTrue(self.pend['%s#7' % BE]['redispatched'])
+        self.assertEqual(self.alerts, [])
+
+    def test_given_still_no_check_after_the_second_window_then_one_alert_and_it_is_forgotten(self):
+        self.sweep(self.W); self.sweep(2 * self.W); self.sweep(3 * self.W)
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(len(self.alerts), 1)
+        self.assertEqual(self.pend, {})
+
+    def test_given_the_app_check_exists_then_it_is_dropped_without_dispatch(self):
+        self.runs = [run('in_progress', None)]
+        self.sweep(self.W)
+        self.assertEqual((self.posts, self.pend), ([], {}))
+
+    def test_given_only_another_apps_check_then_it_is_still_treated_as_lost(self):
+        self.runs = [run(app=OTHER_APP)]
+        self.sweep(self.W)
+        self.assertEqual(len(self.posts), 1)
+
+    def test_given_the_pr_closed_or_moved_on_then_it_is_dropped(self):
+        self.pr = {'state': 'closed', 'head': {'sha': SHA}}
+        self.sweep(self.W)
+        self.assertEqual((self.posts, self.pend), ([], {}))
+        self.pend = {'%s#7' % BE: {'repo': BE, 'pr': 7, 'sha': SHA, 'first': 0, 'dispatched': 0, 'redispatched': False}}
+        self.pr = {'state': 'open', 'head': {'sha': OLD}}
+        self.sweep(self.W)
+        self.assertEqual((self.posts, self.pend), ([], {}))
+
+    def test_given_an_api_error_then_the_sweep_does_not_raise(self):
+        def boom(*a, **k): raise RuntimeError('500')
+        G.sweep(boom, self.pend, POLICY, self.W, False, lambda *a: None, self.alerts.append)
+        self.assertEqual(len(self.pend), 1)
+
+
+class SecretsNeverMeetRepoCode(unittest.TestCase):
+    """Static: a job that executes repo code (npm ci/test/build, audit) holds no secret, no app/write token, no permissions."""
+    WF = {n: yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', n + '.yml'))) for n in ('gate', 'deploy')}
+    CODE_JOBS = {'gate': ('unit', 'security', 'build'), 'deploy': ('unit', 'security', 'build')}
+
+    def test_given_the_jobs_that_run_repo_code_then_they_have_no_secrets_tokens_or_permissions(self):
+        for wf, jobs in self.CODE_JOBS.items():
+            for j in jobs:
+                d = self.WF[wf]['jobs'][j]
+                txt = yaml.safe_dump(d)
+                with self.subTest(wf=wf, job=j):
+                    self.assertEqual(d.get('permissions'), {})
+                    for bad in ('secrets.', 'NBCI_APP', 'create-github-app-token', 'github.token', 'GH_TOKEN', 'permission-', 'actions/checkout'):
+                        self.assertNotIn(bad, txt)
+                    self.assertIn('actions/download-artifact', txt)
+
+    def test_given_the_other_jobs_then_none_of_them_runs_repo_code(self):
+        for wf in self.WF:
+            for j, d in self.WF[wf]['jobs'].items():
+                if j in self.CODE_JOBS[wf]:
+                    continue
+                txt = yaml.safe_dump(d)
+                with self.subTest(wf=wf, job=j):
+                    for bad in ('npm ci', 'npm test', 'npm run', 'npm install', 'npm audit', 'working-directory: app'):
+                        self.assertNotIn(bad, txt)
+
+    def test_given_both_workflows_then_the_labels_are_pinned_gcp_nb_ci_and_no_route_action(self):
+        want = {'route': ['self-hosted', 'nb-ctl'], 'deploy': ['self-hosted', 'nb-deploy']}
+        for wf in self.WF:
+            for j, d in self.WF[wf]['jobs'].items():
+                self.assertEqual(d['runs-on'], want.get(j, ['self-hosted', 'nb-auto']), '%s.%s' % (wf, j))
+            self.assertNotIn('nb-route', open(os.path.join(ROOT, '.github', 'workflows', wf + '.yml')).read())
+
+
+class Wiring(unittest.TestCase):
     def test_given_the_controller_loop_then_the_hook_is_wrapped_in_try_except_and_reads_events(self):
         s = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
         i = s.index('GT.handle_prs')
@@ -209,7 +336,8 @@ class Hook(unittest.TestCase):
     def test_given_the_workflow_then_it_checks_write_and_reports_nb_gate_only_from_all_three_jobs(self):
         s = open(os.path.join(ROOT, '.github', 'workflows', 'gate.yml')).read()
         self.assertEqual(s.count('permission-checks: write'), 2)
-        self.assertIn('needs: [route, unit, security, build]', s)
+        self.assertNotIn('nb-route', s)
+        self.assertIn('needs: [route, fetch, unit, security, build]', s)
         self.assertNotIn('ubuntu-latest', s)
 
 

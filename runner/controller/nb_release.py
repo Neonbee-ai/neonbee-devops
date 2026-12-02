@@ -132,7 +132,7 @@ class Release:
             grp_ok = L.group_of(repo, self.m) <= open_grp
         pr['_pulse_ok'] = self.refs(repo, pr)[1]
         act = L.train_action(pr, behind, verdict, grp_ok)
-        act = G.train_guard(act, repo, runs, sha, nbci_policy.POLICY)     # gated repos: no merge without nb-gate success on this sha
+        act = G.train_guard(act, repo, G.fetch_state(self.gh, self.org, repo, sha, nbci_policy.POLICY), nbci_policy.POLICY)   # gated repos: no merge without nb-gate success (from the App) on this sha
         fails = []
         if act.startswith('eject:a check failed'):
             fails = self.failing(repo, runs)

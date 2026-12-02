@@ -1224,7 +1224,8 @@ def tick(gh, gcp, st, mode='scale'):
         except Exception as e:      # central deploy must never stall the controller cycle
             log('central deploy hook failed', e)
         try:                        # Phase 6: pilot repos' PR events -> central gate.yml at the canary ref
-            GT.handle_prs(gh, prs, P.POLICY, st.setdefault('gate_seen', {}), now, DRY, log)
+            GT.handle_prs(gh, prs, P.POLICY, st.setdefault('gate_seen', {}), now, DRY, log, st.setdefault('gate_pending', {}))
+            GT.sweep(gh, st['gate_pending'], P.POLICY, now, DRY, log, alert)
         except Exception as e:      # the central gate must never stall the controller cycle
             log('central gate hook failed', e)
     train = set(x.strip() for x in E('TRAIN_REPOS', '').split(',') if x.strip())

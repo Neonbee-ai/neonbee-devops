@@ -77,30 +77,71 @@ def fresh(seen, pl, now, window_s):
     return True
 
 
-def handle_prs(gh, events, policy, seen, now, dry, log):
-    """Dispatch the central gate for each pilot PR event. Never raises (a failed dispatch must not stall the controller;
-    the PR just stays without nb-gate and cannot merge until the next event). Returns the plans acted on."""
+def handle_prs(gh, events, policy, seen, now, dry, log, pending=None):
+    """Dispatch the central gate for each pilot PR event. Never raises (a failed dispatch must not stall the controller).
+    Every planned PR is recorded in `pending` (controller state, persisted) BEFORE the dispatch, so a lost or failed
+    dispatch is found again by sweep(). Returns the plans acted on."""
     done = []
     for ev in events:
         try:
             pl = plan(ev, policy)
             if not pl or not fresh(seen, pl, now, _gate(policy)['dedupe_s']):
                 continue
-            path, body = dispatch_request(pl, policy)
-            if dry:
-                log('DRY central gate', pl, '->', path, body['ref'])
+            if pending is not None:
+                pending['%s#%s' % (pl['repo'], pl['pr'])] = dict(pl, first=now, dispatched=None, redispatched=False)
+            if _dispatch(gh, pl, policy, dry, log):
+                if pending is not None:
+                    pending['%s#%s' % (pl['repo'], pl['pr'])]['dispatched'] = now
+                done.append(pl)
             else:
-                try:
-                    gh(path, 'POST', body)
-                    log('central gate dispatched', pl)
-                except Exception as e:
-                    log('central gate dispatch failed', pl, e)
-                    seen.pop(key_of(pl), None)          # a retry may dispatch it again
-                    continue
-            done.append(pl)
+                seen.pop(key_of(pl), None)          # a retry may dispatch it again
         except Exception as e:
             log('central gate event skipped', e)
     return done
+
+
+def _dispatch(gh, pl, policy, dry, log):
+    path, body = dispatch_request(pl, policy)
+    if dry:
+        log('DRY central gate', pl, '->', path, body['ref'])
+        return True
+    try:
+        gh(path, 'POST', body)
+        log('central gate dispatched', pl)
+        return True
+    except Exception as e:
+        log('central gate dispatch failed', pl, e)
+        return False
+
+
+def sweep(gh, pending, policy, now, dry, log, alert, env=None):
+    """Lost-dispatch recovery over the persisted `pending` PRs. After redispatch_after_s without a nb-gate check run from
+    the nbci App on the exact sha: dispatch again once; still none after another window: alert once and forget it.
+    A PR that closed, moved to a new head sha, or already has its check run is dropped. Never raises."""
+    wait, owner = _gate(policy)['redispatch_after_s'], policy['deploy']['devops_repo'].split('/')[0]
+    for k, e in list(pending.items()):
+        try:
+            disp = e.get('dispatched')
+            since = e.get('first', now) if disp is None else disp
+            if disp is not None and now - disp < wait:
+                continue
+            pr = gh('repos/%s/%s/pulls/%s' % (owner, e['repo'], e['pr']))
+            if pr.get('state') != 'open' or (pr.get('head') or {}).get('sha') != e['sha']:
+                del pending[k]
+                continue
+            if app_runs(gh, owner, e['repo'], e['sha'], policy, env):
+                del pending[k]
+                continue
+            if disp is None or not e.get('redispatched'):
+                if _dispatch(gh, e, policy, dry, log):
+                    e['redispatched'] = disp is not None
+                    e['dispatched'] = now
+                continue
+            alert('central gate: %s#%s has no %s check from the nbci App %ds after a second dispatch (head %s)' % (
+                e['repo'], e['pr'], _gate(policy)['check_name'], now - since, e['sha'][:9]))
+            del pending[k]
+        except Exception as ex:
+            log('central gate sweep error', k, ex)
 
 
 # ── check run ───────────────────────────────────────────────────────────────────────────────────────
@@ -124,11 +165,35 @@ def conclusion(*results):
 
 
 # ── merge requirement ───────────────────────────────────────────────────────────────────────────────
-def run_state(check_runs, sha, policy):
-    """'success' | 'pending' | 'failure' | 'missing' for the gate check on exactly `sha` (latest run of that name wins).
-    A check run carrying another head_sha (stale) never counts."""
-    name = _gate(policy)['check_name']
-    mine = [c for c in check_runs if c.get('name') == name and c.get('head_sha', sha) == sha]
+def app_id(policy, env=None):
+    """The nbci App id (env named by policy gate.app_id_env), or '' when unset: then no check run is trusted."""
+    return str((os.environ if env is None else env).get(_gate(policy)['app_id_env']) or '')
+
+
+def runs_path(owner, repo, sha, policy, env=None):
+    """REST path of the gate check runs of exactly `sha`, created by the nbci App only (None when the app id is unknown)."""
+    aid = app_id(policy, env)
+    if not aid.isdigit():
+        return None
+    return 'repos/%s/%s/commits/%s/check-runs?check_name=%s&app_id=%s&per_page=100' % (owner, repo, sha, _gate(policy)['check_name'], aid)
+
+
+def app_runs(get, owner, repo, sha, policy, env=None):
+    """The gate check runs for exactly `sha` that the nbci App created (the REST filter plus a client-side re-check:
+    another app's run of the same name is ignored). `get(path)` -> parsed JSON."""
+    path = runs_path(owner, repo, sha, policy, env)
+    if not path:
+        return []
+    aid = int(app_id(policy, env))
+    return [c for c in (get(path) or {}).get('check_runs', []) if (c.get('app') or {}).get('id') == aid]
+
+
+def run_state(check_runs, sha, policy, env=None):
+    """'success' | 'pending' | 'failure' | 'missing' for the gate check on exactly `sha`, counting only check runs created
+    by the nbci App with head_sha == sha (latest run wins). A run of another app or of another sha never counts."""
+    name, aid = _gate(policy)['check_name'], app_id(policy, env)
+    mine = [c for c in check_runs if c.get('name') == name and c.get('head_sha') == sha
+            and aid.isdigit() and (c.get('app') or {}).get('id') == int(aid)]
     if not mine:
         return 'missing'
     c = max(mine, key=lambda c: c.get('id', 0))
@@ -137,31 +202,26 @@ def run_state(check_runs, sha, policy):
     return 'success' if c.get('conclusion') == 'success' else 'failure'
 
 
-def rollup_state(rollup, policy):
-    """Same verdict from a `gh pr view` statusCheckRollup (which is already the PR head commit's)."""
-    name = _gate(policy)['check_name']
-    mine = [c for c in rollup or [] if c.get('name') == name]
-    if not mine:
-        return 'missing'
-    c = mine[-1]
-    if c.get('status') != 'COMPLETED':
-        return 'pending'
-    return 'success' if c.get('conclusion') == 'SUCCESS' else 'failure'
+def fetch_state(get, owner, repo, sha, policy, env=None):
+    """Gate state of a PR head straight from the REST check runs of that exact sha (never the rollup). Non-gated repos: None."""
+    if not gated(policy, repo):
+        return None
+    return run_state(app_runs(get, owner, repo, sha, policy, env), sha, policy, env)
 
 
 def merge_ok(repo, state, policy):
     """(ok, why). Gated repos need the gate success; every other repo is unchanged."""
     if not gated(policy, repo) or state == 'success':
         return True, ''
-    return False, '%s %s on the head sha' % (_gate(policy)['check_name'], state)
+    return False, '%s %s on the head sha' % (_gate(policy)['check_name'], state or 'missing')
 
 
-def train_guard(act, repo, check_runs, sha, policy):
-    """nb_release train action filtered by the gate: a 'merge' without gate success becomes 'wait' (a failed gate is
-    already a red check -> eject upstream)."""
+def train_guard(act, repo, state, policy):
+    """Release-flow action filtered by the gate: a 'merge' without gate success becomes 'wait' (a failed gate is
+    already a red check -> eject upstream). `state` comes from fetch_state."""
     if act != 'merge':
         return act
-    return 'merge' if merge_ok(repo, run_state(check_runs, sha, policy), policy)[0] else 'wait'
+    return 'merge' if merge_ok(repo, state, policy)[0] else 'wait'
 
 
 def main(argv):
