@@ -56,10 +56,14 @@ class PilotGating(unittest.TestCase):
         self.assertEqual(D.effective_mode(pol(mode='live'), BE, 'develop'), 'dry-run')
 
     def test_given_mode_live_and_repo_listed_on_develop_then_live(self):
-        self.assertEqual(D.effective_mode(pol(mode='live', live_repos=[BE]), BE, 'develop'), 'live')
+        p = pol(mode='live', live_repos=[BE])
+        p['deploy']['services'][BE]['old_deploy_disabled'] = True
+        self.assertEqual(D.effective_mode(p, BE, 'develop'), 'live')
 
     def test_given_live_repo_on_main_then_dry_run_because_prod_is_not_a_live_branch(self):
-        self.assertEqual(D.effective_mode(pol(mode='live', live_repos=[BE]), BE, 'main'), 'dry-run')
+        p = pol(mode='live', live_repos=[BE])
+        p['deploy']['services'][BE]['old_deploy_disabled'] = True
+        self.assertEqual(D.effective_mode(p, BE, 'main'), 'dry-run')
 
     def test_given_mode_dry_run_and_repo_listed_then_dry_run(self):
         self.assertEqual(D.effective_mode(pol(live_repos=[BE]), BE, 'develop'), 'dry-run')
@@ -176,6 +180,119 @@ class Resolve(unittest.TestCase):
     def test_given_retry_values_then_they_come_from_the_policy_not_the_workflow(self):
         c = D.resolve(FE, 'develop', POLICY)
         self.assertEqual((c['ci_attempts'], c['health_checks']), (POLICY['retries']['npm_ci_attempts'], POLICY['retries']['health_checks']))
+
+
+class InputValidation(unittest.TestCase):
+    def test_given_expected_shapes_then_no_errors(self):
+        self.assertEqual(D.validate_inputs(BE, 'develop', SHA), [])
+
+    def test_given_a_shell_metacharacter_in_repo_then_refused(self):
+        for bad in ('x;rm -rf /', 'a b', '$(id)', '', '..', 'a/b', 'x`id`'):
+            self.assertIn('repo', D.validate_inputs(bad, 'main', SHA), bad)
+
+    def test_given_a_branch_other_than_develop_or_main_then_refused(self):
+        self.assertIn('branch', D.validate_inputs(BE, 'qa', SHA))
+        self.assertIn('branch', D.validate_inputs(BE, 'main;id', SHA))
+
+    def test_given_a_non_40_hex_sha_then_refused(self):
+        for bad in ('abc', 'A' * 40, 'g' * 40, SHA + 'a', ''):
+            self.assertIn('sha', D.validate_inputs(BE, 'main', bad), bad)
+
+    def test_given_the_workflow_then_no_input_is_interpolated_in_a_run_script(self):
+        import re
+        y = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
+        for m in re.finditer(r'\n\s+run: \|\n((?:\s{10,}.*\n|\n)+)', y):
+            self.assertNotIn('${{ inputs.', m.group(1))
+
+    def test_given_the_workflow_then_no_pat_fallback_and_no_persisted_credentials(self):
+        import re
+        y = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
+        self.assertNotIn('PAT_TOKEN', y)
+        self.assertEqual(len(re.findall(r'uses: actions/checkout@', y)), len(re.findall(r'persist-credentials: false', y)))
+        self.assertIn('permission-contents: read', y)
+        self.assertIn('so360-shell-fe', y)
+
+
+class LiveNeedsOldDeployOff(unittest.TestCase):
+    def test_given_the_shipped_policy_then_no_live_repo_lacks_old_deploy_disabled(self):
+        self.assertEqual(D.live_conflicts(POLICY), [])
+
+    def test_given_a_live_repo_without_the_declaration_then_it_is_a_conflict_and_stays_dry_run(self):
+        p = pol(mode='live', live_repos=[BE])
+        self.assertEqual(D.live_conflicts(p), [BE])
+        self.assertEqual(D.effective_mode(p, BE, 'develop'), 'dry-run')
+
+    def test_given_the_declaration_then_no_conflict_and_live(self):
+        p = pol(mode='live', live_repos=[BE])
+        p['deploy']['services'][BE]['old_deploy_disabled'] = True
+        self.assertEqual(D.live_conflicts(p), [])
+        self.assertEqual(D.effective_mode(p, BE, 'develop'), 'live')
+
+
+class Pm2Reload(unittest.TestCase):
+    def jl(self, *apps):
+        return json.dumps([{'name': n, 'pid': pid, 'pm2_env': {'status': s}} for n, pid, s in apps])
+
+    def test_given_new_pids_online_then_reload_ok(self):
+        self.assertTrue(D.reload_ok([10, 11], self.jl(('a', 20, 'online'), ('a', 21, 'online')), 'a'))
+
+    def test_given_an_old_pid_still_serving_then_not_ok(self):
+        self.assertFalse(D.reload_ok([10, 11], self.jl(('a', 20, 'online'), ('a', 11, 'online')), 'a'))
+
+    def test_given_a_new_instance_errored_then_not_ok(self):
+        self.assertFalse(D.reload_ok([10], self.jl(('a', 20, 'errored')), 'a'))
+
+    def test_given_the_app_is_missing_then_not_ok(self):
+        self.assertFalse(D.reload_ok([10], self.jl(('other', 20, 'online')), 'a'))
+
+    def test_given_pid_zero_then_not_ok(self):
+        self.assertFalse(D.reload_ok([10], self.jl(('a', 0, 'online')), 'a'))
+
+    def test_given_jlist_then_pids_are_those_of_the_named_app_only(self):
+        self.assertEqual(D.pm2_pids(self.jl(('a', 5, 'online'), ('b', 9, 'online')), 'a'), ([5], True))
+
+    def test_given_the_workflow_then_a_failed_reload_restores_prev_and_exits_non_zero(self):
+        y = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
+        self.assertIn('${tgt}-prev/', y)
+        self.assertIn('restore "health check failed"', y)
+        self.assertIn('restore "pm2 did not come online on a new pid"', y)
+
+
+class NodeAbi(unittest.TestCase):
+    def test_given_equal_abi_then_match(self):
+        self.assertTrue(D.abi_match('127\n', '127'))
+
+    def test_given_different_abi_then_mismatch(self):
+        self.assertFalse(D.abi_match('127', '115'))
+
+    def test_given_an_empty_vm_answer_then_mismatch(self):
+        self.assertFalse(D.abi_match('127', ''))
+        self.assertFalse(D.abi_match('', ''))
+
+    def test_given_the_cli_with_a_mismatch_then_exit_1(self):
+        self.assertEqual(D.main(['x', 'abi-check', '127', '115']), 1)
+        self.assertEqual(D.main(['x', 'abi-check', '127', '127']), 0)
+
+
+class BackendExcludes(unittest.TestCase):
+    def test_given_a_backend_then_logs_uploads_env_and_ecosystem_are_never_deleted(self):
+        ex = D.layout('backend')['excludes']
+        for f in ('logs', 'uploads', '.env*', 'ecosystem.config*'):
+            self.assertIn(f, ex)
+
+
+class HookNeverStallsController(unittest.TestCase):
+    def test_given_the_nbci_hook_then_it_is_wrapped_in_try_except_that_logs(self):
+        s = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
+        i = s.index('D.handle_pushes(')
+        block = s[i - 200:i + 400]
+        self.assertIn('try:', block)
+        self.assertIn("except Exception as e:", block)
+        self.assertIn("log('central deploy hook failed', e)", block)
+
+    def test_given_a_broken_policy_then_handle_pushes_raises_so_the_wrapper_is_needed(self):
+        with self.assertRaises(Exception):
+            D.handle_pushes(lambda *a: None, [push()], {}, {}, 1, True, lambda *a: None)
 
 
 class OldWorkflowsUntouched(unittest.TestCase):

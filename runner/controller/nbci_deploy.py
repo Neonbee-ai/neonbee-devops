@@ -6,13 +6,14 @@ plus a small CLI used by .github/workflows/deploy.yml:
   resolve <repo> <branch>        -> JSON: effective mode, kind, service values for that branch, retry values
   stage <kind> <src> <out>       -> build the artifact tree (FE: dist contents; BE: dist + prod node_modules)
   verify <kind> <out>            -> exit 1 when the artifact is not complete
+  validate REPO BRANCH SHA | abi-check A B | pm2-pids N | pm2-reloaded N 'pids'  -> workflow helpers
   get KEY | exports              -> one value / vite env exports from env CFG (the resolved config)
 Canary: the dispatch targets `deploy.central_ref`, so only the listed pilot repos reach the new workflow and a
 bad central change never touches the other ~80 repos. Old per-repo workflows keep deploying (rollback path)."""
-import json, os, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 
 ZERO = '0' * 40
-BE_EXCLUDES = ['.env*', '.slot', 'dist-prev', '.nb-ecosystem.*.json']     # VM-owned files an artifact sync must never delete
+BE_EXCLUDES = ['.env*', '.slot', 'dist-prev', '.nb-ecosystem.*.json', 'ecosystem.config*', 'logs', 'uploads']     # VM-owned files an artifact sync must never delete
 
 
 def _deploy(policy):
@@ -24,11 +25,56 @@ def branch_of(push):
     return ref[len('refs/heads/'):] if ref.startswith('refs/heads/') else ''
 
 
-def effective_mode(policy, repo, branch):
-    """live only when ALL of: policy mode live, the repo's old deploy is switched off (live_repos), branch is live-capable."""
+def old_deploy_disabled(policy, repo):
+    """The owner's declaration that the repo's old reusable-deploy caller is switched off (policy deploy.services.<repo>)."""
+    return bool(_deploy(policy)['services'].get(repo, {}).get('old_deploy_disabled') is True)
+
+
+def live_conflicts(policy):
+    """live_repos that have NOT declared their old deploy disabled: two deploy paths on one VM. Must be empty."""
     d = _deploy(policy)
-    ok = d['mode'] == 'live' and repo in d['live_repos'] and branch in d['live_branches']
+    return sorted(r for r in d['live_repos'] if not old_deploy_disabled(policy, r))
+
+
+def effective_mode(policy, repo, branch):
+    """live only when ALL of: policy mode live, repo in live_repos AND its old deploy declared disabled, branch live-capable."""
+    d = _deploy(policy)
+    ok = (d['mode'] == 'live' and repo in d['live_repos'] and old_deploy_disabled(policy, repo)
+          and branch in d['live_branches'])
     return 'live' if ok else 'dry-run'
+
+
+RE_REPO, RE_SHA = re.compile(r'^[A-Za-z0-9._-]+$'), re.compile(r'^[0-9a-f]{40}$')
+
+
+def validate_inputs(repo, branch, sha):
+    """Dispatch inputs reach shell and checkout: refuse anything but the exact expected shapes. Returns error list."""
+    errs = []
+    if not RE_REPO.match(repo or '') or repo in ('.', '..'):
+        errs.append('repo')
+    if branch not in ('develop', 'main'):
+        errs.append('branch')
+    if not RE_SHA.match(sha or ''):
+        errs.append('sha')
+    return errs
+
+
+def abi_match(runner, vm):
+    """Native modules built on the runner run on the VM only with the same node ABI (process.versions.modules)."""
+    r, v = str(runner).strip(), str(vm).strip()
+    return bool(r) and r == v
+
+
+def pm2_pids(jlist, name):
+    """(pids, all_online) for the pm2 app `name` out of `pm2 jlist` JSON text."""
+    apps = [a for a in json.loads(jlist or '[]') if a.get('name') == name]
+    return sorted(a.get('pid') or 0 for a in apps), bool(apps) and all((a.get('pm2_env') or {}).get('status') == 'online' for a in apps)
+
+
+def reload_ok(prev_pids, jlist, name):
+    """A reload counts only when every instance is online on a NEW pid (no old process still serving)."""
+    pids, online = pm2_pids(jlist, name)
+    return online and all(p and p not in set(prev_pids) for p in pids)
 
 
 def plan(push, policy):
@@ -168,6 +214,20 @@ def main(argv):
             if '=' in line:
                 k, v = line.split('=', 1)
                 print('export %s=%s' % (shlex.quote(k), shlex.quote(v)))
+    elif cmd == 'validate':     # validate REPO BRANCH SHA
+        errs = validate_inputs(argv[2], argv[3], argv[4])
+        if errs:
+            print('invalid dispatch input: %s' % ', '.join(errs), file=sys.stderr)
+            return 1
+    elif cmd == 'abi-check':    # abi-check RUNNER VM
+        if not abi_match(argv[2], argv[3]):
+            print('node ABI mismatch: runner %s vs VM %s - native modules would not load' % (argv[2], argv[3]), file=sys.stderr)
+            return 1
+    elif cmd == 'pm2-pids':     # pm2-pids NAME  (pm2 jlist JSON on stdin)
+        print(' '.join(str(p) for p in pm2_pids(sys.stdin.read(), argv[2])[0]))
+    elif cmd == 'pm2-reloaded':  # pm2-reloaded NAME "prev pids"  (jlist on stdin)
+        prev = [int(x) for x in argv[3].split()]
+        return 0 if reload_ok(prev, sys.stdin.read(), argv[2]) else 1
     elif cmd == 'stage':
         print(stage(argv[2], argv[3], argv[4]))
     elif cmd == 'verify':
