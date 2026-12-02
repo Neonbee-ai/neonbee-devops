@@ -253,9 +253,45 @@ class Pm2Reload(unittest.TestCase):
 
     def test_given_the_workflow_then_a_failed_reload_restores_prev_and_exits_non_zero(self):
         y = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
-        self.assertIn('${tgt}-prev/', y)
+        self.assertIn("'$prevd/' '$tgt/'", y)
         self.assertIn('restore "health check failed"', y)
         self.assertIn('restore "pm2 did not come online on a new pid"', y)
+
+
+class LivePathGuards(unittest.TestCase):
+    Y = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
+
+    def test_given_the_snapshot_step_then_it_cannot_be_swallowed_and_aborts_before_rsync(self):
+        i = self.Y.index('rollback snapshot')
+        line = self.Y[self.Y.rindex('\n', 0, i - 200):i]
+        self.assertIn("rsync -a --delete '$tgt/' '$prevd/'", line)
+        self.assertNotIn('|| true', line)
+        self.assertIn('exit 1', self.Y[i:i + 120])
+        self.assertLess(i, self.Y.index('rsync -az --delete'))
+
+    def test_given_pm2_pid_capture_fails_or_is_empty_then_the_restore_path_runs(self):
+        self.assertRegex(self.Y, r'pm2-pids "\$pm2n"\) \|\| restore "could not read the current pm2 pids"')
+        self.assertIn('[ -n "$prev" ] || restore', self.Y)
+        self.assertLess(self.Y.index('restore() {'), self.Y.index('prev=$(ssh'))
+
+    def test_given_a_frontend_then_its_snapshot_is_outside_the_web_root(self):
+        c = D.resolve(FE, 'develop', POLICY)
+        self.assertTrue(c['prev_dir'].startswith('/var/lib/nbci-deploy/'))
+        self.assertFalse(c['prev_dir'].startswith(c['target_dir']))
+        self.assertNotIn('/var/www', c['prev_dir'])
+
+    def test_given_a_backend_then_its_snapshot_is_the_sibling_prev_dir(self):
+        self.assertEqual(D.resolve(BE, 'main', POLICY)['prev_dir'], '/github/neonbee/so360-maintenance-be-prev')
+
+    def test_given_the_workflow_then_every_job_pins_gcp_labels_and_never_the_contabo_pool(self):
+        import re, yaml
+        y = yaml.safe_load(self.Y)
+        for job, d in y['jobs'].items():
+            self.assertIsInstance(d['runs-on'], list, job)
+            self.assertNotIn('runner-vm', d['runs-on'], job)
+            self.assertNotIn('nb-pool', d['runs-on'], job)
+        self.assertNotIn('nb-route@', self.Y)
+        self.assertNotRegex(self.Y, r'nb-pool|lane-burst|contabo|runner-vm|burst')
 
 
 class NodeAbi(unittest.TestCase):

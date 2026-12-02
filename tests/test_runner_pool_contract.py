@@ -25,6 +25,8 @@ ROUTED = "${{ fromJSON(needs.route.outputs.runs_on) }}"
 FROM_CALLER = "${{ fromJSON(inputs.runs_on) }}"
 # deploy jobs: non-Spot nb-deploy lane from the route job (NB_CI_MODE=auto), else the routed lane
 DEPLOY = "${{ fromJSON(needs.route.outputs.deploy_runs_on) }}"
+# central deploy.yml pins GCP nb-ci labels (never nb-pool/Contabo/runner-vm)
+CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-auto]", "[self-hosted, nb-deploy]")
 # nb-pool: label on Contabo runner-vm + burst runners, used only for NB_BURST=batch re-runs (either lane).
 LANES = {'["self-hosted","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]', '["self-hosted","nb-auto"]'}
 
@@ -50,7 +52,8 @@ class GivenTheOrgWorkflows(unittest.TestCase):
                 continue
             for target in runs_on(path):
                 with self.subTest(workflow=name):
-                    self.assertIn(target.strip(), (RUNNER_VM, RUNNER_VM_AUTO, ROUTER, ROUTER_AUTO, ROUTED, FROM_CALLER, DEPLOY))
+                    self.assertIn(target.strip(), (RUNNER_VM, RUNNER_VM_AUTO, ROUTER, ROUTER_AUTO, ROUTED, FROM_CALLER, DEPLOY)
+                                  + (CENTRAL_PINNED if name == 'deploy.yml' else ()))
 
     def test_when_a_job_is_routed_then_its_workflow_has_a_route_job_on_the_router(self):
         for path in WORKFLOWS:

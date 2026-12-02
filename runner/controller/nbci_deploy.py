@@ -179,6 +179,13 @@ def remote_dir(service_dir, branch):
     return service_dir.rstrip('/') + '-dev'
 
 
+def prev_dir(repo, branch, kind, target):
+    """Rollback snapshot. A frontend's lives OUTSIDE the nginx web root (a sibling -prev dir would be publicly served)."""
+    if kind == 'vite-mfe':
+        return '/var/lib/nbci-deploy/%s-%s-prev' % (repo, branch)
+    return target.rstrip('/') + '-prev'
+
+
 def resolve(repo, branch, policy):
     d = _deploy(policy)
     if repo not in d['central_pilot'] or branch not in d['central_branches']:
@@ -196,6 +203,7 @@ def resolve(repo, branch, policy):
         cfg.setdefault('pm2_name', '%s-%s' % (cfg['service_name'], 'dev' if branch == 'develop' else 'prod'))
     else:
         cfg['target_dir'] = cfg['nginx_root']
+    cfg['prev_dir'] = prev_dir(repo, branch, cfg['kind'], cfg['target_dir'])
     cfg['excludes'] = layout(cfg['kind'])['excludes']
     return cfg
 
