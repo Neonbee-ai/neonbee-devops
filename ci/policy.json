@@ -99,7 +99,7 @@
   },
   "deploy": {
     "_doc": "Phase 5 central deploy (runner/controller/nbci_deploy.py, .github/workflows/deploy.yml). The nbci App turns a push to central_branches of a central_pilot repo into a repository_dispatch (event_type) to the devops repo, which starts deploy.yml from the default branch (contents:write is enough; repository_dispatch always runs main, so the canary is the central_pilot list: widen it only after the pilot is green). mode dry-run = build + artifact + rsync --dry-run; the central deploy is live only when mode is live AND the repo is in live_repos AND services.<repo>.old_deploy_disabled=true (its old per-repo deploy workflow switched off by the owner; tests fail otherwise) AND the branch is in live_branches. services = the per-repo values the old caller workflows carry (Option A: no CI files in module repos).",
-    "mode": "dry-run",
+    "mode": "live",
     "event_type": "nb-deploy",
     "actor_login": "nb-ci[bot]",
     "central_workflow": "deploy.yml",
@@ -107,12 +107,13 @@
     "central_branches": ["develop", "main"],
     "live_branches": ["develop"],
     "central_pilot": ["so360-help-fe", "so360-maintenance-be"],
-    "live_repos": [],
+    "live_repos": ["so360-help-fe", "so360-maintenance-be"],
     "dedupe_s": 3600,
     "services": {
       "so360-help-fe": {
         "kind": "vite-mfe",
         "service_name": "help-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/contact-support",
@@ -126,6 +127,7 @@
       "so360-maintenance-be": {
         "kind": "backend",
         "service_name": "maintenance-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-maintenance-be",
         "health_path": "/health",
         "develop": {"port": 6058},

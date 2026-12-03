@@ -16,13 +16,17 @@ def push(repo=BE, ref='refs/heads/develop', after=SHA, **kw):
 
 def pol(**d):
     p = copy.deepcopy(POLICY)
+    # baseline = nothing live and no old-deploy declaration, so each test states exactly what it turns on
+    p['deploy'].update({'mode': 'dry-run', 'live_repos': []})
+    for svc in p['deploy']['services'].values():
+        svc.pop('old_deploy_disabled', None)
     p['deploy'].update(d)
     return p
 
 
 class Dispatch(unittest.TestCase):
     def test_given_a_pilot_push_to_develop_then_a_plan_is_made(self):
-        self.assertEqual(D.plan(push(), POLICY), {'repo': BE, 'sha': SHA, 'branch': 'develop', 'mode': 'dry-run'})
+        self.assertEqual(D.plan(push(), POLICY), {'repo': BE, 'sha': SHA, 'branch': 'develop', 'mode': 'live'})
 
     def test_given_the_repo_is_not_in_the_pilot_then_no_plan(self):
         self.assertIsNone(D.plan(push(repo='so360-crm-be'), POLICY))
@@ -78,10 +82,17 @@ class Dispatch(unittest.TestCase):
 
 
 class PilotGating(unittest.TestCase):
-    def test_given_the_shipped_policy_then_two_pilots_one_fe_one_be_and_everything_dry_run(self):
+    def test_given_the_shipped_policy_then_two_pilots_one_fe_one_be_live_on_dev_only(self):
         d = POLICY['deploy']
         self.assertEqual(sorted(d['central_pilot']), sorted([FE, BE]))
-        self.assertEqual((d['mode'], d['live_repos'], d['event_type']), ('dry-run', [], 'nb-deploy'))
+        self.assertEqual((d['mode'], sorted(d['live_repos']), d['event_type'], d['live_branches']),
+                         ('live', sorted([FE, BE]), 'nb-deploy', ['develop']))
+
+    def test_given_the_shipped_policy_then_both_pilots_are_live_on_develop_and_dry_run_on_main(self):
+        for repo in (FE, BE):
+            self.assertTrue(D.old_deploy_disabled(POLICY, repo))
+            self.assertEqual(D.effective_mode(POLICY, repo, 'develop'), 'live')
+            self.assertEqual(D.effective_mode(POLICY, repo, 'main'), 'dry-run')
 
     def test_given_mode_live_but_repo_not_in_live_repos_then_still_dry_run(self):
         self.assertEqual(D.effective_mode(pol(mode='live'), BE, 'develop'), 'dry-run')
