@@ -435,13 +435,13 @@ class Redispatch(unittest.TestCase):
         self.assertEqual(len(self.pend), 1)
 
 
-UNTRUSTED_JOBS = {('gate', 'unit'), ('gate', 'security'), ('gate', 'build')}
+UNTRUSTED_JOBS = {('gate', 'check')}
 
 
 class SecretsNeverMeetRepoCode(unittest.TestCase):
     """Static: a job that executes repo code (npm ci/test/build, audit) holds no secret, no app/write token, no permissions."""
     WF = {n: yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', n + '.yml'))) for n in ('gate', 'deploy')}
-    CODE_JOBS = {'gate': ('unit', 'security', 'build'), 'deploy': ('unit', 'security', 'build')}
+    CODE_JOBS = {'gate': ('check',), 'deploy': ('unit', 'security', 'build')}
 
     def test_given_the_jobs_that_run_repo_code_then_they_have_no_secrets_tokens_or_permissions(self):
         for wf, jobs in self.CODE_JOBS.items():
@@ -466,10 +466,11 @@ class SecretsNeverMeetRepoCode(unittest.TestCase):
 
     def test_given_both_workflows_then_the_labels_are_pinned_gcp_nb_ci_and_no_route_action(self):
         want = {'route': ['self-hosted', 'nb-ctl'], 'deploy': ['self-hosted', 'nb-deploy']}
+        per_wf = {('gate', 'verdict'): ['self-hosted', 'nb-ctl']}
         for wf in self.WF:
             for j, d in self.WF[wf]['jobs'].items():
                 default = ['self-hosted', 'nb-untrusted'] if (wf, j) in UNTRUSTED_JOBS else ['self-hosted', 'nb-auto']
-                self.assertEqual(d['runs-on'], want.get(j, default), '%s.%s' % (wf, j))
+                self.assertEqual(d['runs-on'], per_wf.get((wf, j), want.get(j, default)), '%s.%s' % (wf, j))
             self.assertNotIn('nb-route', open(os.path.join(ROOT, '.github', 'workflows', wf + '.yml')).read())
 
 
@@ -487,7 +488,7 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(bad, body)
         self.assertEqual(body.count('create-github-app-token'), 1)               # only fetch holds the app key
         self.assertNotIn('nb-route', s)
-        self.assertIn('needs: [route, fetch, unit, security, build]', s)
+        self.assertIn('needs: [route, fetch, check]', s)
         self.assertNotIn('ubuntu-latest', s)
 
     def test_given_the_workflow_then_it_listens_to_the_policy_event_type_and_names_its_run_for_the_controller(self):
@@ -572,10 +573,10 @@ class UntrustedLane(unittest.TestCase):
         # a variant of a class that does not carry the label is none of this check's business
         self.assertEqual(L.untrusted_violations([klass('other', labels=['self-hosted'], small=dict(small, slots=4))], UL), [])
 
-    def test_given_the_gate_workflow_then_exactly_unit_security_build_use_the_policy_label_and_nothing_else_does(self):
+    def test_given_the_gate_workflow_then_exactly_the_check_job_uses_the_policy_label_and_nothing_else_does(self):
         y = yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', 'gate.yml')))
         on = {j for j, d in y['jobs'].items() if UL in d['runs-on']}
-        self.assertEqual(on, {'unit', 'security', 'build'})
+        self.assertEqual(on, {'check'})
         for f in os.listdir(os.path.join(ROOT, '.github', 'workflows')):
             if f != 'gate.yml':
                 self.assertNotIn(UL, open(os.path.join(ROOT, '.github', 'workflows', f)).read(), f)

@@ -297,7 +297,7 @@ TIERS = {
     'neonbee-rollback': {'rollback': 'rollback', 'notify': 'notify'},
     'deploy': {'route': 'route', 'fetch': 'fetch', 'unit': 'pr_unit', 'security': 'security', 'build': 'build_deploy',
                'deploy': 'ship'},
-    'gate': {'route': 'route', 'fetch': 'fetch', 'unit': 'pr_unit', 'security': 'security', 'build': 'gate_build',
+    'gate': {'route': 'route', 'fetch': 'fetch', 'check': 'gate_check',
              'verdict': 'pr_gate_aggregate'},
 }
 ROUTED = ('neonbee-deploy-backend', 'neonbee-deploy-nextjs', 'neonbee-deploy-preview', 'neonbee-deploy-prod',
