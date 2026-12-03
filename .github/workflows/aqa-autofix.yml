@@ -124,7 +124,7 @@ jobs:
           PY
           "$RUNNER_TEMP/cc/node_modules/.bin/claude" -p "$(cat "$RUNNER_TEMP/af/kit-prompt.md")" --model sonnet \
             --max-budget-usd "$AQA_AUTOFIX_KIT_USD" --output-format json --permission-mode acceptEdits \
-            --allowedTools "Read" "Grep" "Glob" "Edit(comb-beeline/e2e/**)" "Edit(aqa/**)" "Edit(engine/secret-names.txt)" "Write(comb-beeline/e2e/**)" "Write(aqa/**)" "Write($RESULT_FILE)" "Bash(node --test:*)" "Bash(git diff:*)" "Bash(git status:*)" \
+            --allowedTools "Read" "Grep" "Glob" "Edit(comb-beeline/e2e/**)" "Edit(aqa/**)" "Edit(engine/secret-names.txt)" "Write(comb-beeline/e2e/**)" "Write(aqa/**)" "Write(/$RESULT_FILE)" "Bash(node --test:*)" "Bash(git diff:*)" "Bash(git status:*)" \
             --disallowedTools "Bash(git push:*)" "Bash(git commit:*)" "Bash(gh:*)" "Bash(curl:*)" "WebFetch" "WebSearch" \
             > "$RUNNER_TEMP/af/kit-run.json" || true
           python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('kit agent cost_usd', d.get('total_cost_usd'), 'turns', d.get('num_turns'), 'subtype', d.get('subtype'), 'is_error', d.get('is_error')); print('result head:', str(d.get('result'))[:400])" "$RUNNER_TEMP/af/kit-run.json" || head -c 600 "$RUNNER_TEMP/af/kit-run.json" || true
@@ -137,7 +137,8 @@ jobs:
           bad=$(git status --porcelain | awk '{print $2}' | grep -v -E '^(comb-beeline/e2e/|aqa/|engine/secret-names.txt$)' || true)
           if [ -n "$bad" ]; then echo "::error::kit agent touched files outside the kit: $bad"; exit 1; fi
           if [ -z "$(git status --porcelain)" ]; then echo "no kit change"; head -60 "$RUNNER_TEMP/af/kit-result.md" 2>/dev/null || true; exit 0; fi
-          node --test aqa/ 2>&1 | tail -3
+          # node 22 treats a bare dir as a module path (MODULE_NOT_FOUND) and pipefail then aborted the step before the PR was opened
+          (node --test aqa/*.test.mjs 2>&1 | tail -3) || echo "::warning::kit unit tests failed; PR CI decides"
           sha=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['sha'][:8])" "$RUNNER_TEMP/af/plan.json")
           br="aqa-autofix/kit-$sha"; git checkout -q -b "$br"
           git -c user.name="nb-autofix" -c user.email="nb-autofix@users.noreply.github.com" commit -qam "fix(aqa-kit): auto-fix of infra/spec failures from the Dev replay @$sha
