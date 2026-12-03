@@ -288,9 +288,21 @@ jobs:
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           eval "$(ssh-agent -s)"
           printf '%s\n' "$SSH_KEY" | ssh-add -
-          [ -z "$SSH_KEY_DO" ] || printf '%s\n' "$SSH_KEY_DO" | ssh-add - 2>/dev/null || true
+          [ -z "$SSH_KEY_DO" ] || printf '%s\n' "$SSH_KEY_DO" | ssh-add - || echo "::warning::DIGITALOCEAN_SSH_KEY could not be loaded"
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          ssh-add -l    # public fingerprints only: compare with the key the VM accepts
+
+      - name: SSH probe (fail early and say which secret scope to fix)
+        env:
+          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+        run: |
+          # 2026-12-02: the old per-repo workflows ran with the CALLER repo's secrets (so360-help-fe has its own
+          # CONTABO_SSH_KEY / SERVER_IP / PROD_SERVER_IP); this repo only sees the older org-level ones -> publickey denied.
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -o BatchMode=yes "root@$SERVER_IP" true || {
+            echo "::error::SSH probe to the $IN_BRANCH VM failed: the SSH_KEY/SERVER_IP secrets visible to neonbee-devops (org-level) are not the ones the per-repo workflows used. Set repo secrets CONTABO_SSH_KEY, DIGITALOCEAN_SSH_KEY, SERVER_IP, PROD_SERVER_IP on Neonbee-ai/neonbee-devops."
+            exit 1; }
 
       - name: Node ABI must match the VM (live backend only; native modules ship prebuilt)
         if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}

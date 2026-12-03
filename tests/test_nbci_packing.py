@@ -205,13 +205,13 @@ class Quota(unittest.TestCase):
         n = 0
         while L.fits(LIVE_LEGACY, room) and L.may_start(LIVE_LEGACY, 'ok', room['vcpu'], reserve):
             room = L.take(LIVE_LEGACY, room); n += 1
-        self.assertEqual(n, 1)                    # reserve 16: 1 big legacy VM (8 slots) leaves 22 vCPU for deploys
+        self.assertEqual(n, 2)                    # reserve 8 (user 2026-12-03, was 16): 2 big legacy VMs (16 slots) leave 14 vCPU for deploys
         d, r2 = 0, dict(room)
         while L.fits(PROD, room): room = L.take(PROD, room); d += 1
-        self.assertEqual(d, 2)                    # 2 big deploy VMs = 8 deploy slots
+        self.assertEqual(d, 1)                    # 1 big deploy VM = 4 deploy slots (reserve 8)
         small, s = L.size_variants([PROD])[0], 0
         while L.fits(small, r2): r2 = L.take(small, r2); s += 1
-        self.assertEqual(s, 5)                    # or 5 small deploy VMs = 10 slots: vCPU 22 // 4, inside 6 free IPs
+        self.assertEqual(s, 3)                    # or 3 small deploy VMs = 6 slots: vCPU 14 // 4 (reserve 8)
 
     def test_given_the_spend_cap_then_the_packed_legacy_lane_still_starts(self):
         self.assertTrue(L.may_start(LIVE_LEGACY, 'capped', 12, 4))
