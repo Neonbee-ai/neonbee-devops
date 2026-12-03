@@ -58,5 +58,60 @@ class FullPoll(unittest.TestCase):
             gate.set(); nbci.POLL['thread'].join(5)
 
 
+class FakeGh:
+    """GitHub stand-in: run lists keyed by query string, jobs keyed by run id."""
+    def __init__(self, unfiltered, queued=(), in_progress=(), jobs=None, pushed='2999-01-01T00:00:00Z'):
+        self.lists = {'per_page=30': list(unfiltered), 'status=queued&per_page=30': list(queued),
+                      'status=in_progress&per_page=30': list(in_progress)}
+        self.jobs, self.pushed = jobs or {}, pushed
+
+    def __call__(self, path, method='GET', body=None, cache=False, app=False):
+        if path.startswith('orgs/'):
+            return [{'name': 'neonbee-devops', 'full_name': 'O/neonbee-devops', 'archived': False, 'pushed_at': self.pushed}]
+        if '/jobs?' in path:
+            return {'jobs': self.jobs.get(int(path.split('/runs/')[1].split('/')[0]), [])}
+        return {'workflow_runs': self.lists[path.split('?', 1)[1]]}
+
+
+def run(i, status):
+    return {'id': i, 'status': status}
+
+
+def gjob(i, status='queued', labels=('self-hosted', 'nb-auto')):
+    return {'id': i, 'name': 'unit', 'status': status, 'labels': list(labels), 'created_at': '2026-12-02T16:55:17Z'}
+
+
+class ActiveRuns(unittest.TestCase):
+    def test_given_the_status_filter_returns_nothing_for_a_queued_run_then_the_unfiltered_list_still_finds_it(self):
+        gh = FakeGh(unfiltered=[run(1, 'queued'), run(2, 'completed')])        # GitHub 2026-12-02: filtered lists empty
+        self.assertEqual([r['id'] for r in nbci.active_runs(gh, 'O/neonbee-devops')], [1])
+
+    def test_given_an_older_active_run_beyond_the_newest_page_then_the_filtered_list_still_finds_it(self):
+        gh = FakeGh(unfiltered=[], in_progress=[run(7, 'in_progress')])
+        self.assertEqual([r['id'] for r in nbci.active_runs(gh, 'O/neonbee-devops')], [7])
+
+    def test_given_the_same_run_in_several_lists_then_it_is_returned_once(self):
+        gh = FakeGh(unfiltered=[run(1, 'queued')], queued=[run(1, 'queued')])
+        self.assertEqual([r['id'] for r in nbci.active_runs(gh, 'O/neonbee-devops')], [1])
+
+    def test_given_only_completed_runs_then_none_is_active(self):
+        gh = FakeGh(unfiltered=[run(1, 'completed')], queued=[run(2, 'completed')])
+        self.assertEqual(nbci.active_runs(gh, 'O/neonbee-devops'), [])
+
+
+class QueuedJobs(unittest.TestCase):
+    def test_given_queued_nb_auto_jobs_in_a_run_the_status_filter_misses_then_the_poll_reports_them(self):
+        gh = FakeGh(unfiltered=[run(46928579694, 'queued')],
+                    jobs={46928579694: [gjob(1, 'completed'), gjob(2), gjob(3)]})
+        out = nbci.queued_jobs(gh, {})
+        self.assertEqual(sorted(out), [2, 3])
+        self.assertEqual(out[2]['labels'], ['self-hosted', 'nb-auto'])
+        self.assertEqual(out[2]['repo'], 'neonbee-devops')
+
+    def test_given_the_repo_is_outside_the_poll_window_and_not_recent_then_it_is_not_polled(self):
+        gh = FakeGh(unfiltered=[run(1, 'queued')], jobs={1: [gjob(2)]}, pushed='2000-01-01T00:00:00Z')
+        self.assertEqual(nbci.queued_jobs(gh, {}), {})
+
+
 if __name__ == '__main__':
     unittest.main()

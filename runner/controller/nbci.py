@@ -180,6 +180,20 @@ def on_event(kind, ev):
 
 
 # ── GitHub / GCE state ──────────────────────────────────────────────────────────────────────────────
+def active_runs(gh, full_name):
+    """Runs of one repo that may hold queued jobs, de-duplicated by id. The status-filtered lists alone miss runs:
+    GitHub's ?status=queued / in_progress returned total_count 0 for neonbee-devops central-deploy / nb-gate runs
+    whose status WAS queued (a later job waiting after route/fetch finished), so the full poll dropped their
+    nb-auto jobs and no VM was bought (2026-12-02: jobs=8 -> 1 at 17:01). The unfiltered newest page is the truth
+    for recent runs; the filtered lists still reach older active runs beyond that page."""
+    out = {}
+    for q in ('per_page=30', 'status=queued&per_page=30', 'status=in_progress&per_page=30'):
+        for run in gh('repos/%s/actions/runs?%s' % (full_name, q), cache=True)['workflow_runs']:
+            if run.get('status') != 'completed':
+                out.setdefault(run['id'], run)
+    return list(out.values())
+
+
 def queued_jobs(gh, recent=None):
     """Slow-poll truth for the job table (webhooks can be missed). Repos pushed in the last 2 h, plus repos with a
     webhook event in the last 2 h (recent: {repo: unix time}): a re-run or workflow_dispatch never moves pushed_at,
@@ -189,9 +203,7 @@ def queued_jobs(gh, recent=None):
     for r in gh('orgs/%s/repos?sort=pushed&direction=desc&per_page=100' % ORG, cache=True):
         if r['archived'] or ((not r['pushed_at'] or ts(r['pushed_at']) < since) and r['name'] not in hot):
             continue
-        runs = gh('repos/%s/actions/runs?status=queued&per_page=30' % r['full_name'], cache=True)['workflow_runs'] + \
-            gh('repos/%s/actions/runs?status=in_progress&per_page=30' % r['full_name'], cache=True)['workflow_runs']
-        for run in runs:
+        for run in active_runs(gh, r['full_name']):
             for j in gh('repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100' % (r['full_name'], run['id']), cache=True)['jobs']:
                 if j['status'] == 'queued' and j['labels']:
                     out[j['id']] = {'id': j['id'], 'repo': r['name'], 'name': j['name'], 'labels': j['labels'],

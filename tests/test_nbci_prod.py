@@ -647,6 +647,7 @@ class PollSeesReruns(unittest.TestCase):
                 return [{'name': 'so360-help-fe', 'full_name': 'Neonbee-ai/so360-help-fe', 'archived': False, 'pushed_at': iso(pushed)}]
             if 'status=queued' in path: return {'workflow_runs': [{'id': 7}]}
             if 'status=in_progress' in path: return {'workflow_runs': []}
+            if path.endswith('/actions/runs?per_page=30'): return {'workflow_runs': []}    # unfiltered newest page
             if '/jobs?' in path:
                 return {'jobs': [{'id': 1, 'status': 'queued', 'labels': ['self-hosted', 'nb-deploy'], 'name': 'build-deploy',
                                   'created_at': iso(time.time() - 30)}]}
