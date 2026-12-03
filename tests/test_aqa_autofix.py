@@ -192,6 +192,15 @@ class WorkflowContract(unittest.TestCase):
     def test_given_agent_output_then_guards_block_migrations_and_files_outside_the_kit(self):
         w = wf(); self.assertIn('fix touches migrations/SQL/workflows/env: human only', w); self.assertIn('kit agent touched files outside the kit', w)
 
+    def test_given_the_kit_guard_step_then_node_tests_use_a_glob_and_cannot_abort_the_pr(self):
+        w = wf(); step = w[w.index('Guard + PR to neonbee-qa'):]
+        self.assertNotRegex(step, r'node --test aqa/(\s|$)'); self.assertIn('node --test aqa/*.test.mjs', step)
+        self.assertRegex(step, r'node --test aqa/\*\.test\.mjs[^\n]*\|\| echo')
+        self.assertNotIn('node --test aqa/ ', open(os.path.join(ROOT, 'runner', 'autofix', 'prompts', 'kit.md')).read())
+
+    def test_given_the_kit_result_file_outside_the_checkout_then_write_rule_uses_the_double_slash_absolute_form(self):
+        w = wf(); self.assertIn('"Write(/$RESULT_FILE)"', w); self.assertNotIn('"Write($RESULT_FILE)"', w)
+
     def test_given_the_api_key_then_it_is_only_passed_as_a_secret_env(self):
         w = wf(); self.assertEqual(w.count('secrets.AQA_AUTOFIX_ANTHROPIC_KEY'), 3); self.assertNotRegex(w, r'echo .*ANTHROPIC')
 
