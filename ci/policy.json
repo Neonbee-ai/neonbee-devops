@@ -53,6 +53,7 @@
   },
   "aqa": {
     "daily_cap": 40,
+    "per_target_daily_cap": 3,
     "max_live": 3,
     "requeue_backoff_min": [10, 20, 40],
     "run_expiry_s": 21600,

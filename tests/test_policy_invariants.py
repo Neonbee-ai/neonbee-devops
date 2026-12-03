@@ -87,6 +87,12 @@ class UserDecisions(unittest.TestCase):
         v = POLICY['vm']
         self.assertGreater(v['max_run_s']['packed_vm'] - v['backstop_s'], v['job_max_s'])
 
+    def test_given_aqa_caps_then_the_global_cap_is_40_and_each_target_gets_a_smaller_share(self):
+        a = POLICY['aqa']
+        self.assertEqual(a['daily_cap'], 40); self.assertEqual(a['per_target_daily_cap'], 3)
+        self.assertLess(a['per_target_daily_cap'], a['daily_cap'])
+        self.assertIn('per_target_daily_cap', json.load(open(SCHEMA_PATH))['properties']['aqa']['required'])
+
     def test_given_budget_then_one_daily_cap_of_4_and_no_sub_budget(self):
         b = POLICY['budget']
         self.assertEqual(b['daily_usd'], 4)
@@ -176,7 +182,7 @@ class LoaderEqualsPolicy(unittest.TestCase):
 
     def test_given_aqa_json_then_it_holds_no_policy_knob(self):
         a = json.load(open(os.path.join(ROOT, 'ci', 'aqa.json')))
-        for k in ('daily_cap', 'max_live', 'max_run_s', 'backstop_s'):
+        for k in ('daily_cap', 'per_target_daily_cap', 'max_live', 'max_run_s', 'backstop_s'):
             self.assertNotIn(k, a)
 
     def test_given_org_scaler_role_then_its_overrides_apply_and_budget_is_the_one_budget(self):

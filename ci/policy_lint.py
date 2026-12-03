@@ -19,7 +19,7 @@ SKIP_DIRS = {'__pycache__', 'node_modules', '.git'}
 NBCI_LABEL = re.compile(r'^(runner-vm|nb-[a-z]+|nbci[\w-]*)$')
 BAD_LABEL = re.compile(r'ubuntu-latest|macmini|mac-mini|contabo|\bmini\b|macos', re.I)
 # names of lifecycle / time / cost knobs
-WORD = (r'idle|life(?:time)?|max_?run|timeout|_cap\b|\bcap_|daily_cap|retr(?:y|ies)|attempts?|backoff|grace|ttl|max_?age|'
+WORD = (r'idle|life(?:time)?|max_?run|timeout|_cap\b|\bcap_|daily_cap|per_target_daily_cap|retr(?:y|ies)|attempts?|backoff|grace|ttl|max_?age|'
         r'expir\w*|budget|max_?vms|max_?live|stale|deadline|window')
 NAME = r'(?:[A-Za-z_][\w.-]*)?(?:%s)[\w.-]*' % WORD
 KNOB = [

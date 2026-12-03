@@ -401,7 +401,10 @@ def delete_vm(gh, gcp, vm, runner, why):
     rs = runner if isinstance(runner, list) else [runner] if runner else []
     if any(r.get('busy') for r in rs) and vm['status'] not in L.DEAD and why != 'job completed' and not hard:
         return False
-    log('delete', vm['name'], why)
+    if vm['status'] == 'STOPPING' and why.startswith('no job'):      # already deleted, only listed while it stops: the idempotent re-delete is not idle time
+        log('delete retry', vm['name'], 'stopping, age %ss' % (why.split()[2].rstrip('s') if len(why.split()) > 2 else '?'))
+    else:
+        log('delete', vm['name'], why)
     if DRY:
         return True
     if vm['status'] not in L.DEAD and why != 'job completed':
@@ -658,6 +661,8 @@ def live_aqa(gcp):
 def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiting=0, kit_sha=''):
     ast = st.setdefault('aqa', {})
     live, existing = None, {}
+    pending = A.order_pending(pending, ast, cfg)       # least-recently-run (repo, env) first: the daily cap spreads over repos
+    tcap = P.get('aqa.per_target_daily_cap', POL)
     for ev in pending:
         if ev.get('not_before', 0) > now:                 # env_unhealthy re-queue backoff (10/20/40 min): held, not dropped
             later.append(ev); continue
@@ -666,11 +671,13 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
         key = A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha, env or ''), env or '')
         if not env:
             continue
-        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, P.get('aqa.daily_cap', POL)), A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha, env or '')))
+        target = A.last_key(repo, env)
+        ok, why = A.may_trigger(ast, key, today, A.cap_for(ev, P.get('aqa.daily_cap', POL)), A.dedupe_key(repo, run['head_sha'], A.kit_for(ev, ast.get('last', {}), kit_sha, env or '')),
+                                target=target, target_cap=A.cap_for(ev, tcap))
         if not ok:
             log('aqa skip', key, why)
             if why == 'daily cap': alert_once(st, now, 'AQA daily cap reached (%s)' % P.get('aqa.daily_cap', POL))
-            if why == 'daily cap' and ev.get('retries'): later.append(ev)      # an env_unhealthy re-queue is never lost to the cap
+            if why in ('daily cap', 'target cap') and ev.get('retries'): later.append(ev)      # an env_unhealthy re-queue is never lost to the cap
             continue
         try:
             why_gate = A.gate_blocks(gh('repos/%s/%s/commits/%s/check-runs?per_page=100' % (ORG, repo, run['head_sha']))['check_runs'])
@@ -708,7 +715,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
             except Exception as e: existing, live = {}, 0; log('aqa live count', str(e)[:100])
         name = A.vm_name(env, run['head_sha'], ev.get('retries', 0) + 1)       # a re-queue never collides with the previous attempt's (possibly TERMINATED) VM
         if name in existing:            # already created (a restart lost the record, or the webhook + 10-min reconcile raced): never a 2nd VM
-            log('aqa exists', name, key, existing[name]); A.record(ast, key, today, now); continue
+            log('aqa exists', name, key, existing[name]); A.record(ast, key, today, now, target); continue
         if live >= L.aqa_max_live(P.get('aqa.max_live', POL), ci_waiting):
             later.append(ev); continue                  # IP / vCPU caps: queue, retried next pass
         machine, workers = A.sizing(len(ids), ci_waiting)
@@ -719,7 +726,7 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
                            gh_token='' if DRY else A.gh_token_for(gh, repo, log))
         vm_cfg = dict(cfg, machine=machine, startup_script=script)
         if DRY:
-            log('DRY aqa create', name, env, key); A.record(ast, key, today, now); continue
+            log('DRY aqa create', name, env, key); A.record(ast, key, today, now, target); continue
         made = False
         for z in ZONES:
             try:
@@ -734,10 +741,10 @@ def _aqa_events(gh, gcp, st, now, today, failures, cfg, pending, later, ci_waiti
                 failures.append((z, k)); log('aqa create failed', z, k, str(e)[:160])
                 if k in ('billing', 'quota'): break
         if made is None:
-            A.record(ast, key, today, now); existing[name] = 'EXISTS'; save_state(st); continue
+            A.record(ast, key, today, now, target); existing[name] = 'EXISTS'; save_state(st); continue
         if made:
             live += 1; existing[name] = 'PROVISIONING'
-            A.record(ast, key, today, now); save_state(st)      # persisted at once: a restart before the pass ends never re-creates it
+            A.record(ast, key, today, now, target); save_state(st)      # persisted at once: a restart before the pass ends never re-creates it
             st.setdefault('aqa_runs', {})[name] = {'repo': repo, 'sha': run['head_sha'], 'env': env, 'created': now,
                                                    'evidence': cfg['evidence_template'].format(env=A.aqa_env(env), sha=run['head_sha'], repo=repo),
                                                    'tasks': ids, 'key': key, 'retries': ev.get('retries', 0), 'event': ev}
