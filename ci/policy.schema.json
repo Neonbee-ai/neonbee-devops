@@ -137,7 +137,7 @@
         "devops_repo": { "type": "string" },
         "central_branches": { "type": "array", "items": { "type": "string" } },
         "live_branches": { "type": "array", "items": { "type": "string" } },
-        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
         "live_repos": { "type": "array", "items": { "type": "string" } },
         "dedupe_s": { "type": "integer", "minimum": 0 },
         "cf_purge": { "type": "object", "additionalProperties": false, "required": ["zone_secret", "token_secret"],
