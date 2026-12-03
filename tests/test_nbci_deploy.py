@@ -396,4 +396,19 @@ class TestDeploySshMatchesOldWorkflows(unittest.TestCase):
 
     def test_given_ssh_step_when_run_then_no_secret_expression_in_run(self):
         self.assertNotIn('secrets.', self.ssh['run'])
-        self.assertEqual(self.ssh['run'].count('ssh-add'), 2)
+        self.assertEqual(self.ssh['run'].count('| ssh-add -'), 2)
+
+    def test_given_a_publickey_denial_then_a_probe_runs_before_rsync_and_names_the_secret_scope(self):
+        steps = self.new['jobs']['deploy']['steps']
+        names = [x.get('name', '') for x in steps]
+        probe = next(i for i, n in enumerate(names) if n.startswith('SSH probe'))
+        self.assertLess(names.index('SSH agent'), probe)
+        self.assertLess(probe, next(i for i, n in enumerate(names) if n.startswith('rsync the artifact')))
+        run = steps[probe]['run']
+        self.assertIn('BatchMode=yes', run)
+        self.assertIn('CONTABO_SSH_KEY', run)
+        self.assertNotIn('secrets.', run)
+
+    def test_given_the_second_key_fails_to_load_then_it_is_reported_not_swallowed(self):
+        self.assertNotIn('2>/dev/null', next(l for l in self.ssh['run'].splitlines() if 'SSH_KEY_DO"' in l and 'ssh-add' in l))
+        self.assertIn('ssh-add -l', self.ssh['run'])

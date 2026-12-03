@@ -125,7 +125,8 @@ def _dispatch(gh, pl, policy, dry, log):
 def sweep(gh, pending, policy, now, dry, log, alert):
     """Follow the persisted `pending` PRs. The gate.yml runs are listed ONCE per pass. A finished run (success/failure) is
     mirrored in the PR comment and the PR is forgotten; a running one is announced once. No run from the nbci App after
-    redispatch_after_s: dispatch again once; still none after another window: alert once and forget it. A PR that closed
+    redispatch_after_s: dispatch again once; still none after another window: alert once and keep watching until pending_ttl_s
+    (2026-12-02: a run found late, after the alert, never got its PR comment because the entry had been forgotten). A PR that closed
     or moved to a new head sha is dropped. Entries older than pending_ttl_s are dropped. Never raises."""
     g = _gate(policy)
     wait, owner = g['redispatch_after_s'], policy['deploy']['devops_repo'].split('/')[0]
@@ -148,8 +149,8 @@ def sweep(gh, pending, policy, now, dry, log, alert):
                 if not e.get('announced') and upsert_comment(gh, owner, e['repo'], e['pr'], e['sha'], r, policy, dry, log):
                     e['announced'] = True
                 continue
-            if disp is not None and now - disp < wait:
-                continue
+            if e.get('alerted') or (disp is not None and now - disp < wait):
+                continue                            # alerted: kept (not forgotten) so a LATE run still gets its comment
             pr = gh('repos/%s/%s/pulls/%s' % (owner, e['repo'], e['pr']))
             if pr.get('state') != 'open' or (pr.get('head') or {}).get('sha') != e['sha']:
                 del pending[k]
@@ -161,7 +162,7 @@ def sweep(gh, pending, policy, now, dry, log, alert):
                 continue
             alert('central gate: %s#%s has no %s run from the nbci App %ds after a second dispatch (head %s)' % (
                 e['repo'], e['pr'], g['check_name'], now - since, e['sha'][:9]))
-            del pending[k]
+            e['alerted'] = True                     # a run may still appear (queued for hours): pending_ttl_s forgets it
         except Exception as ex:
             log('central gate sweep error', k, ex)
 

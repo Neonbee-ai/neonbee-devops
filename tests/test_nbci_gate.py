@@ -366,10 +366,21 @@ class Redispatch(unittest.TestCase):
         self.assertTrue(self.pend['%s#7' % BE]['redispatched'])
         self.assertEqual(self.alerts, [])
 
-    def test_given_still_no_run_after_the_second_window_then_one_alert_and_it_is_forgotten(self):
-        self.sweep(self.W); self.sweep(2 * self.W); self.sweep(3 * self.W)
+    def test_given_still_no_run_after_the_second_window_then_one_alert_and_it_is_kept_until_the_ttl(self):
+        self.sweep(self.W); self.sweep(2 * self.W); self.sweep(3 * self.W); self.sweep(4 * self.W)
         self.assertEqual(len(self.posts), 1)
         self.assertEqual(len(self.alerts), 1)
+        self.assertEqual(list(self.pend), ['%s#7' % BE])
+        self.sweep(POLICY['gate']['pending_ttl_s'] + 1)
+        self.assertEqual(self.pend, {})
+
+    def test_given_a_run_appears_after_the_alert_then_its_verdict_comment_is_still_posted(self):
+        self.sweep(self.W); self.sweep(2 * self.W); self.sweep(3 * self.W)
+        self.assertEqual(len(self.alerts), 1)
+        self.runs = [run()]
+        self.sweep(4 * self.W)
+        self.assertEqual([c[0] for c in self.comments], ['POST'])
+        self.assertIn('passed', self.comments[0][1]['body'])
         self.assertEqual(self.pend, {})
 
     def test_given_a_running_gate_run_then_it_is_announced_once_and_kept_without_dispatch(self):
