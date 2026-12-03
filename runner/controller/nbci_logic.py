@@ -67,15 +67,28 @@ def spend_state(spent, cap):
     return 'capped' if r >= 1 else 'warn80' if r >= 0.8 else 'warn50' if r >= 0.5 else 'ok'
 
 
-def may_start(c, spend, free_vcpu, reserve_deploy):
-    """Priority deploy > gate > AutoQA inside one quota. Deploy may use every free vCPU and ignores the
-    spend cap (a pipeline that already passed its gate must be able to finish); other classes keep
-    reserve_deploy vCPUs free and stop at the cap."""
+def may_start(c, spend, free_vcpu, reserve_deploy, held_for_gate=0):
+    """Priority deploy > gate > packed legacy lane > AutoQA inside one quota. Deploy may use every free vCPU and
+    ignores the spend cap (a pipeline that already passed its gate must be able to finish); other classes keep
+    reserve_deploy vCPUs free and stop at the cap. held_for_gate: vCPU of gate/untrusted VMs refused earlier in the
+    same pass for want of room; the legacy lane leaves that free too, so a legacy backlog can never take the room a
+    queued PR gate is waiting for (2026-12-03: gate run 47162533043 queued 11 min behind legacy VMs, room=15)."""
     if c['priority'] == 0:
         if c.get('spot'):       # packed legacy CI lane (priority 0, Spot): ignores the spend cap, never takes the deploy reserve
-            return free_vcpu - reserve_deploy >= c['vcpu']
+            return free_vcpu - reserve_deploy - held_for_gate >= c['vcpu']
         return free_vcpu >= c['vcpu']
     return spend != 'capped' and free_vcpu - reserve_deploy >= c['vcpu']
+
+
+def legacy_lane(c):
+    """The packed Spot legacy CI lane (priority 0, Spot). It ranks after the gate classes when VMs are bought."""
+    return c.get('priority', 9) == 0 and bool(c.get('spot'))
+
+
+def gate_hold(c, spend, could_run):
+    """vCPU a refused VM of class c holds back from the legacy lane for the rest of the pass: only a gate-side class
+    (priority >= 1) that was refused for room alone (not the spend cap, minutes cap or a missing image)."""
+    return c['vcpu'] if c.get('priority', 9) >= 1 and spend != 'capped' and could_run else 0
 
 
 def autoqa_allowance(free_vcpu, reserve_deploy, waiting_ci_vcpu):
@@ -736,7 +749,9 @@ def plan_packed(waiting, supply_by_class, classes, now=None, spill_s=ROUTE_SPILL
         if c and c.get('host') != 'controller':
             need[c['name']] = need.get(c['name'], 0) + 1
     out = []
-    for c in sorted(classes, key=lambda c: (c.get('priority', 9), bool(c.get('spot')))):
+    # deploy (priority 0, standard) > gate classes (priority >= 1) > packed Spot legacy lane: the create loop buys in
+    # this order, so a queued PR gate gets the room before a legacy backlog does
+    for c in sorted(classes, key=lambda c: (legacy_lane(c), c.get('priority', 9), bool(c.get('spot')))):
         sn = c['name'] + SMALL_SUFFIX
         n = need.get(c['name'], 0) - supply_by_class.get(c['name'], 0) - supply_by_class.get(sn, 0)
         out += size_plan(c, n, live_by_class.get(sn, 0))

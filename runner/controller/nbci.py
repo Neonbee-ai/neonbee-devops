@@ -1166,8 +1166,9 @@ def tick(gh, gcp, st, mode='scale'):
             cap, image = {'vcpu': 0, 'ips': 0, 'instances': 0, 'ssd_gb': 0}, None; failures.append(('-', L.classify_gce_error(str(e))))
         room = cap['vcpu']
         reserve = cfg['quota']['reserve_deploy_vcpu']
+        held = 0          # vCPU of gate VMs refused for room this pass: the legacy lane leaves it free (L.may_start)
         for c in want:
-            if image and L.minutes_room(c, vm_room) and L.fits(c, cap) and L.may_start(c, spend, cap['vcpu'], reserve):
+            if image and L.minutes_room(c, vm_room) and L.fits(c, cap) and L.may_start(c, spend, cap['vcpu'], reserve, held):
                 if create_vm(gh, gcp, c, failures, image, issued):
                     started = True; cap = L.take(c, cap); room = cap['vcpu']
                     for _ in range(L.slots_of(c)):
@@ -1177,8 +1178,10 @@ def tick(gh, gcp, st, mode='scale'):
                     kinds = ','.join(sorted({k for _, k in failures})) or 'api'
                     notify(st, 'VM create failed: class %s (%s) in every zone tried; its jobs wait for the next pass or the fallback runner'
                            % (c['name'], kinds), key='create' + c['name'] + kinds)
-            elif spend != 'capped' and not L.fits(c, cap) and not any(v['status'] == 'RUNNING' for v in live):
-                failures.append(('-', 'quota'))          # nothing of ours running, yet no room: someone else holds it
+            else:
+                held += L.gate_hold(c, spend, bool(image) and L.minutes_room(c, vm_room))
+                if spend != 'capped' and not L.fits(c, cap) and not any(v['status'] == 'RUNNING' for v in live):
+                    failures.append(('-', 'quota'))      # nothing of ours running, yet no room: someone else holds it
     if gce_ok and not SCALER and every(st, 'aqa-reap', 120, now):
         try:
             for name, why in reap_aqa(gcp):

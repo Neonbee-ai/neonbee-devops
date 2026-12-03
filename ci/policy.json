@@ -88,6 +88,7 @@
     "sync_secrets": 15,
     "rollback": 30,
     "gate_build": 25,
+    "gate_check": 60,
     "fetch": 10,
     "ship": 15
   },
