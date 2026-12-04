@@ -38,6 +38,32 @@ BASE_ENV_SECRETS = {
 _TEST_ONLY = {'ANTHROPIC_API_KEY': ['ANTHROPIC_API_KEY_DEV', 'ANTHROPIC_API_KEY'], 'AWS_ACCESS_KEY_ID': ['AWS_ACCESS_KEY_ID_DEV', 'AWS_ACCESS_KEY_ID'],
               'AWS_SECRET_ACCESS_KEY': ['AWS_SECRET_ACCESS_KEY_DEV', 'AWS_SECRET_ACCESS_KEY']}   # dev/staging use a separate key (test spend apart from prod)
 SECRET_ALIASES = {'develop': _TEST_ONLY, 'qa': dict(_TEST_ONLY, STOREFRONT_JWT_SECRET=['STOREFRONT_JWT_SECRET_STAGING']), 'main': {}}
+# Secrets reach the deploy steps ONLY as an explicit allow-list: each step maps exactly the names it needs as
+# NBS_<NAME>: ${{ secrets.<NAME> }} (never toJSON(secrets): that hands every secret, incl. the App key and SSH keys, to the
+# step, and GitHub refuses to start such a run - 2026-12-04 action_required with zero jobs). Tests keep the map == needed_secrets().
+SECRET_ENV_PREFIX = 'NBS_'
+# control-plane secrets never go into a service .env (repo code on the VM reads it)
+NEVER_IN_SERVICE_ENV = frozenset({'NBCI_APP_PRIVATE_KEY', 'CONTABO_SSH_KEY', 'DIGITALOCEAN_SSH_KEY', 'PULSE_TOKEN',
+                                  'AQA_AUTOFIX_ANTHROPIC_KEY', 'PAT_TOKEN', 'SERVER_IP', 'PROD_SERVER_IP'})
+
+
+def needed_secrets(policy, step):
+    """Secret names a deploy step may see: 'env' (service .env), 'cf' (Cloudflare purge) or 'swagger' (catalog publish)."""
+    d = _deploy(policy)
+    if step == 'cf':
+        return {d['cf_purge']['zone_secret'], d['cf_purge']['token_secret']}
+    if step == 'swagger':
+        return {d['swagger']['token_secret']}
+    names = {n for b in BASE_ENV_SECRETS.values() for srcs in b.values() for n in srcs}
+    for svc in d['services'].values():
+        for key in svc.get('extra_env_secrets', []):
+            names.update(n for al in SECRET_ALIASES.values() for n in al.get(key, [key]))
+    return names
+
+
+def secrets_from_env(environ):
+    """{NAME: value} from the step's NBS_<NAME> env vars (empty values dropped, like an unset secret)."""
+    return {k[len(SECRET_ENV_PREFIX):]: v for k, v in environ.items() if k.startswith(SECRET_ENV_PREFIX) and v}
 BE_EXCLUDES = ['.env*', '.slot', 'dist-prev', '.nb-ecosystem.*.json', 'ecosystem.config*', 'logs', 'uploads']     # VM-owned files an artifact sync must never delete
 
 
@@ -241,7 +267,7 @@ def check_cfg(cfg):
         if not RE_MEM.match(str(cfg['pm2_max_memory'])):
             raise SystemExit('pm2_max_memory must look like 400M, got %r' % (cfg['pm2_max_memory'],))
         for name in cfg['extra_env_secrets']:
-            if not RE_SECRET_NAME.match(str(name)):
+            if not RE_SECRET_NAME.match(str(name)) or name in NEVER_IN_SERVICE_ENV:
                 raise SystemExit('bad secret name in extra_env_secrets: %r' % (name,))
         parse_env_lines(cfg['extra_env'])
     elif cfg['cf_purge_urls'] != '':
@@ -440,8 +466,8 @@ def main(argv):
         return 0 if reload_ok(prev, sys.stdin.read(), argv[2]) else 1
     elif cmd == 'pm2-plan':     # pm2-plan NAME INSTANCES  (jlist on stdin) -> reload | start
         print(pm2_plan(sys.stdin.read(), argv[2], argv[3]))
-    elif cmd == 'env-render':   # env-render OUT [--strict]  (cfg in env CFG, secrets JSON in env SECRETS_JSON, sha in env IN_SHA); prints NAMES only
-        cfg, sec = json.loads(os.environ['CFG']), json.loads(os.environ.get('SECRETS_JSON') or '{}')
+    elif cmd == 'env-render':   # env-render OUT [--strict]  (cfg in env CFG, secrets in env NBS_<NAME>, sha in env IN_SHA); prints NAMES only
+        cfg, sec = json.loads(os.environ['CFG']), secrets_from_env(os.environ)
         text, keys, missing = render_env(cfg, sec, os.environ['IN_SHA'])
         fd = os.open(argv[2], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'w') as f:
@@ -457,10 +483,10 @@ def main(argv):
         fd = os.open(argv[4], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'w') as f:
             f.write(merged)
-    elif cmd == 'cf-purge':     # cfg in env CFG, secrets JSON in env SECRETS_JSON
+    elif cmd == 'cf-purge':     # cfg in env CFG, secrets in env NBS_<NAME>
         import nbci_policy
-        cf_purge(json.loads(os.environ['CFG']), json.loads(os.environ.get('SECRETS_JSON') or '{}'), nbci_policy.POLICY)
-    elif cmd == 'swagger-publish':   # swagger-publish SSH_TARGET  (cfg in env CFG, secrets JSON in env SECRETS_JSON)
+        cf_purge(json.loads(os.environ['CFG']), secrets_from_env(os.environ), nbci_policy.POLICY)
+    elif cmd == 'swagger-publish':   # swagger-publish SSH_TARGET  (cfg in env CFG, secrets in env NBS_<NAME>)
         import nbci_policy
         cfg, sw = json.loads(os.environ['CFG']), nbci_policy.POLICY['deploy']['swagger']
 
@@ -469,7 +495,7 @@ def main(argv):
                                 'curl -sf -m %d http://127.0.0.1:%d%s' % (sw['fetch_s'], int(cfg['port']), path)],
                                capture_output=True, text=True, timeout=sw['fetch_s'] * 3)
             return r.stdout if r.returncode == 0 else ''
-        swagger_publish(cfg, json.loads(os.environ.get('SECRETS_JSON') or '{}'), nbci_policy.POLICY, fetch)
+        swagger_publish(cfg, secrets_from_env(os.environ), nbci_policy.POLICY, fetch)
     elif cmd == 'stage':
         print(stage(argv[2], argv[3], argv[4]))
     elif cmd == 'verify':
