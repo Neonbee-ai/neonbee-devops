@@ -129,6 +129,15 @@ jobs:
           persist-credentials: false
           sparse-checkout: packages
           path: so360-shell-fe
+      - name: Next.js build env (nextjs kinds only; public values only - server secrets stay in the VM-owned .env)
+        # Written HERE (fetch runs no repo code) so build keeps zero secrets. Only the two public Supabase values (they are
+        # inlined into the browser bundle anyway) + policy next_env; the old nextjs workflow baked the same into .env.local.
+        if: ${{ startsWith(needs.route.outputs.kind, 'nextjs') }}
+        env:
+          CFG: ${{ needs.route.outputs.cfg }}
+          NB_PUB_NEXT_PUBLIC_SUPABASE_URL: ${{ env.IN_BRANCH == 'develop' && (secrets.SUPABASE_URL_DEV || secrets.SUPABASE_URL) || secrets.SUPABASE_URL }}
+          NB_PUB_NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ env.IN_BRANCH == 'develop' && (secrets.SUPABASE_ANON_KEY_DEV || secrets.SUPABASE_ANON_KEY) || secrets.SUPABASE_ANON_KEY }}
+        run: python3 devops/runner/controller/nbci_deploy_kinds.py next-env > app/.env.local
       - name: Archive the sources (no repo code runs here)
         run: tar -czf src.tgz devops app $(test -d so360-shell-fe && echo so360-shell-fe)
       - uses: actions/upload-artifact@v4.6.2
@@ -293,9 +302,19 @@ jobs:
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
           ssh-add -l    # public fingerprints only: compare with the key the VM accepts
 
+      - name: SSH agent - per-service VM key (policy ssh_key_secret, e.g. STOREFRONT_PROD_SSH_KEY)
+        if: ${{ fromJSON(needs.route.outputs.cfg).ssh_key_secret != '' }}
+        env:
+          SSH_KEY_VM: ${{ secrets[fromJSON(needs.route.outputs.cfg).ssh_key_secret] }}
+        run: |
+          kn=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ssh_key_secret)
+          [ -n "$SSH_KEY_VM" ] || { echo "::error::secret $kn is not set on Neonbee-ai/neonbee-devops"; exit 1; }
+          printf '%s\n' "$SSH_KEY_VM" | ssh-add -
+          ssh-add -l
+
       - name: SSH probe (fail early and say which secret scope to fix)
         env:
-          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ secrets[fromJSON(needs.route.outputs.cfg).server_ip_secret] }}
         run: |
           # 2026-12-02: the old per-repo workflows ran with the CALLER repo's secrets (so360-help-fe has its own
           # CONTABO_SSH_KEY / SERVER_IP / PROD_SERVER_IP); this repo only sees the older org-level ones -> publickey denied.
@@ -305,9 +324,9 @@ jobs:
             exit 1; }
 
       - name: Node ABI must match the VM (live backend only; native modules ship prebuilt)
-        if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
+        if: ${{ needs.route.outputs.mode == 'live' && (needs.route.outputs.kind == 'backend' || needs.route.outputs.kind == 'nextjs') }}
         env:
-          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ secrets[fromJSON(needs.route.outputs.cfg).server_ip_secret] }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           r=$(node -p process.versions.modules)
@@ -317,7 +336,7 @@ jobs:
 
       - name: rsync the artifact (--dry-run unless mode is live)
         env:
-          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ secrets[fromJSON(needs.route.outputs.cfg).server_ip_secret] }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
@@ -335,7 +354,7 @@ jobs:
       - name: Activate, verify new pid online, health-check, auto-restore on failure (live backend only)
         if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
         env:
-          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ secrets[fromJSON(needs.route.outputs.cfg).server_ip_secret] }}
         run: |
           pm2n=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get pm2_name)
           port=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get port)
@@ -365,3 +384,19 @@ jobs:
             sleep "$sl"
           done
           restore "health check failed"
+
+      # ── Next.js kinds (Pulse b4a3b772): runner/controller/nbci_deploy_kinds.py ───────────────────────────────
+      - name: Activate the Next.js app under pm2, health-check, auto-restore on failure (live nextjs kinds only)
+        if: ${{ needs.route.outputs.mode == 'live' && startsWith(needs.route.outputs.kind, 'nextjs') }}
+        env:
+          SERVER_IP: ${{ secrets[fromJSON(needs.route.outputs.cfg).server_ip_secret] }}
+        run: |
+          D="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
+          tgt=$(python3 "$D" get target_dir); prevd=$(python3 "$D" get prev_dir); ex=$(python3 "$D" get excludes)
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          python3 "$K" activate-script > activate.sh
+          ssh "root@$SERVER_IP" bash -s < activate.sh && exit 0
+          echo "::error::Next.js app unhealthy after deploy - restoring $prevd"
+          { ssh "root@$SERVER_IP" "rsync -a --delete $ex '$prevd/' '$tgt/'" && ssh "root@$SERVER_IP" bash -s < activate.sh; } || echo "::error::RESTORE FAILED"
+          exit 1
