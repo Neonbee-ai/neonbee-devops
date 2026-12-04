@@ -96,6 +96,67 @@ class TargetVm(unittest.TestCase):
         self.assertEqual(res('so360-storefront-api', 'develop')['health_path'], '/v1/storefront/health')
 
 
+class BranchHostAllowList(unittest.TestCase):
+    """Review of #247: develop/qa may only reach the dev/staging VM (SERVER_IP, no extra key); main only a prod VM
+    (PROD_SERVER_IP / INTERNAL_TOOLS_VM / STOREFRONT_PROD_IP) with that VM's own key. Anything else is refused."""
+    def pol(self, repo, **svc):
+        p = copy.deepcopy(POLICY)
+        p['deploy']['central_branches'] = ['develop', 'qa', 'main']
+        p['deploy']['central_pilot'] = [repo]
+        p['deploy']['services'][repo].update(svc)
+        return p
+
+    def test_given_a_service_level_prod_host_then_a_develop_deploy_is_refused(self):
+        with self.assertRaises(SystemExit) as e:
+            D.resolve('so360-tools-fe', 'develop', self.pol('so360-tools-fe', target_host_secret='STOREFRONT_PROD_IP'))
+        self.assertIn('develop', str(e.exception))
+
+    def test_given_a_service_level_prod_host_then_a_qa_deploy_is_refused(self):
+        with self.assertRaises(SystemExit):
+            D.resolve('so360-tools-fe', 'qa', self.pol('so360-tools-fe', target_host_secret='INTERNAL_TOOLS_VM'))
+
+    def test_given_a_service_level_extra_key_then_a_develop_deploy_is_refused(self):
+        with self.assertRaises(SystemExit):
+            D.resolve('so360-tools-fe', 'develop', self.pol('so360-tools-fe', ssh_key_secret='STOREFRONT_PROD_SSH_KEY'))
+
+    def test_given_main_pointed_at_the_dev_vm_then_it_is_refused(self):
+        p = self.pol('so360-command-be')
+        p['deploy']['services']['so360-command-be']['main']['target_host_secret'] = 'SERVER_IP'
+        with self.assertRaises(SystemExit) as e:
+            D.resolve('so360-command-be', 'main', p)
+        self.assertIn('main', str(e.exception))
+
+    def test_given_main_with_another_vms_key_then_it_is_refused(self):
+        p = self.pol('so360-storefront-api')
+        p['deploy']['services']['so360-storefront-api']['main']['ssh_key_secret'] = 'INTERNAL_TOOLS_SSH_KEY'
+        with self.assertRaises(SystemExit):
+            D.resolve('so360-storefront-api', 'main', p)
+        p['deploy']['services']['so360-storefront-api']['main'].update(target_host_secret='PROD_SERVER_IP', ssh_key_secret='STOREFRONT_PROD_SSH_KEY')
+        with self.assertRaises(SystemExit):
+            D.resolve('so360-storefront-api', 'main', p)
+
+    def test_given_the_valid_combinations_then_they_resolve(self):
+        for host, key in (('PROD_SERVER_IP', ''), ('INTERNAL_TOOLS_VM', ''), ('INTERNAL_TOOLS_VM', 'INTERNAL_TOOLS_SSH_KEY'),
+                          ('STOREFRONT_PROD_IP', ''), ('STOREFRONT_PROD_IP', 'STOREFRONT_PROD_SSH_KEY')):
+            p = self.pol('so360-command-be')
+            p['deploy']['services']['so360-command-be']['main'].update(target_host_secret=host, ssh_key_secret=key)
+            c = D.resolve('so360-command-be', 'main', p)
+            self.assertEqual((c['server_ip_secret'], c['ssh_key_secret']), (host, key))
+
+    def test_given_every_service_of_every_kind_then_develop_and_qa_go_to_the_dev_vm_and_main_to_a_prod_vm(self):
+        p = copy.deepcopy(POLICY)
+        p['deploy']['central_branches'] = ['develop', 'qa', 'main']
+        p['deploy']['central_pilot'] = sorted(p['deploy']['services'])
+        kinds = set()
+        for r, s in p['deploy']['services'].items():
+            kinds.add(s['kind'])
+            for b in ('develop', 'qa'):
+                c = D.resolve(r, b, p)
+                self.assertEqual((c['server_ip_secret'], c['ssh_key_secret']), ('SERVER_IP', ''), (r, b))
+            self.assertIn(D.resolve(r, 'main', p)['server_ip_secret'], ('PROD_SERVER_IP', 'INTERNAL_TOOLS_VM', 'STOREFRONT_PROD_IP'), r)
+        self.assertEqual(kinds, {'backend', 'vite-mfe', 'nextjs'})
+
+
 class NextResolve(unittest.TestCase):
     def test_given_each_service_then_ports_pm2_names_and_kinds_match_the_old_callers(self):
         for r, (pd, pm, name, _, _, kind) in PARITY.items():
@@ -258,6 +319,12 @@ class Workflow(unittest.TestCase):
         names = [s.get('name', '') for s in fetch]
         self.assertLess(names.index(st['name']), next(i for i, n in enumerate(names) if n.startswith('Archive the sources')))
         self.assertNotIn('Next.js build env', yaml.safe_dump(self.wf['jobs']['build']))     # build holds no secret
+
+    def test_given_a_qa_nextjs_build_then_it_gets_the_dev_supabase_values_like_develop(self):
+        fetch = self.wf['jobs']['fetch']['steps']
+        st = next(s for s in fetch if str(s.get('name', '')).startswith('Next.js build env'))
+        for k in ('NB_PUB_NEXT_PUBLIC_SUPABASE_URL', 'NB_PUB_NEXT_PUBLIC_SUPABASE_ANON_KEY'):
+            self.assertTrue(st['env'][k].startswith("${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && "), k)
 
     def test_given_a_live_nextjs_deploy_then_activation_runs_last_and_only_when_live(self):
         st = self.deploy[-1]

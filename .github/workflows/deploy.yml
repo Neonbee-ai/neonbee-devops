@@ -138,8 +138,8 @@ jobs:
         if: ${{ startsWith(needs.route.outputs.kind, 'nextjs') }}
         env:
           CFG: ${{ needs.route.outputs.cfg }}
-          NB_PUB_NEXT_PUBLIC_SUPABASE_URL: ${{ env.IN_BRANCH == 'develop' && (secrets.SUPABASE_URL_DEV || secrets.SUPABASE_URL) || secrets.SUPABASE_URL }}
-          NB_PUB_NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ env.IN_BRANCH == 'develop' && (secrets.SUPABASE_ANON_KEY_DEV || secrets.SUPABASE_ANON_KEY) || secrets.SUPABASE_ANON_KEY }}
+          NB_PUB_NEXT_PUBLIC_SUPABASE_URL: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_URL_DEV || secrets.SUPABASE_URL) || secrets.SUPABASE_URL }}
+          NB_PUB_NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_ANON_KEY_DEV || secrets.SUPABASE_ANON_KEY) || secrets.SUPABASE_ANON_KEY }}
         run: python3 devops/runner/controller/nbci_deploy_kinds.py next-env > app/.env.local
       - name: Archive the sources (no repo code runs here)
         run: tar -czf src.tgz devops app $(test -d so360-shell-fe && echo so360-shell-fe)

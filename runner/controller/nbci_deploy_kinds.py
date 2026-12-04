@@ -24,6 +24,15 @@ KINDS = ('nextjs', 'nextjs-standalone')
 DEFAULT_HOST_SECRET = {'develop': 'SERVER_IP', 'qa': 'SERVER_IP', 'main': 'PROD_SERVER_IP'}
 HOST_SECRETS = ('SERVER_IP', 'PROD_SERVER_IP', 'INTERNAL_TOOLS_VM', 'STOREFRONT_PROD_IP')
 SSH_KEY_SECRETS = ('', 'STOREFRONT_PROD_SSH_KEY', 'INTERNAL_TOOLS_SSH_KEY')
+# Per branch: VM secret -> the extra keys allowed for it. develop/qa reach only the dev/staging VM (shared keys);
+# main only a prod VM, each with its own key at most. A service-level setting applies to every branch, so a prod
+# host set at service level makes develop/qa refuse instead of deploying to prod.
+BRANCH_HOSTS = {
+    'develop': {'SERVER_IP': ('',)},
+    'qa': {'SERVER_IP': ('',)},
+    'main': {'PROD_SERVER_IP': ('',), 'INTERNAL_TOOLS_VM': ('', 'INTERNAL_TOOLS_SSH_KEY'),
+             'STOREFRONT_PROD_IP': ('', 'STOREFRONT_PROD_SSH_KEY')},
+}
 # VM-owned files a Next.js artifact sync must never delete: the runtime .env (server-only secrets live there, written
 # once by the owner, never by CI), pm2/ops state, logs, uploads. `P ` = protect from --delete but still update.
 NEXT_EXCLUDES = ['.env', '.env.production', '.env.production.local', '.slot', '.next-prev', '.nb-ecosystem.*.json',
@@ -104,6 +113,13 @@ def resolve_host(cfg, branch):
         raise SystemExit('%s@%s: target_host_secret %r not in %s' % (cfg.get('repo'), branch, host, HOST_SECRETS))
     if key not in SSH_KEY_SECRETS:
         raise SystemExit('%s@%s: ssh_key_secret %r not in %s' % (cfg.get('repo'), branch, key, SSH_KEY_SECRETS))
+    allowed = BRANCH_HOSTS.get(branch, {})
+    if host not in allowed:
+        raise SystemExit('%s@%s: target_host_secret %r is not allowed on %s (allowed: %s)'
+                         % (cfg.get('repo'), branch, host, branch, sorted(allowed)))
+    if key not in allowed[host]:
+        raise SystemExit('%s@%s: ssh_key_secret %r is not allowed with %s on %s (allowed: %s)'
+                         % (cfg.get('repo'), branch, key, host, branch, list(allowed[host])))
     cfg['server_ip_secret'], cfg['ssh_key_secret'] = host, key
     return cfg
 

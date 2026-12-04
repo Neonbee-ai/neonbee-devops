@@ -972,8 +972,10 @@ class QaStaging(unittest.TestCase):
         import re
         self.assertEqual(re.findall(r"(?m)^\s+SERVER_IP: \$\{\{ (.*?) \}\}", WF), [])     # no step reads an IP secret by itself
         self.assertEqual(mapped_secrets(step('Target VM')), {'SERVER_IP', 'PROD_SERVER_IP', 'INTERNAL_TOOLS_VM', 'STOREFRONT_PROD_IP'})
-        self.assertEqual([D.resolve(BE, b, self.qa_policy())['server_ip_secret'] for b in ('develop', 'qa', 'main')],
-                         ['SERVER_IP', 'SERVER_IP', 'PROD_SERVER_IP'])
+        p = self.qa_policy(central_pilot=sorted(POLICY['deploy']['services']))
+        for r in POLICY['deploy']['services']:      # every shipped service, every kind
+            self.assertEqual([D.resolve(r, b, p)['server_ip_secret'] for b in ('develop', 'qa')], ['SERVER_IP', 'SERVER_IP'], r)
+            self.assertNotEqual(D.resolve(r, 'main', p)['server_ip_secret'], 'SERVER_IP', r)
 
     def test_given_every_shipped_service_then_it_has_a_qa_entry(self):
         for r, s in POLICY['deploy']['services'].items():
