@@ -110,7 +110,7 @@
     "live_branches": ["develop"],
     "central_pilot": ["so360-help-fe", "so360-maintenance-be", "so360-mobility-be", "so360-sign-be", "so360-insight-be", "so360-platform-help-be", "so360-platform-help-fe", "so360-insight-fe", "so360-timesheet-fe", "so360-signal-fe"],
     "central_planned": ["so360-accounting-be", "so360-accounting-fe", "so360-chat-be", "so360-chat-fe", "so360-client-portal-pwa", "so360-command", "so360-command-be", "so360-connect-be", "so360-connect-fe", "so360-contentforge-be", "so360-core", "so360-crm-be", "so360-crm-fe", "so360-dailystore-admin-be", "so360-dailystore-admin-fe", "so360-documents-be", "so360-documents-fe", "so360-flow-be", "so360-flow-fe", "so360-folio-be", "so360-folio-fe", "so360-forms-be", "so360-forms-fe", "so360-fulfillment-be", "so360-fulfillment-fe", "so360-inbox-be", "so360-inbox-fe", "so360-inventory-be", "so360-inventory-fe", "so360-lumen-be", "so360-maintenance-fe", "so360-manufacturing-be", "so360-manufacturing-fe", "so360-marketing-be", "so360-marketing-fe", "so360-mobility-pwa", "so360-neura-be", "so360-neura-fe", "so360-partner-portal-fe", "so360-people-connect-be", "so360-people-connect-fe", "so360-projects-be", "so360-projects-fe", "so360-shell-fe", "so360-sign-fe", "so360-sign-public-fe", "so360-signal-be", "so360-sso-fe", "so360-storefront-api", "so360-storefront-web-fe", "so360-subscription-be", "so360-support-be", "so360-support-fe", "so360-timesheet-be", "so360-tools-fe"],
-    "live_repos": ["so360-help-fe", "so360-maintenance-be", "so360-sign-be", "so360-insight-be", "so360-platform-help-be", "so360-platform-help-fe", "so360-insight-fe", "so360-signal-fe", "so360-timesheet-fe"],
+    "live_repos": ["so360-help-fe", "so360-maintenance-be", "so360-sign-be", "so360-insight-be", "so360-platform-help-be", "so360-platform-help-fe", "so360-insight-fe", "so360-signal-fe", "so360-timesheet-fe", "so360-mobility-be"],
     "dedupe_s": 3600,
     "cf_purge": {"zone_secret": "CF_SAAS_ZONE_ID", "token_secret": "CF_SAAS_API_TOKEN"},
     "swagger": {"repo": "Neonbee-ai/so360-neura-be", "branch": "catalog-snapshots", "dir": "swagger-snapshots", "token_secret": "PAT_TOKEN", "fetch_s": 20, "ssh_connect_s": 10, "paths": ["/api-json", "/api-docs-json", "/docs-json"]},
@@ -929,6 +929,7 @@
       "so360-mobility-be": {
         "kind": "backend",
         "service_name": "mobility-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-mobility-be",
         "health_path": "/api",
         "develop": {
@@ -1517,6 +1518,7 @@
           "BUNNY_PULL_ZONE_URL",
           "BUNNY_STORAGE_HOSTNAME",
           "BUNNY_STORAGE_ZONE",
+          "CAMPAIGN_WEBHOOK_SECRET",
           "CF_R2_ACCESS_KEY_ID",
           "CF_R2_ACCOUNT_ID",
           "CF_R2_BUCKET",
@@ -1531,9 +1533,13 @@
           "EMAIL_INTERNAL_KEY",
           "INTERNAL_SERVICE_KEY",
           "INVENTORY_INTERNAL_KEY",
+          "MARKETING_INTERNAL_KEY",
           "MOBILITY_INTERNAL_KEY",
+          "NEURA_INTERNAL_KEY",
           "NOTIFICATION_INTERNAL_KEY",
+          "PARTNER_RESOLVE_INTERNAL_KEY",
           "STOREFRONT_INTERNAL_OPS_KEY",
+          "STOREFRONT_JWT_SECRET",
           "VAPID_PRIVATE_KEY",
           "VAPID_PUBLIC_KEY"
         ],
