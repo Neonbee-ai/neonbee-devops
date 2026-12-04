@@ -99,6 +99,16 @@ class PilotsUnchanged(unittest.TestCase):
         self.assertEqual(got, base)
 
 
+class LiveIntent(unittest.TestCase):
+    def test_given_the_ten_pilots_when_resolved_then_only_help_fe_and_maintenance_be_on_develop_are_live(self):
+        live = {('so360-help-fe', 'develop'), ('so360-maintenance-be', 'develop')}
+        got = {(r, b) for r in POLICY['deploy']['central_pilot'] for b in POLICY['deploy']['central_branches']
+               if D.resolve(r, b, POLICY)['mode'] != 'dry-run'}
+        self.assertEqual(got, live)
+        for r, b in live:
+            self.assertEqual(D.resolve(r, b, POLICY)['mode'], 'live')
+
+
 class Refusals(unittest.TestCase):
     def test_given_a_control_plane_source_secret_when_resolved_then_it_is_refused(self):
         for n in CONTROL:
