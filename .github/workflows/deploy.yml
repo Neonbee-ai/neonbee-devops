@@ -112,7 +112,7 @@ jobs:
           app-id: ${{ vars.NBCI_APP_ID }}
           private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ env.IN_REPO }},so360-shell-fe
+          repositories: ${{ env.IN_REPO == 'so360-shell-fe' && 'so360-shell-fe' || format('{0},so360-shell-fe', env.IN_REPO) }}
           permission-contents: read
       - uses: actions/checkout@v4.3.1
         with:
@@ -141,6 +141,23 @@ jobs:
           NB_PUB_NEXT_PUBLIC_SUPABASE_URL: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_URL_DEV || secrets.SUPABASE_URL) || secrets.SUPABASE_URL }}
           NB_PUB_NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_ANON_KEY_DEV || secrets.SUPABASE_ANON_KEY) || secrets.SUPABASE_ANON_KEY }}
         run: python3 devops/runner/controller/nbci_deploy_kinds.py next-env > app/.env.local
+      - name: Vite build env (vite-mfe / vite-shell; public browser values only - develop/qa dev, main prod)
+        # Written HERE (fetch runs no repo code) so build keeps zero secrets. Same values the old vite-mfe (develop/qa) and
+        # prod builds added: Supabase URL + anon key (dev falls back to prod), and on main the VAPID public key + Firebase
+        # web config. All are inlined into the browser bundle anyway; server secrets never go into a frontend build.
+        if: ${{ needs.route.outputs.kind == 'vite-mfe' || needs.route.outputs.kind == 'vite-shell' }}
+        env:
+          NB_PUB_VITE_SUPABASE_URL: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_URL_DEV || secrets.SUPABASE_URL) || secrets.SUPABASE_URL }}
+          NB_PUB_VITE_SUPABASE_ANON_KEY: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_ANON_KEY_DEV || secrets.SUPABASE_ANON_KEY) || secrets.SUPABASE_ANON_KEY }}
+          NB_PUB_VITE_VAPID_PUBLIC_KEY: ${{ env.IN_BRANCH == 'main' && secrets.VITE_VAPID_PUBLIC_KEY || '' }}
+          NB_PUB_VITE_FIREBASE_API_KEY: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_API_KEY || '' }}
+          NB_PUB_VITE_FIREBASE_AUTH_DOMAIN: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_AUTH_DOMAIN || '' }}
+          NB_PUB_VITE_FIREBASE_PROJECT_ID: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_PROJECT_ID || '' }}
+          NB_PUB_VITE_FIREBASE_STORAGE_BUCKET: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_STORAGE_BUCKET || '' }}
+          NB_PUB_VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || '' }}
+          NB_PUB_VITE_FIREBASE_APP_ID: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_APP_ID || '' }}
+          NB_PUB_VITE_FIREBASE_VAPID_KEY: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_VAPID_KEY || '' }}
+        run: python3 devops/runner/controller/nbci_deploy_kinds.py vite-public-env > app/.nb-vite-public.env
       - name: Archive the sources (no repo code runs here)
         run: tar -czf src.tgz devops app $(test -d so360-shell-fe && echo so360-shell-fe)
       - uses: actions/upload-artifact@v4.6.2
@@ -236,6 +253,7 @@ jobs:
             fi
           done
       - name: Install and build
+        if: ${{ env.KIND != 'vite-shell' }}
         working-directory: app
         run: |
           att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
@@ -252,12 +270,47 @@ jobs:
               [ -d "$GITHUB_WORKSPACE/so360-shell-fe/packages/$p" ] && { rm -rf "node_modules/@so360/$p"; cp -r "$GITHUB_WORKSPACE/so360-shell-fe/packages/$p" "node_modules/@so360/$p"; }
             done
           fi
-          if [ "$KIND" = "vite-mfe" ]; then
-            eval "$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" exports)"
+          if [ "$KIND" = "vite-mfe" ]; then      # branch defaults < policy vite_env < public values written by fetch
+            ex=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py" vite-exports .nb-vite-public.env) || exit 1
+            eval "$ex"
           fi
           npm run build
 
+      - name: Install and build the Shell (vite-shell; in-repo @so360 packages, one vite build per target, staged per target)
+        if: ${{ env.KIND == 'vite-shell' }}
+        working-directory: app
+        run: |
+          D="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
+          att=$(python3 "$D" get ci_attempts); bo=$(python3 "$D" get ci_backoff_s)
+          for i in $(seq 1 "$att"); do
+            rm -rf node_modules
+            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
+            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
+            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
+          done
+          # the Shell OWNS @so360/*: build its packages/ in-repo (never a sibling checkout). design-system is fatal; any other
+          # package that cannot build keeps its committed dist (tsc may have half-written it), as the old workflows did.
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "packages/$p" ] || continue
+            if ! ( cd "packages/$p" && npm run build ); then
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
+              echo "::warning::could not build @so360/$p - restoring its committed dist"
+              git checkout -- "packages/$p/dist" 2>/dev/null || true
+            fi
+          done
+          out="$GITHUB_WORKSPACE/artifact"; rm -rf "$out"; mkdir -p "$out"
+          for t in $(python3 "$K" targets); do
+            ex=$(python3 "$K" vite-exports .nb-vite-public.env "$t") || exit 1
+            rm -rf dist
+            ( eval "$ex" && npm run build ) || { echo "::error::Shell build for target $t failed"; exit 1; }
+            python3 "$K" stage-target "$t" . "$out"
+          done
+          python3 "$K" verify-targets "$out"
+          cd "$GITHUB_WORKSPACE" && du -sh artifact/* | tee -a "$GITHUB_STEP_SUMMARY" && tar -czf artifact.tgz artifact
+
       - name: Stage the artifact (FE dist contents; BE dist + production node_modules)
+        if: ${{ env.KIND != 'vite-shell' }}
         run: |
           python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" stage "$KIND" app artifact
           python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" verify "$KIND" artifact
@@ -350,6 +403,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" abi-check "$r" "$v"
 
       - name: rsync the artifact (--dry-run unless mode is live)
+        if: ${{ needs.route.outputs.kind != 'vite-shell' }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
@@ -532,8 +586,36 @@ jobs:
           NBS_PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" swagger-publish "root@$SERVER_IP"
 
+      # ── Shell host (vite-shell, Pulse b4a3b772): runner/controller/nbci_deploy_kinds.py ───────────────────────
+      - name: Ship the Shell targets - rsync each (--dry-run unless live), then bundle check + nginx -t/reload, auto-restore on failure
+        if: ${{ needs.route.outputs.kind == 'vite-shell' }}
+        run: |
+          K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          flag="--dry-run"; [ "$MODE" = "live" ] && flag=""
+          for t in $(python3 "$K" targets); do
+            tgt=$(python3 "$K" target-get "$t" nginx_root); prevd=$(python3 "$K" target-get "$t" prev_dir)
+            echo "mode=$MODE target $t=$tgt ($flag)" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$MODE" = "live" ]; then
+              # the snapshot is the rollback (outside the web root): if it cannot be taken, nothing is deployed
+              ssh "root@$SERVER_IP" "mkdir -p '$tgt' '$prevd' && rsync -a --delete '$tgt/' '$prevd/'" || { echo "::error::rollback snapshot failed for $t - aborting before rsync"; exit 1; }
+            fi
+            if ! rsync -az --delete $flag --itemize-changes --stats "artifact/$t/" "root@$SERVER_IP:$tgt/" > "rsync-$t.out"; then
+              echo "::error::rsync of $t failed"
+              [ "$MODE" = "live" ] && { ssh "root@$SERVER_IP" "rsync -a --delete '$prevd/' '$tgt/' && nginx -s reload" || echo "::error::RESTORE FAILED ($t)"; }
+              exit 1
+            fi
+            { echo "### rsync $t"; echo '```'; grep '^\*deleting' "rsync-$t.out" | head -50 || true; grep -E '^(Number of|Total)' "rsync-$t.out"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "$MODE" = "live" ] || continue
+            python3 "$K" shell-activate-script "$t" > "activate-$t.sh"
+            ssh "root@$SERVER_IP" bash -s < "activate-$t.sh" && continue
+            echo "::error::Shell target $t unhealthy after deploy - restoring $prevd"
+            ssh "root@$SERVER_IP" "rsync -a --delete '$prevd/' '$tgt/' && nginx -s reload" || echo "::error::RESTORE FAILED ($t)"
+            exit 1
+          done
+
       - name: Purge the Cloudflare cache (frontend cf_purge_urls on main; soft, never fails the deploy)
-        if: ${{ needs.route.outputs.kind == 'vite-mfe' }}
+        if: ${{ needs.route.outputs.kind == 'vite-mfe' || needs.route.outputs.kind == 'vite-shell' }}
         continue-on-error: true
         env:
           NBS_CF_SAAS_API_TOKEN: ${{ secrets.CF_SAAS_API_TOKEN }}
