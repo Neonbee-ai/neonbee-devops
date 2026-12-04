@@ -10,7 +10,7 @@ ABC Org) or production data. You have no access to secrets or databases; do not 
 1. For each case find the cause in the kit (spec file named in the case, lib/ helpers). Verify by reading code.
 2. Fix what is a kit problem (e.g. a persona role with no secret prefix that should fall back to an existing
    prefix, a stale selector). Keep changes minimal and add/extend a node:test BDD test next to any lib/ change.
-3. Run `node --test aqa/` and the tests of any lib/ file you touched; they must pass.
+3. Run `node --test aqa/*.test.mjs` (never the bare directory) and the tests of any lib/ file you touched; they must pass.
 4. Cases that need data or secrets the kit cannot create (e.g. an "Access Denied" page for a persona, a custom
    role user, a seed record): do not change code; list them as NEEDS_DATA with the exact persona/tenant/permission.
 5. Write `$RESULT_FILE` (markdown): per case -> FIXED (file:line, what) | NEEDS_DATA (what) | NOT_KIT (why).

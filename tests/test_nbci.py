@@ -865,6 +865,41 @@ class Aqa(unittest.TestCase):
         self.assertEqual(A.may_trigger(st, 'r@s', '2026-11-29', A.cap_for({'repo': 'r'}, 40)), (False, 'daily cap'))
         self.assertEqual(A.may_trigger(st, 'r@s', '2026-11-29', A.cap_for({'repo': 'r', 'backfill': True}, 40)), (True, ''))
 
+    def test_given_a_target_at_its_daily_limit_then_it_is_skipped_but_other_targets_and_backfills_still_run(self):
+        import nbci_aqa as A
+        st = {'tdays': {'2026-11-29': {'core@dev': 3}}}
+        self.assertEqual(A.may_trigger(st, 'k', '2026-11-29', 40, target='core@dev', target_cap=3), (False, 'target cap'))
+        self.assertEqual(A.may_trigger(st, 'k', '2026-11-29', 40, target='core@prod', target_cap=3), (True, ''))
+        self.assertEqual(A.may_trigger(st, 'k', '2026-11-29', 40, target='core@dev', target_cap=A.cap_for({'backfill': True}, 3)), (True, ''))
+        self.assertEqual(A.may_trigger(st, 'k', '2026-11-30', 40, target='core@dev', target_cap=3), (True, ''))   # next UTC day resets
+
+    def test_given_runs_recorded_for_a_target_then_its_count_and_last_run_are_kept_and_old_days_pruned(self):
+        import nbci_aqa as A
+        st = {}
+        A.record(st, 'a', '2026-11-28', 10, 'core@dev'); A.record(st, 'b', '2026-11-29', 20, 'core@dev'); A.record(st, 'c', '2026-11-29', 30, 'core@dev')
+        self.assertEqual(st['tdays'], {'2026-11-29': {'core@dev': 2}}); self.assertEqual(st['tlast']['core@dev'], 30)
+
+    def test_given_busy_and_idle_repos_pending_then_the_least_recently_run_target_goes_first(self):
+        import nbci_aqa as A
+        cfg = {'deploy_workflows': ['deploy'], 'ignore_workflows': []}
+        ev = lambda r: {'repo': r, 'run': {'name': 'Deploy', 'head_branch': 'develop', 'conclusion': 'success', 'event': 'push'}}  # noqa: E731
+        st = {'tlast': {'busy@dev': 900, 'older@dev': 100}}
+        order = [e['repo'] for e in A.order_pending([ev('busy'), ev('older'), ev('never')], st, cfg)]
+        self.assertEqual(order, ['never', 'older', 'busy'])
+
+    def test_given_a_vm_only_stopping_then_the_redelete_logs_a_retry_not_a_no_job_delete(self):
+        import io, contextlib, nbci
+        gh = lambda *a, **k: None  # noqa: E731
+        gcp = type('G', (), {'compute': lambda self, p, m='GET', b=None: None})()
+        old = nbci.DRY; nbci.DRY = True; out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                nbci.delete_vm(gh, gcp, {'name': 'nbci-x', 'zone': 'z', 'status': 'STOPPING'}, None, 'no job 412s after boot')
+                nbci.delete_vm(gh, gcp, {'name': 'nbci-y', 'zone': 'z', 'status': 'RUNNING'}, None, 'no job 412s after boot')
+        finally:
+            nbci.DRY = old
+        o = out.getvalue(); self.assertIn('delete retry nbci-x stopping, age 412s', o); self.assertIn('delete nbci-y no job 412s after boot', o)
+
     def test_given_pending_events_then_merge_pending_uses_the_per_repo_kit_key(self):
         import nbci_aqa as A
         red, green = {'repo': 'r', 'run': {'head_sha': 's1'}}, {'repo': 'g', 'run': {'head_sha': 's2'}}

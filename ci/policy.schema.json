@@ -91,9 +91,10 @@
     "aqa": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["daily_cap", "max_live", "requeue_backoff_min", "run_expiry_s", "fetch_timeout_s"],
+      "required": ["daily_cap", "per_target_daily_cap", "max_live", "requeue_backoff_min", "run_expiry_s", "fetch_timeout_s"],
       "properties": {
         "daily_cap": { "type": "integer", "minimum": 0 },
+        "per_target_daily_cap": { "type": "integer", "minimum": 1 },
         "max_live": { "type": "integer", "minimum": 0 },
         "requeue_backoff_min": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "maxItems": 5 },
         "run_expiry_s": { "type": "integer", "minimum": 3600 },
@@ -126,7 +127,7 @@
     },
     "deploy": {
       "type": "object", "additionalProperties": false,
-      "required": ["mode", "event_type", "actor_login", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "live_repos", "dedupe_s", "services"],
+      "required": ["mode", "event_type", "actor_login", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "central_planned", "live_repos", "dedupe_s", "cf_purge", "swagger", "services"],
       "properties": {
         "_doc": { "type": "string" },
         "mode": { "enum": ["dry-run", "live"] },
@@ -136,9 +137,15 @@
         "devops_repo": { "type": "string" },
         "central_branches": { "type": "array", "items": { "type": "string" } },
         "live_branches": { "type": "array", "items": { "type": "string" } },
-        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 12 },
+        "central_planned": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
         "live_repos": { "type": "array", "items": { "type": "string" } },
         "dedupe_s": { "type": "integer", "minimum": 0 },
+        "cf_purge": { "type": "object", "additionalProperties": false, "required": ["zone_secret", "token_secret"],
+                      "properties": { "zone_secret": { "type": "string" }, "token_secret": { "type": "string" } } },
+        "swagger": { "type": "object", "additionalProperties": false, "required": ["repo", "branch", "dir", "token_secret", "fetch_s", "ssh_connect_s", "paths"],
+                     "properties": { "repo": { "type": "string" }, "branch": { "type": "string" }, "dir": { "type": "string" },
+                                     "token_secret": { "type": "string" }, "fetch_s": { "type": "integer", "minimum": 1 }, "ssh_connect_s": { "type": "integer", "minimum": 1 }, "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 } } },
         "services": { "type": "object" }
       }
     },

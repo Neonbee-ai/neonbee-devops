@@ -132,24 +132,44 @@ def cap_for(ev, cap):
     return 10 ** 9 if ev.get('backfill') else cap
 
 
-def may_trigger(state, key, today, cap, legacy=''):
+def may_trigger(state, key, today, cap, legacy='', target='', target_cap=0):
     """(ok, reason): one AQA VM per repo+env+sha ever, and at most `cap` per UTC day. `legacy` = the pre-env key of the same deploy
     (dedupe_key without env): a run recorded under it before the rollout still counts as done, so the new key format causes no replay storm."""
     if key in state.get('done', {}) or (legacy and legacy in state.get('done', {})):
         return False, 'duplicate'
     if state.get('days', {}).get(today, 0) >= cap:
         return False, 'daily cap'
+    if target and target_cap and state.get('tdays', {}).get(today, {}).get(target, 0) >= target_cap:
+        return False, 'target cap'                 # per (repo, env): the global cap cannot be used up by a few repos
     return True, ''
 
 
-def record(state, key, today, now):
+def target_of(ev, cfg):
+    """(repo, env) key of a pending deploy event: the unit the per-target daily cap and the fairness order count in."""
+    return last_key(ev['repo'], deploy_env(ev['run'], cfg) or '')
+
+
+def order_pending(pending, state, cfg):
+    """Least-recently-run target first (never-run = 0), so when the daily cap runs out it is the busy repos that wait. Stable."""
+    tlast = state.get('tlast', {})
+    return sorted(pending, key=lambda ev: tlast.get(target_of(ev, cfg), 0))
+
+
+def record(state, key, today, now, target=''):
     state.setdefault('done', {})[key] = now
     days = state.setdefault('days', {})
     days[today] = days.get(today, 0) + 1
+    if target:
+        td = state.setdefault('tdays', {}).setdefault(today, {})
+        td[target] = td.get(target, 0) + 1
+        state.setdefault('tlast', {})[target] = now
     for k in [k for k, t in state['done'].items() if now - t > 14 * 86400]:
         del state['done'][k]
     for d in [d for d in days if d < today][:-7]:
         del days[d]
+    td_all = state.get('tdays', {})
+    for d in [d for d in td_all if d < today]:
+        del td_all[d]
 
 
 def aqa_env(env):

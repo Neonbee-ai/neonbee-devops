@@ -7,9 +7,10 @@
 # DEFAULT branch (main), so the canary is the policy pilot list. workflow_dispatch stays for manual runs.
 # Module repos carry NO CI files for this path.
 #
-# Pipeline (fixed): fetch -> install -> unit tests || security (both pass or STOP) -> build check, all on the exact PR head sha.
-# Secrets never meet PR code: only fetch holds the app key and runs none; unit/security/build run PR code with NO secrets
-# and `permissions: {}`. Labels are pinned GCP nb-ci (route nb-ctl, the rest nb-auto), no route action.
+# Pipeline (fixed): fetch -> check (security audit -> install -> unit tests -> build on ONE single-use untrusted VM; any
+# failure STOPs) -> verdict, all on the exact PR head sha.
+# Secrets never meet PR code: only fetch holds the app key and runs none; check runs PR code with NO secrets
+# and `permissions: {}`. Labels are pinned GCP nb-ci (route + verdict nb-ctl, fetch nb-auto, check nb-untrusted), no route action.
 # Verdict = the conclusion of THIS run, found by the controller through its run-name `nb-gate <repo>#<pr>@<sha>` (no check run,
 # no checks:write). The nb-ci merge paths refuse a gated repo's PR unless that run, started by the nb-ci App from main via
 # repository_dispatch, succeeded on the exact head sha. The controller mirrors the verdict in one PR comment. Verification only:
@@ -75,7 +76,7 @@ jobs:
     permissions:
       contents: read
     # The ONLY job besides route that holds the app key. It executes NO repo code: it checks the sources out with a
-    # read-only repo-scoped token and archives them. unit/security/build below download the archive and hold no secret.
+    # read-only repo-scoped token and archives them. check below downloads the archive and holds no secret.
     steps:
       - uses: actions/checkout@v4.3.1
         with: { path: devops, persist-credentials: false }
@@ -113,49 +114,18 @@ jobs:
           path: src.tgz
           retention-days: 1
 
-  unit:
+  check:
+    # unit || security -> build used to be three jobs = three single-use 8-vCPU Spot VMs booted one after another (with the
+    # deploy reserve, two rarely fit at once): 2026-12-03 gate run 47162533043 took 31 min, ~25 of them queueing for VMs.
+    # One job = one single-use untrusted VM per gate run, one boot, one npm ci. Order: security (cheap, fails fast) ->
+    # unit -> build; any failed step stops the job, so "both pass or STOP" holds. Still PR code with NO secrets.
     needs: [route, fetch]
     runs-on: [self-hosted, nb-untrusted]
-    timeout-minutes: 35
+    timeout-minutes: 60
     permissions: {}
-    steps:
-      - uses: actions/download-artifact@v4.3.0
-        with:
-          name: src-${{ github.run_id }}
-      - name: Extract the sources
-        run: tar -xzf src.tgz
-      - uses: actions/setup-node@v4.4.0
-        with: { node-version: '22' }
-      - name: Build shared packages
-        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
-        run: |
-          for p in shell-context design-system event-bus formatters; do
-            [ -d "so360-shell-fe/packages/$p" ] || continue
-            if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
-              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
-              echo "::warning::could not rebuild @so360/$p - using its committed dist"
-            fi
-          done
-      - name: Install and run unit tests
-        working-directory: app
-        env:
-          CFG: ${{ needs.route.outputs.cfg }}
-        run: |
-          att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
-          bo=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_backoff_s)
-          for i in $(seq 1 "$att"); do
-            rm -rf node_modules
-            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
-            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
-            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
-          done
-          npm test --if-present
-
-  security:
-    needs: [route, fetch]
-    runs-on: [self-hosted, nb-untrusted]
-    timeout-minutes: 15
-    permissions: {}
+    env:
+      CFG: ${{ needs.route.outputs.cfg }}
+      KIND: ${{ needs.route.outputs.kind }}
     steps:
       - uses: actions/download-artifact@v4.3.0
         with:
@@ -169,23 +139,6 @@ jobs:
         run: |
           npm audit --audit-level=critical --omit=dev
           if command -v gitleaks >/dev/null 2>&1; then gitleaks detect --no-banner --redact; fi
-
-  build:
-    needs: [route, fetch, unit, security]
-    runs-on: [self-hosted, nb-untrusted]
-    timeout-minutes: 25
-    permissions: {}
-    env:
-      CFG: ${{ needs.route.outputs.cfg }}
-      KIND: ${{ needs.route.outputs.kind }}
-    steps:
-      - uses: actions/download-artifact@v4.3.0
-        with:
-          name: src-${{ github.run_id }}
-      - name: Extract the sources
-        run: tar -xzf src.tgz
-      - uses: actions/setup-node@v4.4.0
-        with: { node-version: '22' }
       - name: Build shared packages
         if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
         run: |
@@ -196,7 +149,7 @@ jobs:
               echo "::warning::could not rebuild @so360/$p - using its committed dist"
             fi
           done
-      - name: Install and build (check only, nothing is staged or shipped)
+      - name: Install and run unit tests
         working-directory: app
         run: |
           att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
@@ -207,6 +160,10 @@ jobs:
             [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
             npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
           done
+          npm test --if-present
+      - name: Build (check only, nothing is staged or shipped)
+        working-directory: app
+        run: |
           if [ -d "$GITHUB_WORKSPACE/so360-shell-fe" ]; then      # plain node resolution needs the real packages in node_modules
             mkdir -p node_modules/@so360
             for p in shell-context design-system event-bus formatters cross-link theme; do
@@ -219,13 +176,14 @@ jobs:
           npm run build
 
   verdict:
-    needs: [route, fetch, unit, security, build]
+    needs: [route, fetch, check]
     if: ${{ always() }}
-    runs-on: [self-hosted, nb-auto]
+    # nb-ctl (controller-local runner, like route): runs no repo code and holds nothing, so it needs no Spot VM boot (~3 min).
+    runs-on: [self-hosted, nb-ctl]
     timeout-minutes: 5
     permissions: {}
     # No token, no secret: this job only turns the job results into THIS run's conclusion, which is the verdict the
-    # controller reads (actions:read). It fails unless route, fetch, unit, security and build all passed.
+    # controller reads (actions:read). It fails unless route, fetch and check all passed.
     steps:
       - uses: actions/checkout@v4.3.1
         with: { persist-credentials: false }
@@ -233,10 +191,8 @@ jobs:
         env:
           R_ROUTE: ${{ needs.route.result }}
           R_FETCH: ${{ needs.fetch.result }}
-          R_UNIT: ${{ needs.unit.result }}
-          R_SEC: ${{ needs.security.result }}
-          R_BUILD: ${{ needs.build.result }}
+          R_CHECK: ${{ needs.check.result }}
         run: |
-          c=$(python3 runner/controller/nbci_gate.py conclusion "$R_ROUTE" "$R_FETCH" "$R_UNIT" "$R_SEC" "$R_BUILD")
+          c=$(python3 runner/controller/nbci_gate.py conclusion "$R_ROUTE" "$R_FETCH" "$R_CHECK")
           echo "nb-gate $IN_REPO#$IN_PR@$IN_SHA: $c" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$c" = success ]
