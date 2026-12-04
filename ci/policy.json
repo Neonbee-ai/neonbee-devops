@@ -111,6 +111,8 @@
     "central_pilot": ["so360-help-fe", "so360-maintenance-be"],
     "live_repos": [],
     "dedupe_s": 3600,
+    "cf_purge": {"zone_secret": "CF_SAAS_ZONE_ID", "token_secret": "CF_SAAS_API_TOKEN"},
+    "swagger": {"repo": "Neonbee-ai/so360-neura-be", "branch": "catalog-snapshots", "dir": "swagger-snapshots", "token_secret": "PAT_TOKEN", "fetch_s": 20, "ssh_connect_s": 10, "paths": ["/api-json", "/api-docs-json", "/docs-json"]},
     "services": {
       "so360-help-fe": {
         "kind": "vite-mfe",
@@ -120,9 +122,14 @@
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/contact-support",
           "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/contact-support/\nVITE_CORE_API_URL=https://dev-api.skyoffice360.com/core"
         },
+        "qa": {
+          "nginx_root": "/var/www/staging-cdn.skyoffice360.com/html/contact-support",
+          "vite_env": "VITE_BASE_URL=https://staging-cdn.skyoffice360.com/contact-support/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_CORE_API_URL=https://staging.api.skyoffice360.com/core\nVITE_ENVIRONMENT=cloud"
+        },
         "main": {
           "nginx_root": "/var/www/cdn.neonbee.app/html/contact-support",
-          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/contact-support/\nVITE_CORE_API_URL=https://api.neonbee.app/core\nVITE_ENVIRONMENT=cloud"
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/contact-support/\nVITE_CORE_API_URL=https://api.neonbee.app/core\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/contact-support/assets/remoteEntry.js,https://cdn.neonbee.app/contact-support/index.html"
         }
       },
       "so360-maintenance-be": {
@@ -130,8 +137,26 @@
         "service_name": "maintenance-be",
         "service_dir": "/github/neonbee/so360-maintenance-be",
         "health_path": "/health",
-        "develop": {"port": 6058},
-        "main": {"port": 8058, "pm2_name": "maintenance-prod"}
+        "develop": {
+          "port": 6058,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nCRM_BE_URL=http://127.0.0.1:6003\nPROJECTS_BE_URL=http://127.0.0.1:6010\nSUPPORT_BE_URL=http://127.0.0.1:6033\nPEOPLE_BE_URL=http://127.0.0.1:6015"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "MAINTENANCE_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7058,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8058,
+          "pm2_name": "maintenance-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nCRM_BE_URL=http://127.0.0.1:8003\nPROJECTS_BE_URL=http://127.0.0.1:8010\nSUPPORT_BE_URL=http://127.0.0.1:8033\nPEOPLE_BE_URL=http://127.0.0.1:8015",
+          "publish_swagger": true
+        }
       }
     }
   },
