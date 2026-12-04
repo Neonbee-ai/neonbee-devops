@@ -146,7 +146,12 @@
         "swagger": { "type": "object", "additionalProperties": false, "required": ["repo", "branch", "dir", "token_secret", "fetch_s", "ssh_connect_s", "paths"],
                      "properties": { "repo": { "type": "string" }, "branch": { "type": "string" }, "dir": { "type": "string" },
                                      "token_secret": { "type": "string" }, "fetch_s": { "type": "integer", "minimum": 1 }, "ssh_connect_s": { "type": "integer", "minimum": 1 }, "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 } } },
-        "services": { "type": "object" }
+        "services": { "type": "object", "description": "env_secret_map {ENV_VAR: SOURCE_SECRET} (service or per branch): write ENV_VAR from repo secret SOURCE_SECRET (a per-service value)",
+          "additionalProperties": { "type": "object", "properties": {
+            "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } },
+            "develop": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
+            "qa": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
+            "main": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } } } } }
       }
     },
     "gate": {

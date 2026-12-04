@@ -1,0 +1,82 @@
+{
+ "so360-help-fe@develop": {
+  "cfg": "f30bd4fb2c39aa519d55e943692d0cc01ea4e306077b9c42b534ed367eeb4950",
+  "env": null
+ },
+ "so360-help-fe@main": {
+  "cfg": "be1fcbbf955c7a231e6fe1ce3dddbdcb8692e9bd30392cd9e2fc69d5aa212e24",
+  "env": null
+ },
+ "so360-insight-be@develop": {
+  "cfg": "c3bf443d817e0fc3bd21e575a3b7168fb8a8e226b83c9988194785fb5fd02ef7",
+  "env": "d2b3fe765f697afe61ce8ed8e95a3db2a0f464cf63440fdd9e471d9ee86bb6d0"
+ },
+ "so360-insight-be@main": {
+  "cfg": "f973e0592c06fe0dc098b41ff64dbabf1640f333ee9a997737e040593d365d1f",
+  "env": "5901a63a323bb3a2a7810e24b0599819b78515f710267b8fecfa3273bc383de9"
+ },
+ "so360-insight-fe@develop": {
+  "cfg": "c0281c16fad85f0f7e9e463a87de6b4dd9b44903a0ec4e674dd718853a2f86d8",
+  "env": null
+ },
+ "so360-insight-fe@main": {
+  "cfg": "3835693c640e7dc6c90072538b9541e964df355e872e78b2ebb1e29eb4cf3912",
+  "env": null
+ },
+ "so360-maintenance-be@develop": {
+  "cfg": "8d354f650457f202ae6ca184aef551f0948698e483bab4c5835c5c6032de7399",
+  "env": "577a6a08e107f1975eca0d558f6ac0426ed54a054c047af7e90abb0773a7511c"
+ },
+ "so360-maintenance-be@main": {
+  "cfg": "83e2222f5b919e64e3918c1eaa9906084899a88fc90e43d83ec390882b32b16f",
+  "env": "8f908eb682b6db5796d28e3b1ecc0d0fc9cd28c1d0bb0b288a0f5de5eba4bf9d"
+ },
+ "so360-mobility-be@develop": {
+  "cfg": "d9974929bc26b1b21fbfe2dd6c0cc4eb317067f5c7192a973ccfe2423f17a476",
+  "env": "2e40ef691f959c494af0906e1091ed64c69b9ba6096eff688f49fb911c606858"
+ },
+ "so360-mobility-be@main": {
+  "cfg": "e9301bdd76ed99aca99ec8fcf121819ae409ec5fe33d5546bb67605d1ec30352",
+  "env": "c191cb3c9ffd0aa88ac09ad3d0fb0160d69848fb6180bee5c0a0660ee8fad942"
+ },
+ "so360-platform-help-be@develop": {
+  "cfg": "e94c41c4c182af4fc2c1ca2c86bd5fd80ac177659d0e999cdf1d7101cddea0e9",
+  "env": "9966a1a805faa72f842d390b50d2c573e1ee7b47d27a459219f9ec7e21b0b43a"
+ },
+ "so360-platform-help-be@main": {
+  "cfg": "8b5990e1944639ae5996c7b1c5780011317aabaf25c2b598fa4b8ab7fcc4ce36",
+  "env": "2bf4ade2bcd1387e0a0f0c591ef5a9be31c6f153558d7fe1d94f5c999a013ca0"
+ },
+ "so360-platform-help-fe@develop": {
+  "cfg": "ed10f11ba5feb1f69263786aac36326bca57b2b68ceca541eb5a8ebc76566ba2",
+  "env": null
+ },
+ "so360-platform-help-fe@main": {
+  "cfg": "8d18a873a27551489a4622e81c32452bc0cc4a093b1372cc807976c9c6a02452",
+  "env": null
+ },
+ "so360-sign-be@develop": {
+  "cfg": "8c629bd4d365b349d76e299890abbc6985b0964d0ec939b19f72a87adeee2b3f",
+  "env": "ebd5c5ed894f2150b0e2628b0c846e42ac4aebc3f49e577987978820db3408a4"
+ },
+ "so360-sign-be@main": {
+  "cfg": "656b55172e8be4726ccbd61c82c44abac7cc16b03b00fb578ff13a7b5ffb6288",
+  "env": "654100df32ecb1ebea56e79363ac67500d7de8dba5bb5c1987cbb9672a553c40"
+ },
+ "so360-signal-fe@develop": {
+  "cfg": "6d2be519aa241969ecfb636dd92146e5bddbfb9e8c65684c413d6bef89f7dd1d",
+  "env": null
+ },
+ "so360-signal-fe@main": {
+  "cfg": "670427443ae9dac9b305f66e9d8ff86b160adf8a9b5cf6986a877f16b593edf1",
+  "env": null
+ },
+ "so360-timesheet-fe@develop": {
+  "cfg": "d7c28af376afffcc09da488f0ccb3938ce733d08aabe8f47e1590016d6dacd66",
+  "env": null
+ },
+ "so360-timesheet-fe@main": {
+  "cfg": "83291e133828020ad63ebefb6220847b7409561a59bdf56d248e33b0061cd032",
+  "env": null
+ }
+}
