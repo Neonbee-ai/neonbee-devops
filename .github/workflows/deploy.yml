@@ -11,7 +11,7 @@
 # Secrets never meet repo code: only route/fetch hold the app key (they run none), build/unit/security hold nothing, deploy holds the SSH key and runs none.
 # No build/install on the VM, no Docker, no raw source. Backend artifact ships PRODUCTION node_modules (rule 0).
 # Dry-run (default): everything up to `rsync --dry-run`; live needs policy mode=live + repo in live_repos + live branch.
-# Per-repo values the old callers carried: extra_env + extra_env_secrets (names; values from this repo's/org secrets) -> service .env,
+# Per-repo values the old callers carried: extra_env + extra_env_secrets (names, mapped one by one as NBS_<NAME>; never the whole secrets context) -> service .env,
 # pm2_instances/pm2_max_memory, cf_purge_urls (prod frontends), publish_swagger (prod backends), qa/staging ports and roots (qa is
 # modelled only: not in central_branches, never live).
 # The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
@@ -339,8 +339,46 @@ jobs:
         if: ${{ needs.route.outputs.kind == 'backend' }}
         env:
           SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
-          # the policy lists secret NAMES per service (extra_env_secrets); nbci_deploy.py picks only those. Values never reach a run: line.
-          SECRETS_JSON: ${{ toJSON(secrets) }}
+          # explicit allow-list (never the whole secrets context): base .env sources + every service's extra_env_secrets, kept equal to
+          # nbci_deploy.needed_secrets(policy, 'env') by tests/test_nbci_deploy.py. Values never reach a run: line.
+          NBS_BUNNY_ACCESS_KEY: ${{ secrets.BUNNY_ACCESS_KEY }}
+          NBS_BUNNY_PREFIX: ${{ secrets.BUNNY_PREFIX }}
+          NBS_BUNNY_PULL_ZONE_URL: ${{ secrets.BUNNY_PULL_ZONE_URL }}
+          NBS_BUNNY_STORAGE_HOSTNAME: ${{ secrets.BUNNY_STORAGE_HOSTNAME }}
+          NBS_BUNNY_STORAGE_ZONE: ${{ secrets.BUNNY_STORAGE_ZONE }}
+          NBS_CF_R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          NBS_CF_R2_ACCOUNT_ID: ${{ secrets.CF_R2_ACCOUNT_ID }}
+          NBS_CF_R2_BUCKET: ${{ secrets.CF_R2_BUCKET }}
+          NBS_CF_R2_PREFIX: ${{ secrets.CF_R2_PREFIX }}
+          NBS_CF_R2_PUBLIC_URL: ${{ secrets.CF_R2_PUBLIC_URL }}
+          NBS_CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          NBS_CF_SAAS_API_TOKEN: ${{ secrets.CF_SAAS_API_TOKEN }}
+          NBS_CF_SAAS_FALLBACK_HOSTNAME: ${{ secrets.CF_SAAS_FALLBACK_HOSTNAME }}
+          NBS_CF_SAAS_ZONE_ID: ${{ secrets.CF_SAAS_ZONE_ID }}
+          NBS_CORS_ORIGINS_DEV: ${{ secrets.CORS_ORIGINS_DEV }}
+          NBS_CORS_ORIGINS_PROD: ${{ secrets.CORS_ORIGINS_PROD }}
+          NBS_CORS_ORIGINS_STAGING: ${{ secrets.CORS_ORIGINS_STAGING }}
+          NBS_DOCS_INTERNAL_SERVICE_KEY: ${{ secrets.DOCS_INTERNAL_SERVICE_KEY }}
+          NBS_EMAIL_INTERNAL_KEY: ${{ secrets.EMAIL_INTERNAL_KEY }}
+          NBS_ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+          NBS_JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          NBS_JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          NBS_JWT_SECRET_STAGING: ${{ secrets.JWT_SECRET_STAGING }}
+          NBS_MAINTENANCE_INTERNAL_KEY: ${{ secrets.MAINTENANCE_INTERNAL_KEY }}
+          NBS_MOBILITY_INTERNAL_KEY: ${{ secrets.MOBILITY_INTERNAL_KEY }}
+          NBS_NOTIFICATION_INTERNAL_KEY: ${{ secrets.NOTIFICATION_INTERNAL_KEY }}
+          NBS_STOREFRONT_INTERNAL_OPS_KEY: ${{ secrets.STOREFRONT_INTERNAL_OPS_KEY }}
+          NBS_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          NBS_SUPABASE_ANON_KEY_DEV: ${{ secrets.SUPABASE_ANON_KEY_DEV }}
+          NBS_SUPABASE_ANON_KEY_STAGING: ${{ secrets.SUPABASE_ANON_KEY_STAGING }}
+          NBS_SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NBS_SUPABASE_SERVICE_KEY_DEV: ${{ secrets.SUPABASE_SERVICE_KEY_DEV }}
+          NBS_SUPABASE_SERVICE_KEY_STAGING: ${{ secrets.SUPABASE_SERVICE_KEY_STAGING }}
+          NBS_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NBS_SUPABASE_URL_DEV: ${{ secrets.SUPABASE_URL_DEV }}
+          NBS_SUPABASE_URL_STAGING: ${{ secrets.SUPABASE_URL_STAGING }}
+          NBS_VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          NBS_VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
         run: |
           nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
           strict=""; [ "$MODE" = "live" ] && strict="--strict"
@@ -406,12 +444,13 @@ jobs:
         continue-on-error: true
         env:
           SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
-          SECRETS_JSON: ${{ toJSON(secrets) }}
+          NBS_PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" swagger-publish "root@$SERVER_IP"
 
       - name: Purge the Cloudflare cache (frontend cf_purge_urls on main; soft, never fails the deploy)
         if: ${{ needs.route.outputs.kind == 'vite-mfe' }}
         continue-on-error: true
         env:
-          SECRETS_JSON: ${{ toJSON(secrets) }}
+          NBS_CF_SAAS_API_TOKEN: ${{ secrets.CF_SAAS_API_TOKEN }}
+          NBS_CF_SAAS_ZONE_ID: ${{ secrets.CF_SAAS_ZONE_ID }}
         run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" cf-purge
