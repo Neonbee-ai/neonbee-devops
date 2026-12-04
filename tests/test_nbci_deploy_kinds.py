@@ -11,8 +11,8 @@ import nbci_deploy as D  # noqa: E402
 import nbci_deploy_kinds as K  # noqa: E402
 
 POLICY = json.load(open(os.path.join(ROOT, 'ci', 'policy.json')))
-# The 8 services are not in ci/policy.json yet (main #242: services == central_pilot + central_planned, these repos
-# listed as unsupported). Their old-caller values live in a fixture until the owner pilots them.
+# Seven of the 8 services are in ci/policy.json (deploy.services + central_planned, dry-run only). neonbee-website
+# needs design first (develop host/key are its own repo secrets), so its old-caller values stay in the fixture.
 SVC_FIXTURE = os.path.join(ROOT, 'tests', 'fixtures', 'deploy_nextjs_target_vm_services.json')
 POLICY['deploy']['services'].update(json.load(open(SVC_FIXTURE))['services'])
 NEXT = ['so360-command', 'so360-mobility-pwa', 'so360-partner-portal-fe', 'so360-storefront-web-fe', 'so360-tools-fe', 'neonbee-website']
@@ -154,7 +154,7 @@ class BranchHostAllowList(unittest.TestCase):
                 c = D.resolve(r, b, p)
                 self.assertEqual((c['server_ip_secret'], c['ssh_key_secret']), ('SERVER_IP', ''), (r, b))
             self.assertIn(D.resolve(r, 'main', p)['server_ip_secret'], ('PROD_SERVER_IP', 'INTERNAL_TOOLS_VM', 'STOREFRONT_PROD_IP'), r)
-        self.assertEqual(kinds, {'backend', 'vite-mfe', 'nextjs'})
+        self.assertEqual(kinds, {'backend', 'vite-mfe', 'nextjs', 'vite-shell'})
 
 
 class NextResolve(unittest.TestCase):

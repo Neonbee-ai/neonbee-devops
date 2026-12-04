@@ -18,9 +18,6 @@ import nbci_deploy_kinds as K  # noqa: E402
 SHELL = 'so360-shell-fe'
 POLICY = json.load(open(os.path.join(ROOT, 'ci', 'policy.json')))
 SHIPPED = copy.deepcopy(POLICY)
-# main's tests keep the shell out of ci/policy.json (central_planned is fixed at 47, the shell listed as unsupported):
-# its old-caller values live in a fixture until the owner pilots it.
-POLICY['deploy']['services'].update(json.load(open(os.path.join(ROOT, 'tests', 'fixtures', 'deploy_vite_shell_service.json')))['services'])
 GOLDEN = json.load(open(os.path.join(ROOT, 'tests', 'fixtures', 'central_pilot_build_golden_main.json')))
 WF = yaml.safe_load(open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')))
 WF_TEXT = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
@@ -121,10 +118,11 @@ class ShellKindResolves(unittest.TestCase):
         with self.assertRaises(SystemExit):
             D.resolve(SHELL, 'main', p)
 
-    def test_given_the_shipped_policy_then_the_shell_is_not_piloted_planned_or_live(self):
+    def test_given_the_shipped_policy_then_the_shell_is_planned_but_not_piloted_or_live(self):
         d = SHIPPED['deploy']
-        self.assertNotIn(SHELL, d['services'])
-        self.assertNotIn(SHELL, d['central_pilot'] + d['central_planned'] + d['live_repos'])
+        self.assertIn(SHELL, d['services'])
+        self.assertIn(SHELL, d['central_planned'])
+        self.assertNotIn(SHELL, d['central_pilot'] + d['live_repos'])
         self.assertIsNone(D.plan({'_repo': SHELL, 'ref': 'refs/heads/develop', 'after': 'a' * 40}, SHIPPED))
 
 
