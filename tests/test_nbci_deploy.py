@@ -358,7 +358,11 @@ class InputValidation(unittest.TestCase):
     def test_given_the_workflow_then_no_pat_fallback_and_no_persisted_credentials(self):
         import re
         y = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
-        self.assertNotIn('PAT_TOKEN', y)
+        # the only PAT use is the soft swagger publish on the deploy job (no fetch/checkout fallback), mapped by name
+        sw = '          NBS_PAT_TOKEN: ${{ secrets.PAT_TOKEN }}\n'
+        self.assertEqual(y.count('PAT_TOKEN'), 2)
+        self.assertEqual(y.count(sw), 1)
+        self.assertEqual([s.get('name', '')[:15] for s in deploy_steps() if 'NBS_PAT_TOKEN' in (s.get('env') or {})], ['Publish swagger'])
         self.assertEqual(len(re.findall(r'uses: actions/checkout@', y)), len(re.findall(r'persist-credentials: false', y)))
         self.assertIn('permission-contents: read', y)
         self.assertIn('so360-shell-fe', y)
@@ -546,6 +550,17 @@ def step(prefix):
     return next(s for s in deploy_steps() if s.get('name', '').startswith(prefix))
 
 
+def mapped_secrets(st):
+    """Secret names a step maps; every secret env var must be NBS_<NAME>: ${{ secrets.<NAME> }} (nothing else)."""
+    out = set()
+    for k, v in (st.get('env') or {}).items():
+        if 'secrets' in str(v) and k.startswith(D.SECRET_ENV_PREFIX):
+            n = k[len(D.SECRET_ENV_PREFIX):]
+            assert v == '${{ secrets.%s }}' % n, (k, v)
+            out.add(n)
+    return out
+
+
 def with_services(**svc):
     """POLICY copy where the maintenance backend / help frontend entries are patched (per-branch dicts merge)."""
     p = copy.deepcopy(POLICY)
@@ -657,7 +672,7 @@ class ExtraEnv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             out = os.path.join(t, 'env.ci')
             env = dict(os.environ, CFG=json.dumps(D.resolve(BE, 'main', POLICY)), IN_SHA=SHA,
-                       SECRETS_JSON=json.dumps({'SUPABASE_URL': 'sekret-url-value', 'MAINTENANCE_INTERNAL_KEY': 'sekret-key-value'}))
+                       NBS_SUPABASE_URL='sekret-url-value', NBS_MAINTENANCE_INTERNAL_KEY='sekret-key-value')
             r = subprocess.run([sys.executable, os.path.join(ROOT, 'runner', 'controller', 'nbci_deploy.py'), 'env-render', out], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertNotIn('sekret', r.stdout + r.stderr)
@@ -668,19 +683,68 @@ class ExtraEnv(unittest.TestCase):
     def test_given_strict_and_a_missing_secret_then_the_cli_refuses_so_a_live_deploy_never_ships_an_incomplete_env(self):
         import subprocess
         with tempfile.TemporaryDirectory() as t:
-            env = dict(os.environ, CFG=json.dumps(D.resolve(BE, 'main', POLICY)), IN_SHA=SHA, SECRETS_JSON='{}')
+            env = dict(os.environ, CFG=json.dumps(D.resolve(BE, 'main', POLICY)), IN_SHA=SHA)
             cli = lambda *a: subprocess.run([sys.executable, os.path.join(ROOT, 'runner', 'controller', 'nbci_deploy.py'), 'env-render', os.path.join(t, 'e'), *a], env=env, capture_output=True, text=True)
             self.assertEqual((cli().returncode, cli('--strict').returncode), (0, 1))
 
     def test_given_the_workflow_then_secrets_reach_the_env_step_only_through_env_and_the_env_is_written_after_rsync_before_activation(self):
         names = [s.get('name', '') for s in deploy_steps()]
         st = step('Write the service .env')
-        self.assertIn('toJSON(secrets)', st['env']['SECRETS_JSON'])
+        self.assertEqual(mapped_secrets(st), D.needed_secrets(POLICY, 'env'))
         self.assertNotIn('secrets.', st['run'])
         self.assertLess([n.startswith('rsync the artifact') for n in names].index(True), names.index(st['name']))
         self.assertLess(names.index(st['name']), [n.startswith('Activate') for n in names].index(True))
         self.assertIn('--strict', st['run'])
         self.assertIn('env-merge', st['run'])
+
+
+class SecretAllowList(unittest.TestCase):
+    """2026-12-04: #248 passed toJSON(secrets) to three deploy steps -> every secret visible to neonbee-devops (App key,
+    SSH keys, PULSE_TOKEN, ...) in one env var, and GitHub refused the run (action_required, zero jobs)."""
+    CONTROL = ('NBCI_APP_PRIVATE_KEY', 'CONTABO_SSH_KEY', 'DIGITALOCEAN_SSH_KEY', 'PULSE_TOKEN', 'AQA_AUTOFIX_ANTHROPIC_KEY')
+
+    def test_given_the_central_workflows_then_the_whole_secrets_context_is_never_passed(self):
+        for wf in ('deploy.yml', 'gate.yml'):
+            txt = open(os.path.join(ROOT, '.github', 'workflows', wf)).read()
+            import re
+            self.assertIsNone(re.search(r'(?i)tojson\(\s*secrets\s*\)', txt), wf)
+            self.assertIsNone(re.search(r'secrets\[', txt), wf)          # no dynamic secrets[...] lookups either
+
+    def test_given_every_deploy_step_then_secrets_come_only_as_named_nbs_vars_or_the_fixed_ssh_and_ip_ones(self):
+        fixed = {'SSH_KEY', 'SSH_KEY_DO', 'SERVER_IP'}
+        for st in deploy_steps():
+            for k, v in (st.get('env') or {}).items():
+                if 'secrets' in str(v):
+                    self.assertTrue(k in fixed or k.startswith(D.SECRET_ENV_PREFIX), (st.get('name'), k))
+            mapped_secrets(st)
+
+    def test_given_the_policy_then_the_env_step_maps_exactly_the_needed_names_and_no_control_plane_secret(self):
+        env = mapped_secrets(step('Write the service .env'))
+        self.assertEqual(env, D.needed_secrets(POLICY, 'env'))
+        allm = set().union(*(mapped_secrets(s) for s in deploy_steps()))
+        for n in self.CONTROL:
+            self.assertNotIn(n, allm)
+
+    def test_given_a_service_lists_a_control_plane_secret_then_resolve_refuses(self):
+        for n in self.CONTROL + ('PAT_TOKEN',):
+            with self.assertRaises(SystemExit, msg=n):
+                D.resolve(BE, 'main', with_services(**{BE: {'extra_env_secrets': [n]}}))
+
+    def test_given_nbs_env_vars_then_only_those_are_read_and_empty_ones_are_dropped(self):
+        got = D.secrets_from_env({'NBS_A': 'x', 'NBS_B': '', 'SSH_KEY': 'k', 'NBCI_APP_PRIVATE_KEY': 'p'})
+        self.assertEqual(got, {'A': 'x'})
+
+    def test_given_the_cli_then_a_secret_outside_the_nbs_allow_list_is_never_rendered(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as t:
+            out = os.path.join(t, 'env.ci')
+            env = dict(os.environ, CFG=json.dumps(D.resolve(BE, 'main', POLICY)), IN_SHA=SHA,
+                       SECRETS_JSON=json.dumps({'MAINTENANCE_INTERNAL_KEY': 'from-json'}), NBS_SUPABASE_URL='u')
+            r = subprocess.run([sys.executable, os.path.join(ROOT, 'runner', 'controller', 'nbci_deploy.py'), 'env-render', out], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            body = open(out).read()
+            self.assertIn('SUPABASE_URL=u', body)
+            self.assertNotIn('from-json', body)
 
 
 class Pm2Instances(unittest.TestCase):
@@ -790,7 +854,7 @@ class CfPurge(unittest.TestCase):
     def test_given_the_workflow_then_the_purge_step_is_soft_gets_secrets_via_env_and_runs_for_frontends(self):
         st = step('Purge the Cloudflare cache')
         self.assertIs(st['continue-on-error'], True)
-        self.assertIn('toJSON(secrets)', st['env']['SECRETS_JSON'])
+        self.assertEqual(mapped_secrets(st), D.needed_secrets(POLICY, 'cf'))
         self.assertNotIn('secrets.', st['run'])
         self.assertIn("kind == 'vite-mfe'", st['if'])
 
@@ -860,10 +924,9 @@ class SwaggerPublish(unittest.TestCase):
         st = step('Publish swagger')
         self.assertIs(st['continue-on-error'], True)
         self.assertGreater(names.index(st['name']), [n.startswith('Activate') for n in names].index(True))
-        self.assertIn('toJSON(secrets)', st['env']['SECRETS_JSON'])
+        self.assertEqual(mapped_secrets(st), {POLICY['deploy']['swagger']['token_secret']})
         self.assertNotIn('secrets.', st['run'])
-        self.assertNotIn('PAT_TOKEN', WF)
-        self.assertEqual(POLICY['deploy']['swagger']['token_secret'], 'PAT_TOKEN')
+        self.assertNotIn('PAT_TOKEN', st['run'])
 
 
 class QaStaging(unittest.TestCase):
