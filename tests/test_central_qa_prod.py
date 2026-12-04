@@ -49,7 +49,7 @@ def cli(*argv, cfg=None):
 
 class ShippedPolicyIsDryRunOnQaAndMain(unittest.TestCase):
     def test_given_the_shipped_policy_when_each_pilot_pushes_main_then_plan_and_resolve_are_dry_run(self):
-        # given the shipped policy (develop live for 9 pilots)
+        # given the shipped policy (develop live for the live_repos pilots)
         for r in PILOTS:
             # when the pilot pushes main; then it is dispatched and every view of the mode is dry-run
             self.assertEqual(D.plan(push(r, 'main'), POLICY)['mode'], 'dry-run', r)
@@ -81,11 +81,15 @@ class ShippedPolicyIsDryRunOnQaAndMain(unittest.TestCase):
         self.assertEqual(set(D.NEVER_LIVE), {'qa', 'main'})
         self.assertEqual(set(D.LIVE_ALLOW_BRANCHES), {'qa', 'main'})
 
-    def test_given_the_shipped_policy_when_develop_is_resolved_then_the_nine_live_pilots_stay_live(self):
-        # given develop (unchanged by this path); then the 9 live pilots are still live and mobility-be dry-run
+    def test_given_the_shipped_policy_when_develop_is_resolved_then_exactly_the_live_repos_pilots_are_live(self):
+        # given develop (unchanged by this path); when every pilot is resolved on develop
         live = {r for r in PILOTS if D.effective_mode(POLICY, r, 'develop') == 'live'}
-        self.assertEqual(live, set(POLICY['deploy']['live_repos']))
-        self.assertNotIn('so360-mobility-be', live)
+        # then the live set is exactly policy live_repos (read from policy, no hard-coded count) and each is a pilot
+        self.assertEqual(live, set(POLICY['deploy']['live_repos']) & set(PILOTS))
+        self.assertTrue(set(POLICY['deploy']['live_repos']) <= set(PILOTS))
+        for r in PILOTS:
+            want = 'live' if r in POLICY['deploy']['live_repos'] else 'dry-run'
+            self.assertEqual(D.resolve(r, 'develop', POLICY)['mode'], want, r)
 
 
 class ProdNeedsExplicitPerRepoPerBranchAllow(unittest.TestCase):
