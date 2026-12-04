@@ -341,6 +341,15 @@ jobs:
           SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
           # explicit allow-list (never the whole secrets context): base .env sources + every service's extra_env_secrets, kept equal to
           # nbci_deploy.needed_secrets(policy, 'env') by tests/test_nbci_deploy.py. Values never reach a run: line.
+          NBS_ACCOUNTING_INTERNAL_KEY: ${{ secrets.ACCOUNTING_INTERNAL_KEY }}
+          NBS_ACCOUNTING_INTERNAL_KEY_2: ${{ secrets.ACCOUNTING_INTERNAL_KEY_2 }}
+          NBS_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NBS_ANTHROPIC_API_KEY_DEV: ${{ secrets.ANTHROPIC_API_KEY_DEV }}
+          NBS_AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          NBS_AWS_ACCESS_KEY_ID_DEV: ${{ secrets.AWS_ACCESS_KEY_ID_DEV }}
+          NBS_AWS_REGION: ${{ secrets.AWS_REGION }}
+          NBS_AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          NBS_AWS_SECRET_ACCESS_KEY_DEV: ${{ secrets.AWS_SECRET_ACCESS_KEY_DEV }}
           NBS_BUNNY_ACCESS_KEY: ${{ secrets.BUNNY_ACCESS_KEY }}
           NBS_BUNNY_PREFIX: ${{ secrets.BUNNY_PREFIX }}
           NBS_BUNNY_PULL_ZONE_URL: ${{ secrets.BUNNY_PULL_ZONE_URL }}
@@ -355,19 +364,68 @@ jobs:
           NBS_CF_SAAS_API_TOKEN: ${{ secrets.CF_SAAS_API_TOKEN }}
           NBS_CF_SAAS_FALLBACK_HOSTNAME: ${{ secrets.CF_SAAS_FALLBACK_HOSTNAME }}
           NBS_CF_SAAS_ZONE_ID: ${{ secrets.CF_SAAS_ZONE_ID }}
+          NBS_CHANNEL_DELEGATION_SECRET: ${{ secrets.CHANNEL_DELEGATION_SECRET }}
+          NBS_CHANNEL_ENCRYPTION_KEY: ${{ secrets.CHANNEL_ENCRYPTION_KEY }}
+          NBS_CHAT_INTERNAL_KEY: ${{ secrets.CHAT_INTERNAL_KEY }}
+          NBS_COMPENSATION_ENCRYPTION_KEY: ${{ secrets.COMPENSATION_ENCRYPTION_KEY }}
+          NBS_CONNECT_ENCRYPTION_KEY: ${{ secrets.CONNECT_ENCRYPTION_KEY }}
+          NBS_CONNECT_INTERNAL_KEY: ${{ secrets.CONNECT_INTERNAL_KEY }}
+          NBS_CONNECT_INTERNAL_KEYS: ${{ secrets.CONNECT_INTERNAL_KEYS }}
+          NBS_CONTENTFORGE_INTEGRATION_KEY: ${{ secrets.CONTENTFORGE_INTEGRATION_KEY }}
+          NBS_CORE_INTERNAL_KEY: ${{ secrets.CORE_INTERNAL_KEY }}
+          NBS_CORE_PARTNER_INTERNAL_KEY: ${{ secrets.CORE_PARTNER_INTERNAL_KEY }}
           NBS_CORS_ORIGINS_DEV: ${{ secrets.CORS_ORIGINS_DEV }}
           NBS_CORS_ORIGINS_PROD: ${{ secrets.CORS_ORIGINS_PROD }}
           NBS_CORS_ORIGINS_STAGING: ${{ secrets.CORS_ORIGINS_STAGING }}
+          NBS_CRM_SYNC_INTERNAL_KEY: ${{ secrets.CRM_SYNC_INTERNAL_KEY }}
+          NBS_DAILYSTORE_INTERNAL_KEY: ${{ secrets.DAILYSTORE_INTERNAL_KEY }}
+          NBS_DAILYSTORE_PUBLIC_URL: ${{ secrets.DAILYSTORE_PUBLIC_URL }}
+          NBS_DATAFORSEO_LOGIN: ${{ secrets.DATAFORSEO_LOGIN }}
+          NBS_DATAFORSEO_PASSWORD: ${{ secrets.DATAFORSEO_PASSWORD }}
           NBS_DOCS_INTERNAL_SERVICE_KEY: ${{ secrets.DOCS_INTERNAL_SERVICE_KEY }}
           NBS_EMAIL_INTERNAL_KEY: ${{ secrets.EMAIL_INTERNAL_KEY }}
           NBS_ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+          NBS_FAILURE_TICKETS_GH_TOKEN: ${{ secrets.FAILURE_TICKETS_GH_TOKEN }}
+          NBS_FAILURE_TICKETS_PULSE_KEY: ${{ secrets.FAILURE_TICKETS_PULSE_KEY }}
+          NBS_FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          NBS_FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          NBS_FLOW_INTERNAL_KEY: ${{ secrets.FLOW_INTERNAL_KEY }}
+          NBS_FORMS_INTERNAL_KEY: ${{ secrets.FORMS_INTERNAL_KEY }}
+          NBS_FULFILLMENT_INTERNAL_KEY: ${{ secrets.FULFILLMENT_INTERNAL_KEY }}
+          NBS_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NBS_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          NBS_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          NBS_INBOX_SERVICE_KEY: ${{ secrets.INBOX_SERVICE_KEY }}
+          NBS_INTERNAL_SERVICE_KEY: ${{ secrets.INTERNAL_SERVICE_KEY }}
+          NBS_INVENTORY_INTERNAL_KEY: ${{ secrets.INVENTORY_INTERNAL_KEY }}
           NBS_JWT_SECRET: ${{ secrets.JWT_SECRET }}
           NBS_JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
           NBS_JWT_SECRET_STAGING: ${{ secrets.JWT_SECRET_STAGING }}
+          NBS_LUMEN_INTEGRATION_KEY: ${{ secrets.LUMEN_INTEGRATION_KEY }}
+          NBS_LUMEN_SITE_RENDER_KEY: ${{ secrets.LUMEN_SITE_RENDER_KEY }}
           NBS_MAINTENANCE_INTERNAL_KEY: ${{ secrets.MAINTENANCE_INTERNAL_KEY }}
+          NBS_MANUFACTURING_INTERNAL_KEY: ${{ secrets.MANUFACTURING_INTERNAL_KEY }}
+          NBS_MARKETING_INTERNAL_KEY: ${{ secrets.MARKETING_INTERNAL_KEY }}
+          NBS_MARKETING_TRACKING_SECRET: ${{ secrets.MARKETING_TRACKING_SECRET }}
+          NBS_MCP_CONFIRM_TOKEN_SECRET: ${{ secrets.MCP_CONFIRM_TOKEN_SECRET }}
+          NBS_MCP_OAUTH_ENC_KEY: ${{ secrets.MCP_OAUTH_ENC_KEY }}
           NBS_MOBILITY_INTERNAL_KEY: ${{ secrets.MOBILITY_INTERNAL_KEY }}
+          NBS_NEURA_INTERNAL_KEY: ${{ secrets.NEURA_INTERNAL_KEY }}
+          NBS_NEURA_INTERNAL_KEY_2: ${{ secrets.NEURA_INTERNAL_KEY_2 }}
           NBS_NOTIFICATION_INTERNAL_KEY: ${{ secrets.NOTIFICATION_INTERNAL_KEY }}
+          NBS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          NBS_PARTNER_RESOLVE_INTERNAL_KEY: ${{ secrets.PARTNER_RESOLVE_INTERNAL_KEY }}
+          NBS_PAYROLL_ENCRYPTION_KEY: ${{ secrets.PAYROLL_ENCRYPTION_KEY }}
+          NBS_PEOPLE_INTERNAL_KEY: ${{ secrets.PEOPLE_INTERNAL_KEY }}
+          NBS_PEOPLE_INTERNAL_KEY_2: ${{ secrets.PEOPLE_INTERNAL_KEY_2 }}
+          NBS_PLATFORM_OPS_INTERNAL_KEY: ${{ secrets.PLATFORM_OPS_INTERNAL_KEY }}
+          NBS_PROJECTS_INTERNAL_KEY: ${{ secrets.PROJECTS_INTERNAL_KEY }}
+          NBS_REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
+          NBS_SLACK_CLIENT_ID: ${{ secrets.SLACK_CLIENT_ID }}
+          NBS_SLACK_CLIENT_SECRET: ${{ secrets.SLACK_CLIENT_SECRET }}
+          NBS_SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
           NBS_STOREFRONT_INTERNAL_OPS_KEY: ${{ secrets.STOREFRONT_INTERNAL_OPS_KEY }}
+          NBS_SUBSCRIPTION_INTERNAL_KEY: ${{ secrets.SUBSCRIPTION_INTERNAL_KEY }}
           NBS_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           NBS_SUPABASE_ANON_KEY_DEV: ${{ secrets.SUPABASE_ANON_KEY_DEV }}
           NBS_SUPABASE_ANON_KEY_STAGING: ${{ secrets.SUPABASE_ANON_KEY_STAGING }}
@@ -377,8 +435,10 @@ jobs:
           NBS_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           NBS_SUPABASE_URL_DEV: ${{ secrets.SUPABASE_URL_DEV }}
           NBS_SUPABASE_URL_STAGING: ${{ secrets.SUPABASE_URL_STAGING }}
+          NBS_SUPPORT_INTERNAL_KEY: ${{ secrets.SUPPORT_INTERNAL_KEY }}
           NBS_VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           NBS_VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          NBS_VENDOR_BANK_ENC_KEY: ${{ secrets.VENDOR_BANK_ENC_KEY }}
         run: |
           nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
           strict=""; [ "$MODE" = "live" ] && strict="--strict"
