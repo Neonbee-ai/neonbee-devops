@@ -114,6 +114,8 @@ class Rollout(unittest.TestCase):
     """Dry-run rollout of every repo whose old caller maps onto the central deploy (backend / vite-mfe)."""
     D_ = POLICY['deploy']
     BRANCHES = ('develop', 'main')
+    ALL = dict(copy.deepcopy(POLICY), deploy=dict(D_, central_pilot=D_['central_pilot'] + D_['central_planned']))   # planned repos are not dispatched: resolve them as if they were
+    ALL_REPOS = D_['central_pilot'] + D_['central_planned']
 
     def test_given_the_rollout_then_nothing_is_live_and_no_old_deploy_is_switched_off(self):
         d = self.D_
@@ -123,17 +125,17 @@ class Rollout(unittest.TestCase):
 
     def test_given_the_rollout_then_every_pilot_has_a_service_and_every_service_is_a_pilot(self):
         d = self.D_
-        self.assertEqual(sorted(d['central_pilot']), sorted(d['services']))
-        self.assertEqual(len(d['central_pilot']), len(set(d['central_pilot'])))
+        self.assertEqual(sorted(self.ALL_REPOS), sorted(d['services']))
+        self.assertEqual(len(self.ALL_REPOS), len(set(self.ALL_REPOS)))
         self.assertGreater(len(d['central_pilot']), 2)
 
     def test_given_the_gate_pilot_then_it_is_unchanged_by_the_deploy_rollout(self):
         self.assertEqual(POLICY['gate']['central_pilot'], [FE, BE])
 
     def test_given_every_pilot_then_resolve_works_for_both_branches_in_dry_run(self):
-        for r in self.D_['central_pilot']:
+        for r in self.ALL_REPOS:
             for b in self.BRANCHES:
-                c = D.resolve(r, b, POLICY)
+                c = D.resolve(r, b, self.ALL)
                 self.assertEqual(c['mode'], 'dry-run', (r, b))
                 self.assertIn(c['kind'], ('backend', 'vite-mfe'), (r, b))
                 self.assertTrue(c['target_dir'].startswith('/'), (r, b))
@@ -144,7 +146,7 @@ class Rollout(unittest.TestCase):
                 continue
             self.assertTrue(s['service_dir'].startswith('/github/neonbee/'), r)
             for b in self.BRANCHES:
-                c = D.resolve(r, b, POLICY)
+                c = D.resolve(r, b, self.ALL)
                 self.assertIsInstance(c['port'], int, (r, b))
                 self.assertTrue(c['health_path'].startswith('/'), (r, b))
                 self.assertTrue(c['pm2_name'], (r, b))
@@ -155,7 +157,7 @@ class Rollout(unittest.TestCase):
             for r, s in self.D_['services'].items():
                 if s['kind'] != 'backend':
                     continue
-                c = D.resolve(r, b, POLICY)
+                c = D.resolve(r, b, self.ALL)
                 self.assertNotIn(c['port'], ports, (b, r, ports.get(c['port'])))
                 self.assertNotIn(c['pm2_name'], names, (b, r, names.get(c['pm2_name'])))
                 ports[c['port']] = names[c['pm2_name']] = r
@@ -166,7 +168,7 @@ class Rollout(unittest.TestCase):
                 continue
             roots = set()
             for b in self.BRANCHES:
-                c = D.resolve(r, b, POLICY)
+                c = D.resolve(r, b, self.ALL)
                 self.assertTrue(c['nginx_root'].startswith('/var/www/'), (r, b))
                 self.assertTrue(c.get('vite_env'), (r, b))
                 if (r, b) != ('so360-client-portal-pwa', 'main'):   # the only root-hosted app (portal.neonbee.app/): no sub-path base
@@ -182,6 +184,45 @@ class Rollout(unittest.TestCase):
     def test_given_the_rollout_then_a_push_to_any_pilot_plans_a_dry_run_dispatch(self):
         for r in self.D_['central_pilot']:
             self.assertEqual(D.plan(push(repo=r, ref='refs/heads/main'), POLICY)['mode'], 'dry-run', r)
+
+    def test_given_batch_one_then_it_is_the_two_pilots_plus_eight_small_non_core_repos(self):
+        pilot = self.D_['central_pilot']
+        self.assertEqual((len(pilot), pilot[:2]), (10, [FE, BE]))
+        for big in ('so360-core', 'so360-shell-fe', 'so360-storefront-api', 'so360-storefront-web-fe', 'so360-crm-be', 'so360-inbox-be', 'so360-connect-be', 'so360-neura-be'):
+            self.assertNotIn(big, pilot)
+        self.assertEqual(sorted(s for s in pilot if self.D_['services'][s]['kind'] == 'backend' and s != BE), sorted(['so360-mobility-be', 'so360-sign-be', 'so360-insight-be', 'so360-platform-help-be']))
+
+    def test_given_the_planned_list_then_it_is_disjoint_from_batch_one_and_covers_the_rest_of_the_services(self):
+        d = self.D_
+        self.assertEqual(len(d['central_planned']), 47)
+        self.assertFalse(set(d['central_pilot']) & set(d['central_planned']))
+        self.assertEqual(sorted(d['central_pilot'] + d['central_planned']), sorted(d['services']))
+
+    def test_given_a_planned_repo_then_a_push_is_never_dispatched_and_resolve_refuses_it(self):
+        for r in self.D_['central_planned']:
+            for ref in ('refs/heads/develop', 'refs/heads/main'):
+                self.assertIsNone(D.plan(push(repo=r, ref=ref), POLICY), (r, ref))
+        with self.assertRaises(SystemExit):
+            D.resolve(self.D_['central_planned'][0], 'develop', POLICY)
+
+    def test_given_the_schema_then_batch_one_stays_small_and_planned_is_a_listed_property(self):
+        sch = json.load(open(os.path.join(ROOT, 'ci', 'policy.schema.json')))['properties']['deploy']
+        self.assertLessEqual(sch['properties']['central_pilot']['maxItems'], 12)
+        self.assertIn('central_planned', sch['required'])
+
+    def test_given_every_repo_then_its_old_caller_values_are_carried(self):
+        for r, s in self.D_['services'].items():
+            if s['kind'] == 'backend':
+                self.assertIn('extra_env_secrets', s, r)
+                for b in ('develop', 'qa', 'main'):
+                    self.assertIsInstance(s[b]['pm2_instances'], int, (r, b))
+                    self.assertIn('port', s[b], (r, b))
+                self.assertEqual(s['qa']['port'] // 1000, 7, r)
+            else:
+                for b in ('develop', 'qa', 'main'):
+                    self.assertIn('nginx_root', s[b], (r, b))
+                self.assertTrue(s['main']['cf_purge_urls'].startswith('https://'), r)
+                self.assertNotEqual(s['qa']['nginx_root'], s['develop']['nginx_root'], r)
 
     def test_given_an_unsupported_repo_then_no_plan(self):
         self.assertIsNone(D.plan(push(repo='so360-storefront-api'), POLICY))
@@ -853,7 +894,7 @@ class QaStaging(unittest.TestCase):
         self.assertEqual(c['cf_purge_urls'], '')
 
     def test_given_every_backend_branch_then_ports_never_collide_across_dev_qa_prod(self):
-        ports = [D.resolve(r, b, self.qa_policy())['port'] for r, s in POLICY['deploy']['services'].items() if s['kind'] == 'backend' for b in ('develop', 'qa', 'main')]
+        ports = [s[b]['port'] for s in POLICY['deploy']['services'].values() if s['kind'] == 'backend' for b in ('develop', 'qa', 'main')]
         self.assertEqual(len(ports), len(set(ports)))
         self.assertEqual([D.resolve(BE, b, self.qa_policy())['port'] // 1000 for b in ('develop', 'qa', 'main')], [6, 7, 8])
 

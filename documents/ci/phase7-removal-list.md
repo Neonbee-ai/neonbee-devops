@@ -15,20 +15,21 @@ Pulse b4a3b772. Companion to `ci-cd-final-plan-2026-12-01.md` and `ci-gap-audit-
 
 Phase 7 order per repo: (a) owner sets `deploy.mode=live`, repo in `live_repos`, `services.<repo>.old_deploy_disabled=true`; (b) one successful live central deploy on develop, then on main; (c) only then the per-repo PR below. Phase 5 keeps the old workflows until then (plan, Rollback). No PR is opened in a module repo from this task.
 
-## 2. Blockers common to ALL supported repos (central `deploy.yml` does not model them yet)
+## 2. Central deploy inputs and blockers common to ALL supported repos
 
-These values exist in the old caller `with:` and are NOT in `services` (central deploy has no input for them; the pilot omits them too). Live without them changes runtime behaviour:
+These values exist in the old caller `with:`; central `deploy.yml` now models most of them (status below, PR central-deploy-inputs):
 
-| Missing in central deploy | Repos affected | Effect if live without it |
+| Central deploy input | Repos | Status |
 |---|---|---|
-| qa/staging port | 29 | qa/staging deploy has no central path (central_branches = develop, main) |
-| extra_env | 29 | BE service URLs / feature env (CORE_BE_URL, NB_SCHEDULER_DB_LOCK ...) not written to the VM `.env` |
-| cf_purge_urls | 28 | Cloudflare purge of remoteEntry.js/index.html skipped; stale MFE served |
-| qa/staging root | 28 | qa/staging deploy has no central path (central_branches = develop, main) |
-| pm2_instances | 22 | pm2 starts 1 instance instead of the 2 the old prod caller sets |
-| publish_swagger | 9 | Swagger publish step skipped |
-| is_mfe=false | 3 | remoteEntry check not parameterised |
-| pm2_max_memory | 1 | pm2 --max-memory-restart default |
+| qa/staging port and root | 29 BE / 28 FE | Implemented (policy `qa` entries; qa is not a central branch and never live) |
+| extra_env + extra_env_secrets | 29 | Implemented; module-only secrets in `central-deploy-module-secrets.md` block live |
+| cf_purge_urls | 28 | Implemented (prod, soft) |
+| pm2_instances / pm2_max_memory | 29 | Implemented (old defaults dev 1/400M, prod 2/500M) |
+| publish_swagger | 9 | Implemented (prod, soft) |
+| is_mfe=false | 3 | Not modelled (remoteEntry check) |
+| FE `VITE_SUPABASE_*` build secrets, HA standby | all | Not modelled (build job holds no secrets by design; central ships to one VM) |
+
+**Rollout split.** `deploy.central_pilot` = batch 1 (10 repos: help-fe, maintenance-be, mobility-be, sign-be, insight-be, platform-help-be, platform-help-fe, insight-fe, timesheet-fe, signal-fe). The other 47 are in `deploy.central_planned` (data only, never dispatched; resolve refuses them) and move to `central_pilot` in later batches.
 
 Also common blockers:
 
