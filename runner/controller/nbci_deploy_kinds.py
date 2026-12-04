@@ -21,7 +21,7 @@ Only names in the allowlists below resolve, so a policy typo fails in `route`, n
 import json, os, shlex, shutil, subprocess, sys
 
 KINDS = ('nextjs', 'nextjs-standalone')
-DEFAULT_HOST_SECRET = {'develop': 'SERVER_IP', 'main': 'PROD_SERVER_IP'}
+DEFAULT_HOST_SECRET = {'develop': 'SERVER_IP', 'qa': 'SERVER_IP', 'main': 'PROD_SERVER_IP'}
 HOST_SECRETS = ('SERVER_IP', 'PROD_SERVER_IP', 'INTERNAL_TOOLS_VM', 'STOREFRONT_PROD_IP')
 SSH_KEY_SECRETS = ('', 'STOREFRONT_PROD_SSH_KEY', 'INTERNAL_TOOLS_SSH_KEY')
 # VM-owned files a Next.js artifact sync must never delete: the runtime .env (server-only secrets live there, written
@@ -114,7 +114,7 @@ def resolve_kind(cfg, branch, remote_dir):
         if k not in cfg:
             raise SystemExit('%s@%s: kind %s needs %s' % (cfg.get('repo'), branch, cfg['kind'], k))
     cfg['target_dir'] = remote_dir(cfg['service_dir'], branch)
-    cfg.setdefault('pm2_name', '%s-%s' % (cfg['service_name'], 'dev' if branch == 'develop' else 'prod'))
+    cfg.setdefault('pm2_name', '%s-%s' % (cfg['service_name'], {'develop': 'dev', 'qa': 'staging'}.get(branch, 'prod')))
     cfg.setdefault('health_path', '/')
     cfg.setdefault('pm2_instances', 2 if cfg['kind'] == 'nextjs-standalone' else 1)
     cfg.setdefault('next_env', '')

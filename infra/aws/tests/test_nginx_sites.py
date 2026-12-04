@@ -164,6 +164,16 @@ class NginxSitesTest(unittest.TestCase):
         self.assertIn("proxy_pass http://127.0.0.1:%d;" % CAT["storefront-web-prod"]["port"], store)
         self.assertIn("location /v1/ {\n        proxy_pass http://127.0.0.1:%d;" % CAT["storefront-api-prod"]["port"], store)
 
+    def test_given_tenant_custom_domain_when_no_server_name_matches_then_store_is_the_443_default(self):
+        # Given a CF-for-SaaS custom host (shop.cacooon.com) with no explicit server_name
+        # When nginx picks the :443 server  Then the store block is the only default_server
+        store = FILES["neonbee-store.conf"]
+        self.assertIn("listen 443 ssl http2 default_server; listen [::]:443 ssl http2 default_server;", store)
+        others = [f for f, b in FILES.items() if f != "neonbee-store.conf" and "default_server" in b]
+        self.assertEqual(others, [])
+        # And :80 stays non-default (the distro default site owns :80 default_server)
+        self.assertIn("listen 80; listen [::]:80;\n    server_name *.neonbee.store", store)
+
     def test_given_sign_public_when_generated_then_s_prefix_maps_to_dist_and_root_redirects(self):
         sign = FILES["sign.neonbee.app.conf"]
         self.assertIn("location /s/ {\n        alias /opt/neonbee/services/sign-public-fe/current/dist/;", sign)

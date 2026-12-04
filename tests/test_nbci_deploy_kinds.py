@@ -219,10 +219,18 @@ class Workflow(unittest.TestCase):
         cls.build = cls.wf['jobs']['build']['steps']
 
     def test_given_every_deploy_step_with_a_server_ip_then_it_comes_from_the_resolved_secret_name(self):
-        ips = [s['env']['SERVER_IP'] for s in self.deploy if 'SERVER_IP' in (s.get('env') or {})]
-        self.assertGreaterEqual(len(ips), 5)
-        for v in ips:
-            self.assertEqual(v, '${{ secrets[fromJSON(needs.route.outputs.cfg).server_ip_secret] }}')
+        # main #250: no dynamic secrets[...] lookup; each allowed host is mapped by name and the step picks NBS_<server_ip_secret>
+        self.assertEqual([s.get('name') for s in self.deploy if 'SERVER_IP' in (s.get('env') or {})], [])
+        names = [s.get('name', '') for s in self.deploy]
+        k = next(i for i, n in enumerate(names) if n.startswith('Target VM'))
+        self.assertLess(k, next(i for i, n in enumerate(names) if n.startswith('SSH probe')))
+        st = self.deploy[k]
+        self.assertEqual(st['env'], {'NBS_%s' % n: '${{ secrets.%s }}' % n for n in K.HOST_SECRETS})
+        self.assertIn('server_ip_secret', st['run'])
+        self.assertIn('GITHUB_ENV', st['run'])
+        self.assertNotIn('secrets', st['run'])
+        wf = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
+        self.assertNotIn('secrets[', wf)
 
     def test_given_a_per_service_ssh_key_then_it_is_loaded_after_the_agent_and_before_the_probe(self):
         names = [s.get('name', '') for s in self.deploy]
@@ -231,6 +239,7 @@ class Workflow(unittest.TestCase):
         self.assertLess(k, next(i for i, n in enumerate(names) if n.startswith('SSH probe')))
         st = self.deploy[k]
         self.assertIn("ssh_key_secret != ''", st['if'])
+        self.assertEqual(st['env'], {'NBS_%s' % n: '${{ secrets.%s }}' % n for n in K.SSH_KEY_SECRETS if n})
         self.assertNotIn('secrets', st['run'])
 
     def test_given_the_fetch_job_then_only_public_supabase_values_reach_the_nextjs_env_step(self):
