@@ -101,7 +101,7 @@
   },
   "deploy": {
     "_doc": "Phase 5 central deploy (runner/controller/nbci_deploy.py, .github/workflows/deploy.yml). The nbci App turns a push to central_branches of a central_pilot repo into a repository_dispatch (event_type) to the devops repo, which starts deploy.yml from the default branch (contents:write is enough; repository_dispatch always runs main, so the canary is the central_pilot list: widen it only after the pilot is green). mode dry-run = build + artifact + rsync --dry-run; the central deploy is live only when mode is live AND the repo is in live_repos AND services.<repo>.old_deploy_disabled=true (its old per-repo deploy workflow switched off by the owner; tests fail otherwise) AND the branch is in live_branches. services = the per-repo values the old caller workflows carry (Option A: no CI files in module repos). central_pilot = the repos dispatched now (batch 1); central_planned = repos whose values are prepared but are NOT dispatched until moved into central_pilot.",
-    "mode": "dry-run",
+    "mode": "live",
     "event_type": "nb-deploy",
     "actor_login": "nb-ci[bot]",
     "central_workflow": "deploy.yml",
@@ -110,7 +110,7 @@
     "live_branches": ["develop"],
     "central_pilot": ["so360-help-fe", "so360-maintenance-be", "so360-mobility-be", "so360-sign-be", "so360-insight-be", "so360-platform-help-be", "so360-platform-help-fe", "so360-insight-fe", "so360-timesheet-fe", "so360-signal-fe"],
     "central_planned": ["so360-accounting-be", "so360-accounting-fe", "so360-chat-be", "so360-chat-fe", "so360-client-portal-pwa", "so360-connect-be", "so360-connect-fe", "so360-contentforge-be", "so360-core", "so360-crm-be", "so360-crm-fe", "so360-dailystore-admin-be", "so360-dailystore-admin-fe", "so360-documents-be", "so360-documents-fe", "so360-flow-be", "so360-flow-fe", "so360-folio-be", "so360-folio-fe", "so360-forms-be", "so360-forms-fe", "so360-fulfillment-be", "so360-fulfillment-fe", "so360-inbox-be", "so360-inbox-fe", "so360-inventory-be", "so360-inventory-fe", "so360-lumen-be", "so360-maintenance-fe", "so360-manufacturing-be", "so360-manufacturing-fe", "so360-marketing-be", "so360-marketing-fe", "so360-neura-be", "so360-neura-fe", "so360-people-connect-be", "so360-people-connect-fe", "so360-projects-be", "so360-projects-fe", "so360-sign-fe", "so360-sign-public-fe", "so360-signal-be", "so360-sso-fe", "so360-subscription-be", "so360-support-be", "so360-support-fe", "so360-timesheet-be"],
-    "live_repos": [],
+    "live_repos": ["so360-help-fe", "so360-maintenance-be"],
     "dedupe_s": 3600,
     "cf_purge": {"zone_secret": "CF_SAAS_ZONE_ID", "token_secret": "CF_SAAS_API_TOKEN"},
     "swagger": {"repo": "Neonbee-ai/so360-neura-be", "branch": "catalog-snapshots", "dir": "swagger-snapshots", "token_secret": "PAT_TOKEN", "fetch_s": 20, "ssh_connect_s": 10, "paths": ["/api-json", "/api-docs-json", "/docs-json"]},
@@ -118,6 +118,7 @@
       "so360-help-fe": {
         "kind": "vite-mfe",
         "service_name": "help-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/contact-support",
@@ -136,6 +137,7 @@
       "so360-maintenance-be": {
         "kind": "backend",
         "service_name": "maintenance-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-maintenance-be",
         "health_path": "/health",
         "develop": {

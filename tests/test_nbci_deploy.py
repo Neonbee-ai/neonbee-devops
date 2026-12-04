@@ -15,15 +15,22 @@ def push(repo=BE, ref='refs/heads/develop', after=SHA, **kw):
     return dict({'_repo': repo, 'ref': ref, 'after': after}, **kw)
 
 
+LIVE = (FE, BE)          # the only repos live on Dev (develop); everything else, and every repo on main, stays dry-run
+
+
 def pol(**d):
     p = copy.deepcopy(POLICY)
+    # baseline = nothing live and no old-deploy declaration, so each test states exactly what it turns on
+    p['deploy'].update({'mode': 'dry-run', 'live_repos': []})
+    for svc in p['deploy']['services'].values():
+        svc.pop('old_deploy_disabled', None)
     p['deploy'].update(d)
     return p
 
 
 class Dispatch(unittest.TestCase):
     def test_given_a_pilot_push_to_develop_then_a_plan_is_made(self):
-        self.assertEqual(D.plan(push(), POLICY), {'repo': BE, 'sha': SHA, 'branch': 'develop', 'mode': 'dry-run'})
+        self.assertEqual(D.plan(push(), POLICY), {'repo': BE, 'sha': SHA, 'branch': 'develop', 'mode': 'live'})
 
     def test_given_the_repo_is_not_in_the_pilot_then_no_plan(self):
         self.assertIsNone(D.plan(push(repo=NOT), POLICY))
@@ -79,10 +86,18 @@ class Dispatch(unittest.TestCase):
 
 
 class PilotGating(unittest.TestCase):
-    def test_given_the_shipped_policy_then_the_two_first_pilots_are_one_fe_one_be_and_everything_dry_run(self):
+    def test_given_the_shipped_policy_then_the_two_first_pilots_are_one_fe_one_be_and_only_they_are_live_on_dev(self):
         d = POLICY['deploy']
         self.assertEqual(d['central_pilot'][:2], [FE, BE])
-        self.assertEqual((d['mode'], d['live_repos'], d['event_type']), ('dry-run', [], 'nb-deploy'))
+        self.assertEqual((d['mode'], sorted(d['live_repos']), d['event_type'], d['live_branches']),
+                         ('live', sorted(LIVE), 'nb-deploy', ['develop']))
+
+    def test_given_the_shipped_policy_then_both_live_pilots_are_live_on_develop_and_dry_run_on_main_and_qa(self):
+        for repo in LIVE:
+            self.assertTrue(D.old_deploy_disabled(POLICY, repo), repo)
+            self.assertEqual(D.effective_mode(POLICY, repo, 'develop'), 'live', repo)
+            self.assertEqual(D.effective_mode(POLICY, repo, 'main'), 'dry-run', repo)
+            self.assertEqual(D.effective_mode(POLICY, repo, 'qa'), 'dry-run', repo)
 
     def test_given_mode_live_but_repo_not_in_live_repos_then_still_dry_run(self):
         self.assertEqual(D.effective_mode(pol(mode='live'), BE, 'develop'), 'dry-run')
@@ -117,11 +132,14 @@ class Rollout(unittest.TestCase):
     ALL = dict(copy.deepcopy(POLICY), deploy=dict(D_, central_pilot=D_['central_pilot'] + D_['central_planned']))   # planned repos are not dispatched: resolve them as if they were
     ALL_REPOS = D_['central_pilot'] + D_['central_planned']
 
-    def test_given_the_rollout_then_nothing_is_live_and_no_old_deploy_is_switched_off(self):
+    def test_given_the_rollout_then_only_the_two_live_pilots_switch_their_old_deploy_off(self):
         d = self.D_
-        self.assertEqual((d['mode'], d['live_repos'], d['live_branches']), ('dry-run', [], ['develop']))
+        self.assertEqual((d['mode'], sorted(d['live_repos']), d['live_branches']), ('live', sorted(LIVE), ['develop']))
         for r, svc in d['services'].items():
-            self.assertNotIn('old_deploy_disabled', svc, r)
+            if r in LIVE:
+                self.assertIs(svc['old_deploy_disabled'], True, r)
+            else:
+                self.assertNotIn('old_deploy_disabled', svc, r)
 
     def test_given_the_rollout_then_every_pilot_has_a_service_and_every_service_is_a_pilot(self):
         d = self.D_
@@ -132,11 +150,11 @@ class Rollout(unittest.TestCase):
     def test_given_the_gate_pilot_then_it_is_unchanged_by_the_deploy_rollout(self):
         self.assertEqual(POLICY['gate']['central_pilot'], [FE, BE])
 
-    def test_given_every_pilot_then_resolve_works_for_both_branches_in_dry_run(self):
+    def test_given_every_pilot_then_resolve_works_for_both_branches_and_only_the_live_pilots_on_develop_are_live(self):
         for r in self.ALL_REPOS:
             for b in self.BRANCHES:
                 c = D.resolve(r, b, self.ALL)
-                self.assertEqual(c['mode'], 'dry-run', (r, b))
+                self.assertEqual(c['mode'], 'live' if (r in LIVE and b == 'develop') else 'dry-run', (r, b))
                 self.assertIn(c['kind'], ('backend', 'vite-mfe'), (r, b))
                 self.assertTrue(c['target_dir'].startswith('/'), (r, b))
 
@@ -223,6 +241,50 @@ class Rollout(unittest.TestCase):
                     self.assertIn('nginx_root', s[b], (r, b))
                 self.assertTrue(s['main']['cf_purge_urls'].startswith('https://'), r)
                 self.assertNotEqual(s['qa']['nginx_root'], s['develop']['nginx_root'], r)
+
+    def test_given_the_shipped_policy_when_each_of_the_ten_pilots_pushes_then_only_the_two_live_ones_go_live_and_only_on_develop(self):
+        # given the shipped policy (mode live, live_repos = the two first pilots, live_branches = develop)
+        pilot = self.D_['central_pilot']
+        self.assertEqual(len(pilot), 10)
+        for r in pilot:
+            for b in ('develop', 'main', 'qa'):
+                # when the pilot pushes / is resolved on that branch
+                want = 'live' if (r in LIVE and b == 'develop') else 'dry-run'
+                # then it is live only for the two live pilots on develop; dry-run everywhere else
+                self.assertEqual(D.effective_mode(POLICY, r, b), want, (r, b))
+                if b in self.D_['central_branches']:
+                    self.assertEqual(D.plan(push(repo=r, ref='refs/heads/' + b), POLICY)['mode'], want, (r, b))
+                    self.assertEqual(D.resolve(r, b, POLICY)['mode'], want, (r, b))
+
+    def test_given_mode_live_when_a_pilot_is_not_in_live_repos_then_it_stays_dry_run_on_every_branch(self):
+        # given the shipped live policy and the eight pilots that are not in live_repos
+        rest = [r for r in self.D_['central_pilot'] if r not in LIVE]
+        self.assertEqual(len(rest), 8)
+        for r in rest:
+            # then none of them declares its old deploy off and none is live on any branch
+            self.assertNotIn(r, self.D_['live_repos'])
+            self.assertFalse(D.old_deploy_disabled(POLICY, r), r)
+            for b in ('develop', 'main', 'qa'):
+                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
+
+    def test_given_the_shipped_policy_then_nothing_can_go_live_on_main(self):
+        # given main (prod) is not a live branch
+        self.assertNotIn('main', self.D_['live_branches'])
+        # when any service, pilot or planned, is evaluated on main (even resolved as if piloted)
+        for r in self.ALL_REPOS:
+            # then it is dry-run
+            self.assertEqual(D.effective_mode(POLICY, r, 'main'), 'dry-run', r)
+            self.assertEqual(D.resolve(r, 'main', self.ALL)['mode'], 'dry-run', r)
+
+    def test_given_a_planned_repo_under_the_live_policy_then_it_is_never_dispatched_and_never_live(self):
+        # given a planned repo and the shipped live policy
+        r = self.D_['central_planned'][0]
+        for b in ('develop', 'main'):
+            # when it pushes, then no dispatch is planned
+            self.assertIsNone(D.plan(push(repo=r, ref='refs/heads/' + b), POLICY), (r, b))
+            # and even if resolved as a pilot it is dry-run (not in live_repos, no old-deploy declaration)
+            self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
+            self.assertEqual(D.resolve(r, b, self.ALL)['mode'], 'dry-run', (r, b))
 
     def test_given_an_unsupported_repo_then_no_plan(self):
         self.assertIsNone(D.plan(push(repo='so360-storefront-api'), POLICY))
