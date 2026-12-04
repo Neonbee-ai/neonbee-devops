@@ -426,9 +426,11 @@ class InputValidation(unittest.TestCase):
         for bad in ('x;rm -rf /', 'a b', '$(id)', '', '..', 'a/b', 'x`id`'):
             self.assertIn('repo', D.validate_inputs(bad, 'main', SHA), bad)
 
-    def test_given_a_branch_other_than_develop_or_main_then_refused(self):
-        self.assertIn('branch', D.validate_inputs(BE, 'qa', SHA))
-        self.assertIn('branch', D.validate_inputs(BE, 'main;id', SHA))
+    def test_given_a_branch_other_than_develop_qa_or_main_then_refused(self):
+        for bad in ('staging', 'prod', 'main;id', 'qa ', ''):
+            self.assertIn('branch', D.validate_inputs(BE, bad, SHA), bad)
+        for ok in ('develop', 'qa', 'main'):
+            self.assertEqual(D.validate_inputs(BE, ok, SHA), [], ok)
 
     def test_given_a_non_40_hex_sha_then_refused(self):
         for bad in ('abc', 'A' * 40, 'g' * 40, SHA + 'a', ''):
@@ -1016,19 +1018,19 @@ class SwaggerPublish(unittest.TestCase):
 
 
 class QaStaging(unittest.TestCase):
-    """qa/staging is modelled (ports, roots, env) but never dispatched and never live."""
+    """qa/staging is dispatched as a dry-run (ports, roots, env) and never live."""
     def qa_policy(self, **d):
         p = copy.deepcopy(POLICY)
         p['deploy']['central_branches'] = ['develop', 'qa', 'main']
         p['deploy'].update(d)
         return p
 
-    def test_given_the_shipped_policy_then_qa_is_not_a_central_or_live_branch(self):
+    def test_given_the_shipped_policy_then_qa_is_dispatched_as_dry_run_and_never_live(self):
         d = POLICY['deploy']
-        self.assertNotIn('qa', d['central_branches'])
+        self.assertIn('qa', d['central_branches'])
         self.assertNotIn('qa', d['live_branches'])
-        self.assertIsNone(D.plan(push(ref='refs/heads/qa'), POLICY))
-        self.assertIn('branch', D.validate_inputs(BE, 'qa', SHA))
+        self.assertEqual(D.plan(push(ref='refs/heads/qa'), POLICY)['mode'], 'dry-run')
+        self.assertEqual(D.validate_inputs(BE, 'qa', SHA), [])
 
     def test_given_a_backend_on_qa_then_it_has_the_staging_port_dir_and_pm2_name_of_the_old_staging_deploy(self):
         c = D.resolve(BE, 'qa', self.qa_policy())

@@ -149,9 +149,10 @@
         "services": { "type": "object", "description": "env_secret_map {ENV_VAR: SOURCE_SECRET} (service or per branch): write ENV_VAR from repo secret SOURCE_SECRET (a per-service value)",
           "additionalProperties": { "type": "object", "properties": {
             "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } },
+            "ha_standby": { "type": "boolean", "description": "false = no prod HA standby target on main (default: mirrored when the primary is PROD_SERVER_IP)" },
             "develop": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
-            "qa": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
-            "main": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } } } } }
+            "qa": { "type": "object", "properties": { "live_allow": { "type": "boolean", "description": "owner allow for a live qa deploy of this repo (default off); also needs the branch in live_branches and the code guard NEVER_LIVE lifted" }, "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
+            "main": { "type": "object", "properties": { "live_allow": { "type": "boolean", "description": "owner allow for a live main deploy of this repo (default off); also needs the branch in live_branches and the code guard NEVER_LIVE lifted" }, "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } } } } }
       }
     },
     "gate": {

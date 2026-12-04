@@ -2,7 +2,7 @@
 # Neonbee - Phase 5 central deploy (canary)
 # =============================================================================
 # Triggered by the nbci GitHub App controller (runner/controller/nbci_deploy.py) with a repository_dispatch (event_type nb-deploy,
-# client_payload repo/branch/sha) on a push to develop/main of a repo listed in ci/policy.json deploy.central_pilot. The App
+# client_payload repo/branch/sha) on a push to develop/qa/main of a repo listed in ci/policy.json deploy.central_pilot. The App
 # needs only contents:write for that. repository_dispatch runs this file from the DEFAULT branch (main), so the canary is the
 # policy pilot list, not a ref. workflow_dispatch stays for manual runs with the same inputs.
 # Module repos carry NO CI files for this path. Per-repo values (ports, nginx roots, env) live in policy.json deploy.services.
@@ -12,8 +12,9 @@
 # No build/install on the VM, no Docker, no raw source. Backend artifact ships PRODUCTION node_modules (rule 0).
 # Dry-run (default): everything up to `rsync --dry-run`; live needs policy mode=live + repo in live_repos + live branch.
 # Per-repo values the old callers carried: extra_env + extra_env_secrets (names, mapped one by one as NBS_<NAME>; never the whole secrets context) -> service .env,
-# pm2_instances/pm2_max_memory, cf_purge_urls (prod frontends), publish_swagger (prod backends), qa/staging ports and roots (qa is
-# modelled only: not in central_branches, never live).
+# pm2_instances/pm2_max_memory, cf_purge_urls (prod frontends), publish_swagger (prod backends), qa/staging ports and roots.
+# qa (staging) and main (prod) are DRY-RUN only (nbci_deploy.NEVER_LIVE + per-repo per-branch live_allow, default off): main also
+# plans the prod HA standby (HA_VM_IP, rsync --dry-run) and the S3 release copy (key + sha256 only, no upload).
 # The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
 # =============================================================================
 name: central-deploy
@@ -32,7 +33,7 @@ on:
         required: true
         type: string
       branch:
-        description: 'develop or main'
+        description: 'develop, qa or main (qa and main are dry-run only)'
         required: true
         type: string
 
@@ -347,6 +348,9 @@ jobs:
       - name: Extract the artifact
         run: tar -xzf artifact.tgz
 
+      - name: Live guard (qa/main are dry-run only - refuse before anything touches a VM)
+        run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" live-guard
+
       - name: SSH agent
         env:
           SSH_KEY: ${{ secrets.CONTABO_SSH_KEY }}
@@ -594,6 +598,36 @@ jobs:
         env:
           NBS_PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" swagger-publish "root@$SERVER_IP"
+
+      - name: Prod HA standby + S3 release plan (main only; dry-run - rsync --dry-run to HA, release key + sha256, no upload)
+        if: ${{ env.IN_BRANCH == 'main' && needs.route.outputs.kind != 'vite-shell' }}
+        env:
+          NBS_HA_VM_IP: ${{ secrets.HA_VM_IP }}
+          NB_RELEASE_BUCKET: ${{ vars.NB_RELEASE_BUCKET }}
+        run: |
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          $nb live-guard || exit 1     # the live HA / S3 steps are not written: never reached while NEVER_LIVE holds main
+          tgt=$($nb get target_dir); ex=$($nb get excludes); hn=$($nb get ha_host_secret)
+          echo '### prod HA standby (dry-run)' >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$hn" ]; then
+            echo "no HA standby for this service (primary $($nb get server_ip_secret))" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ -z "$NBS_HA_VM_IP" ]; then
+            echo "::warning::secret $hn is not set on Neonbee-ai/neonbee-devops - HA standby not planned (needed before prod goes live)"
+            echo "HA: secret $hn missing on neonbee-devops" >> "$GITHUB_STEP_SUMMARY"
+          else
+            ssh-keyscan -H "$NBS_HA_VM_IP" >> ~/.ssh/known_hosts 2>/dev/null
+            if ssh -o BatchMode=yes "root@$NBS_HA_VM_IP" true; then
+              rsync -az --delete --dry-run $ex --itemize-changes --stats artifact/ "root@$NBS_HA_VM_IP:$tgt/" > rsync-ha.out || echo "::warning::HA rsync --dry-run failed"
+              { echo '```'; grep -E '^(Number of|Total)' rsync-ha.out || true; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::SSH probe to the HA standby failed (key set visible to neonbee-devops) - fix before prod goes live"
+            fi
+          fi
+          key=$($nb release-key "$IN_SHA")
+          tar -C artifact -czf "$RUNNER_TEMP/release.tgz" .
+          sum=$(sha256sum "$RUNNER_TEMP/release.tgz" | cut -d' ' -f1); size=$(stat -c %s "$RUNNER_TEMP/release.tgz")
+          rm -f "$RUNNER_TEMP/release.tgz"
+          { echo '### S3 release (dry-run, no upload)'; echo "would upload s3://${NB_RELEASE_BUCKET:-<var NB_RELEASE_BUCKET unset>}/$key (+ .sha256) size=$size sha256=$sum"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # ── Shell host (vite-shell, Pulse b4a3b772): runner/controller/nbci_deploy_kinds.py ───────────────────────
       - name: Ship the Shell targets - rsync each (--dry-run unless live), then bundle check + nginx -t/reload, auto-restore on failure
