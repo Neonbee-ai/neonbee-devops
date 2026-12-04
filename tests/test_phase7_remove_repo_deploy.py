@@ -159,7 +159,7 @@ class Refusals(unittest.TestCase):
 
     def test_given_quoted_if_then_refused(self):
         self.refused(STD.replace("if: github.event_name != 'delete' && !startsWith(github.ref, 'refs/heads/feat/')",
-                                 "if: \"github.event_name != 'delete'\""), 'unsupported')  # `if:` shape
+                                 "if: \"github.event_name != 'delete'\""), '`if:` shape')
 
     def test_given_expression_wrapped_if_then_refused(self):
         self.refused(STD.replace("if: github.event_name != 'delete' && !startsWith(github.ref, 'refs/heads/feat/')",
