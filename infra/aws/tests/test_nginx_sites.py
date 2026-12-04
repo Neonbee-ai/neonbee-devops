@@ -53,6 +53,13 @@ class NginxSitesTest(unittest.TestCase):
         self.assertIn("proxy_pass http://nb_maintenance_prod;", api)
         self.assertIn("upstream nb_maintenance_prod { server 127.0.0.1:8058;", FILES["00-nb-http.conf"])
 
+    def test_given_connect_backend_when_generated_then_api_gateway_routes_connect_to_8048(self):
+        # Pulse 5e5077a6: /connect/* fell through to the default 404 (preflight had no ACAO).
+        api = FILES["api.neonbee.app.conf"]
+        self.assertIn("location /connect/ {", api)
+        self.assertIn("proxy_pass http://nb_connect_prod;", api)
+        self.assertIn("upstream nb_connect_prod { server 127.0.0.1:8048;", FILES["00-nb-http.conf"])
+
     def test_given_internal_module_routes_when_generated_then_gateway_returns_404_before_module_prefix(self):
         api = FILES["api.neonbee.app.conf"]
         block = "location ~ ^/(dailystore|inbox|forms)/internal/ {\n        return 404;"
