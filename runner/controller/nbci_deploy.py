@@ -246,7 +246,7 @@ def remote_dir(service_dir, branch):
 
 def prev_dir(repo, branch, kind, target):
     """Rollback snapshot. A frontend's lives OUTSIDE the nginx web root (a sibling -prev dir would be publicly served)."""
-    if kind == 'vite-mfe':
+    if kind in ('vite-mfe', 'vite-shell'):
         return '/var/lib/nbci-deploy/%s-%s-prev' % (repo, branch)
     return target.rstrip('/') + '-prev'
 
