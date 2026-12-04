@@ -176,8 +176,10 @@ jobs:
       - uses: actions/download-artifact@v4.3.0
         with:
           name: src-${{ github.run_id }}
-      - name: Extract the sources
-        run: tar -xzf src.tgz
+      - name: Extract the sources (shell also served at ../so360-shell-fe for nested-repo paths)
+        run: |
+          tar -xzf src.tgz
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" link-shell "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v4.4.0
         with: { node-version: '22' }
       - name: Build shared packages
@@ -238,8 +240,10 @@ jobs:
       - uses: actions/download-artifact@v4.3.0
         with:
           name: src-${{ github.run_id }}
-      - name: Extract the sources
-        run: tar -xzf src.tgz
+      - name: Extract the sources (shell also served at ../so360-shell-fe for nested-repo paths)
+        run: |
+          tar -xzf src.tgz
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" link-shell "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v4.4.0
         with: { node-version: '22' }
       - name: Build shared packages
