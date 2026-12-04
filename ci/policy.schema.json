@@ -137,6 +137,7 @@
         "devops_repo": { "type": "string" },
         "central_branches": { "type": "array", "items": { "type": "string" } },
         "live_branches": { "type": "array", "items": { "type": "string" } },
+        "ha_probe": { "type": "boolean", "description": "true = the main dry-run step ssh-probes and rsync --dry-runs the prod HA standby VM (may be serving prod: owner OK only); default false = plan only" },
         "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 12 },
         "central_planned": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
         "live_repos": { "type": "array", "items": { "type": "string" } },
@@ -149,9 +150,10 @@
         "services": { "type": "object", "description": "env_secret_map {ENV_VAR: SOURCE_SECRET} (service or per branch): write ENV_VAR from repo secret SOURCE_SECRET (a per-service value)",
           "additionalProperties": { "type": "object", "properties": {
             "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } },
+            "ha_standby": { "type": "boolean", "description": "false = no prod HA standby target on main (default: mirrored when the primary is PROD_SERVER_IP)" },
             "develop": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
-            "qa": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
-            "main": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } } } } }
+            "qa": { "type": "object", "properties": { "live_allow": { "type": "boolean", "description": "owner allow for a live qa deploy of this repo (default off); also needs the branch in live_branches and the code guard NEVER_LIVE lifted" }, "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
+            "main": { "type": "object", "properties": { "live_allow": { "type": "boolean", "description": "owner allow for a live main deploy of this repo (default off); also needs the branch in live_branches and the code guard NEVER_LIVE lifted" }, "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } } } } }
       }
     },
     "gate": {

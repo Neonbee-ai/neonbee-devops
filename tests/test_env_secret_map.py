@@ -84,6 +84,9 @@ class MappingApplied(unittest.TestCase):
                 self.assertNotIn('env_secret_map', svc.get('develop', {}), repo)
 
 
+D_MAIN_ADDED = ('ha_host_secret', 'release_bucket_var', 'ha_probe')
+
+
 class PilotsUnchanged(unittest.TestCase):
     def test_given_the_ten_pilots_when_cfg_and_env_are_planned_then_both_are_byte_identical_to_the_pre_change_baseline(self):
         base = json.load(open(os.path.join(ROOT, 'tests', 'fixtures', 'central_pilot_env_plan_sha256.json')))
@@ -91,9 +94,11 @@ class PilotsUnchanged(unittest.TestCase):
         h = lambda x: hashlib.sha256(x.encode()).hexdigest()
         got = {}
         for r in POLICY['deploy']['central_pilot']:
-            for b in POLICY['deploy']['central_branches']:
+            for b in ('develop', 'main'):     # qa: manual dry-run only; its plan is covered by tests/test_central_qa_prod.py
                 cfg = D.resolve(r, b, POLICY)
                 env = h(D.render_env(cfg, fake, SHA)[0]) if cfg['kind'] == 'backend' else None
+                for k in D_MAIN_ADDED if b == 'main' else ():
+                    cfg.pop(k)              # main-only HA standby / S3 release plan keys added with the qa/main dry-run path
                 got['%s@%s' % (r, b)] = {'cfg': h(json.dumps(cfg, sort_keys=True)), 'env': env}
         self.assertEqual(len(POLICY['deploy']['central_pilot']), 10)
         self.assertEqual(got, base)

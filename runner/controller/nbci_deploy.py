@@ -16,7 +16,13 @@ import base64, json, os, re, shutil, subprocess, sys, urllib.request
 import nbci_deploy_kinds as K     # nextjs kinds + per-service target VM (kept apart to keep this module's hooks small)
 
 ZERO = '0' * 40
-NEVER_LIVE = ('qa',)     # qa/staging is modelled (ports, roots) but never deploys live from here; also not in live_branches (tested)
+# qa (staging) and main (prod) run the central path as DRY-RUN only: the live HA standby + S3 release steps are not written.
+# Going live there later needs a code change here AND services.<repo>.<branch>.live_allow=true AND the branch in live_branches.
+NEVER_LIVE = ('qa', 'main')
+LIVE_ALLOW_BRANCHES = ('qa', 'main')    # branches that need the explicit per-repo + per-branch live_allow (default off)
+HA_HOST_SECRET = 'HA_VM_IP'             # prod HA standby VM (old neonbee-deploy-prod: second target for target_vm prod)
+HA_FOR_HOSTS = ('PROD_SERVER_IP',)      # primary VMs whose services are mirrored on the HA standby (main only)
+RELEASE_BUCKET_VAR = 'NB_RELEASE_BUCKET'   # S3 release bucket (repo/org variable, same as neonbee-deploy-s3-release.yml)
 RE_ENV_KEY, RE_SECRET_NAME, RE_MEM = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$'), re.compile(r'^[A-Z][A-Z0-9_]*$'), re.compile(r'^[1-9][0-9]*[KMG]$')
 ENV_SUFFIX = {'develop': 'dev', 'qa': 'staging', 'main': 'prod'}
 NODE_ENV = {'develop': 'development', 'qa': 'staging', 'main': 'production'}
@@ -90,11 +96,19 @@ def live_conflicts(policy):
     return sorted(r for r in d['live_repos'] if not old_deploy_disabled(policy, r))
 
 
+def live_allowed(policy, repo, branch):
+    """qa/main need the owner's explicit per-repo + per-branch allow (services.<repo>.<branch>.live_allow is true); default off."""
+    if branch not in LIVE_ALLOW_BRANCHES:
+        return True
+    return _deploy(policy)['services'].get(repo, {}).get(branch, {}).get('live_allow') is True
+
+
 def effective_mode(policy, repo, branch):
-    """live only when ALL of: policy mode live, repo in live_repos AND its old deploy declared disabled, branch live-capable."""
+    """live only when ALL of: policy mode live, repo in live_repos AND its old deploy declared disabled, branch live-capable
+    (in live_branches, not NEVER_LIVE) and, on qa/main, the per-repo + per-branch live_allow."""
     d = _deploy(policy)
     ok = (d['mode'] == 'live' and repo in d['live_repos'] and old_deploy_disabled(policy, repo)
-          and branch in d['live_branches'] and branch not in NEVER_LIVE)
+          and branch in d['live_branches'] and branch not in NEVER_LIVE and live_allowed(policy, repo, branch))
     return 'live' if ok else 'dry-run'
 
 
@@ -106,7 +120,7 @@ def validate_inputs(repo, branch, sha):
     errs = []
     if not RE_REPO.match(repo or '') or repo in ('.', '..'):
         errs.append('repo')
-    if branch not in ('develop', 'main'):
+    if branch not in ('develop', 'qa', 'main'):
         errs.append('branch')
     if not RE_SHA.match(sha or ''):
         errs.append('sha')
@@ -319,7 +333,47 @@ def resolve(repo, branch, policy):
     cfg['prev_dir'] = prev_dir(repo, branch, cfg['kind'], cfg['target_dir'])
     cfg['excludes'] = layout(cfg['kind'])['excludes']
     check_cfg(cfg)
-    return K.resolve_host(cfg, branch)
+    cfg = K.resolve_host(cfg, branch)
+    if branch == 'main':
+        # prod HA standby (second target, same artifact) + S3 release copy: planned only (dry-run), see NEVER_LIVE
+        cfg['ha_host_secret'] = HA_HOST_SECRET if (cfg['server_ip_secret'] in HA_FOR_HOSTS and cfg.get('ha_standby') is not False) else ''
+        cfg['release_bucket_var'] = RELEASE_BUCKET_VAR
+        # contacting the HA VM (ssh probe + rsync --dry-run) is opt-in: it may be the VM serving prod (owner OK needed)
+        cfg['ha_probe'] = bool(cfg['ha_host_secret']) and d.get('ha_probe') is True
+    return cfg
+
+
+def ha_probe_script(cfg):
+    """Shell for the HA standby probe (ssh + rsync --dry-run, host from env NBS_HA_VM_IP), or '' when deploy.ha_probe is
+    off (the default): then the main step only prints the plan and contacts no VM."""
+    if cfg.get('branch') != 'main' or not cfg.get('ha_probe') or not cfg.get('ha_host_secret'):
+        return ''
+    tgt, ex = cfg['target_dir'], K.rsync_filters(cfg['excludes'])
+    return '\n'.join([
+        'set -u',
+        '[ -n "${NBS_HA_VM_IP:-}" ] || { echo "::warning::secret %s not visible to neonbee-devops - HA probe skipped"; exit 0; }' % cfg['ha_host_secret'],
+        'ssh-keyscan -H "$NBS_HA_VM_IP" >> ~/.ssh/known_hosts 2>/dev/null',
+        'ssh -o BatchMode=yes "root@$NBS_HA_VM_IP" true || { echo "::warning::SSH probe to the HA standby failed"; exit 0; }',
+        "rsync -az --delete --dry-run %s --itemize-changes --stats artifact/ \"root@$NBS_HA_VM_IP:%s/\" > rsync-ha.out || echo \"::warning::HA rsync --dry-run failed\"" % (ex, tgt),
+        "grep -E '^(Number of|Total)' rsync-ha.out || true", ''])
+
+
+def release_key(cfg, sha):
+    """S3 object key of the release tarball (same layout as neonbee-deploy-s3-release.yml: <service>/<sha>.<ext>)."""
+    if cfg.get('branch') != 'main':
+        raise SystemExit('S3 release is main (prod) only, not %r' % cfg.get('branch'))
+    if not RE_SHA.match(sha or ''):
+        raise SystemExit('release_key needs a 40-hex sha')
+    return '%s/%s.tar.gz' % (cfg.get('service_name') or cfg['repo'], sha)
+
+
+def live_guard(cfg):
+    """'' when the resolved config may run its live steps; else the reason to refuse BEFORE anything touches a VM."""
+    if cfg.get('mode') != 'live':
+        return ''
+    if cfg.get('branch') in NEVER_LIVE:
+        return 'live deploy on %s is not written (HA standby / S3 release / staging live path): dry-run only' % cfg['branch']
+    return ''
 
 
 def secret_value(secrets, key, branch):
@@ -546,6 +600,15 @@ def main(argv):
                                capture_output=True, text=True, timeout=sw['fetch_s'] * 3)
             return r.stdout if r.returncode == 0 else ''
         swagger_publish(cfg, secrets_from_env(os.environ), nbci_policy.POLICY, fetch)
+    elif cmd == 'release-key':  # release-key SHA  (cfg in env CFG)
+        print(release_key(json.loads(os.environ['CFG']), argv[2]))
+    elif cmd == 'ha-probe-script':   # cfg in env CFG -> shell on stdout ('' unless deploy.ha_probe is true)
+        print(ha_probe_script(json.loads(os.environ['CFG'])), end='')
+    elif cmd == 'live-guard':   # live-guard  (cfg in env CFG) -> exit 1 with the reason when live steps must not run
+        why = live_guard(json.loads(os.environ['CFG']))
+        if why:
+            print(why, file=sys.stderr)
+            return 1
     elif cmd == 'stage':
         print(stage(argv[2], argv[3], argv[4]))
     elif cmd == 'verify':

@@ -12,8 +12,10 @@
 # No build/install on the VM, no Docker, no raw source. Backend artifact ships PRODUCTION node_modules (rule 0).
 # Dry-run (default): everything up to `rsync --dry-run`; live needs policy mode=live + repo in live_repos + live branch.
 # Per-repo values the old callers carried: extra_env + extra_env_secrets (names, mapped one by one as NBS_<NAME>; never the whole secrets context) -> service .env,
-# pm2_instances/pm2_max_memory, cf_purge_urls (prod frontends), publish_swagger (prod backends), qa/staging ports and roots (qa is
-# modelled only: not in central_branches, never live).
+# pm2_instances/pm2_max_memory, cf_purge_urls (prod frontends), publish_swagger (prod backends), qa/staging ports and roots.
+# qa (staging) and main (prod) are DRY-RUN only (nbci_deploy.NEVER_LIVE + per-repo per-branch live_allow, default off); qa only via
+# manual workflow_dispatch (not in central_branches). main also plans the prod HA standby (secret name, dir, excludes; ssh/rsync
+# --dry-run to it only when policy deploy.ha_probe is true) and the S3 release copy (key + sha256 only, no upload).
 # The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
 # =============================================================================
 name: central-deploy
@@ -32,7 +34,7 @@ on:
         required: true
         type: string
       branch:
-        description: 'develop or main'
+        description: 'develop, qa or main (qa and main are dry-run only)'
         required: true
         type: string
 
@@ -349,6 +351,9 @@ jobs:
       - name: Extract the artifact
         run: tar -xzf artifact.tgz
 
+      - name: Live guard (qa/main are dry-run only - refuse before anything touches a VM)
+        run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" live-guard
+
       - name: SSH agent
         env:
           SSH_KEY: ${{ secrets.CONTABO_SSH_KEY }}
@@ -596,6 +601,34 @@ jobs:
         env:
           NBS_PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" swagger-publish "root@$SERVER_IP"
+
+      - name: Prod HA standby + S3 release plan (main only; plan-only - no VM contact unless policy deploy.ha_probe is true)
+        if: ${{ env.IN_BRANCH == 'main' && needs.route.outputs.kind != 'vite-shell' }}
+        env:
+          NB_RELEASE_BUCKET: ${{ vars.NB_RELEASE_BUCKET }}
+        run: |
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          $nb live-guard || exit 1     # the live HA / S3 steps are not written: never reached while NEVER_LIVE holds main
+          { echo '### prod HA standby (plan)'
+            echo "ha target secret: $($nb get ha_host_secret) (empty = none) probe=$($nb get ha_probe)"
+            echo "target dir: $($nb get target_dir)"; echo "excludes: $($nb get excludes)"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          key=$($nb release-key "$IN_SHA")
+          tar -C artifact -czf "$RUNNER_TEMP/release.tgz" .
+          sum=$(sha256sum "$RUNNER_TEMP/release.tgz" | cut -d' ' -f1); size=$(stat -c %s "$RUNNER_TEMP/release.tgz")
+          rm -f "$RUNNER_TEMP/release.tgz"
+          { echo '### S3 release (dry-run, no upload)'; echo "would upload s3://${NB_RELEASE_BUCKET:-<var NB_RELEASE_BUCKET unset>}/$key (+ .sha256) size=$size sha256=$sum"; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Prod HA standby probe (main only, policy deploy.ha_probe true - owner OK; ssh probe + rsync --dry-run, no change)
+        # separate step so the HA VM address reaches a step ONLY when the flag is on (the HA VM may be serving prod)
+        if: ${{ env.IN_BRANCH == 'main' && needs.route.outputs.kind != 'vite-shell' && fromJSON(needs.route.outputs.cfg).ha_probe == true }}
+        env:
+          NBS_HA_VM_IP: ${{ secrets.HA_VM_IP }}
+        run: |
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          $nb live-guard || exit 1
+          $nb ha-probe-script > "$RUNNER_TEMP/ha-probe.sh"     # empty unless deploy.ha_probe is true
+          [ ! -s "$RUNNER_TEMP/ha-probe.sh" ] || bash "$RUNNER_TEMP/ha-probe.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/ha-probe.sh"
 
       # ── Shell host (vite-shell, Pulse b4a3b772): runner/controller/nbci_deploy_kinds.py ───────────────────────
       - name: Ship the Shell targets - rsync each (--dry-run unless live), then bundle check + nginx -t/reload, auto-restore on failure

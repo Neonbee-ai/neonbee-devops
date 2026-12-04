@@ -242,7 +242,10 @@ class PilotsUnchanged(unittest.TestCase):
         self.assertEqual(len(GOLDEN['resolved']), 10)
         for r, per in GOLDEN['resolved'].items():
             for b, want in per.items():
-                self.assertEqual(json.dumps(D.resolve(r, b, SHIPPED), sort_keys=True), json.dumps(want, sort_keys=True), (r, b))
+                got = D.resolve(r, b, SHIPPED)
+                if b == 'main':     # main-only HA standby / S3 release plan keys (qa/main dry-run path); everything else unchanged
+                    got = {k: v for k, v in got.items() if k not in ('ha_host_secret', 'release_bucket_var', 'ha_probe')}
+                self.assertEqual(json.dumps(got, sort_keys=True), json.dumps(want, sort_keys=True), (r, b))
 
     def test_given_the_five_fe_pilots_on_develop_then_only_supabase_environment_and_default_core_api_are_added(self):
         for r in FE_PILOTS:
