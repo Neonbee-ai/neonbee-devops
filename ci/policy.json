@@ -100,7 +100,7 @@
     "health_check_sleep_s": 2
   },
   "deploy": {
-    "_doc": "Phase 5 central deploy (runner/controller/nbci_deploy.py, .github/workflows/deploy.yml). The nbci App turns a push to central_branches of a central_pilot repo into a repository_dispatch (event_type) to the devops repo, which starts deploy.yml from the default branch (contents:write is enough; repository_dispatch always runs main, so the canary is the central_pilot list: widen it only after the pilot is green). mode dry-run = build + artifact + rsync --dry-run; the central deploy is live only when mode is live AND the repo is in live_repos AND services.<repo>.old_deploy_disabled=true (its old per-repo deploy workflow switched off by the owner; tests fail otherwise) AND the branch is in live_branches. services = the per-repo values the old caller workflows carry (Option A: no CI files in module repos).",
+    "_doc": "Phase 5 central deploy (runner/controller/nbci_deploy.py, .github/workflows/deploy.yml). The nbci App turns a push to central_branches of a central_pilot repo into a repository_dispatch (event_type) to the devops repo, which starts deploy.yml from the default branch (contents:write is enough; repository_dispatch always runs main, so the canary is the central_pilot list: widen it only after the pilot is green). mode dry-run = build + artifact + rsync --dry-run; the central deploy is live only when mode is live AND the repo is in live_repos AND services.<repo>.old_deploy_disabled=true (its old per-repo deploy workflow switched off by the owner; tests fail otherwise) AND the branch is in live_branches. services = the per-repo values the old caller workflows carry (Option A: no CI files in module repos). central_pilot = the repos dispatched now (batch 1); central_planned = repos whose values are prepared but are NOT dispatched until moved into central_pilot.",
     "mode": "dry-run",
     "event_type": "nb-deploy",
     "actor_login": "nb-ci[bot]",
@@ -108,7 +108,8 @@
     "devops_repo": "Neonbee-ai/neonbee-devops",
     "central_branches": ["develop", "main"],
     "live_branches": ["develop"],
-    "central_pilot": ["so360-help-fe", "so360-maintenance-be"],
+    "central_pilot": ["so360-help-fe", "so360-maintenance-be", "so360-mobility-be", "so360-sign-be", "so360-insight-be", "so360-platform-help-be", "so360-platform-help-fe", "so360-insight-fe", "so360-timesheet-fe", "so360-signal-fe"],
+    "central_planned": ["so360-accounting-be", "so360-accounting-fe", "so360-chat-be", "so360-chat-fe", "so360-client-portal-pwa", "so360-connect-be", "so360-connect-fe", "so360-contentforge-be", "so360-core", "so360-crm-be", "so360-crm-fe", "so360-dailystore-admin-be", "so360-dailystore-admin-fe", "so360-documents-be", "so360-documents-fe", "so360-flow-be", "so360-flow-fe", "so360-folio-be", "so360-folio-fe", "so360-forms-be", "so360-forms-fe", "so360-fulfillment-be", "so360-fulfillment-fe", "so360-inbox-be", "so360-inbox-fe", "so360-inventory-be", "so360-inventory-fe", "so360-lumen-be", "so360-maintenance-fe", "so360-manufacturing-be", "so360-manufacturing-fe", "so360-marketing-be", "so360-marketing-fe", "so360-neura-be", "so360-neura-fe", "so360-people-connect-be", "so360-people-connect-fe", "so360-projects-be", "so360-projects-fe", "so360-sign-fe", "so360-sign-public-fe", "so360-signal-be", "so360-sso-fe", "so360-subscription-be", "so360-support-be", "so360-support-fe", "so360-timesheet-be"],
     "live_repos": [],
     "dedupe_s": 3600,
     "cf_purge": {"zone_secret": "CF_SAAS_ZONE_ID", "token_secret": "CF_SAAS_API_TOKEN"},
@@ -158,14 +159,1199 @@
           "publish_swagger": true
         }
       },
-      "so360-command": {"kind": "nextjs", "service_name": "command", "develop": {"service_dir": "/github/neonbee/so360-command", "port": 12034, "next_env": "SO360_CORE_MOCK_MODE=false\nSO360_CORE_BASE_URL=http://127.0.0.1:6000\nSO360_SUBSCRIPTION_BASE_URL=http://127.0.0.1:6026\nSO360_SUPPORT_BASE_URL=http://127.0.0.1:6033\nSO360_SUPPORT_EMAIL=support@neonbee.app\nNEURA_BE_URL=http://127.0.0.1:6018\nOPS_SCRAPE_BASE_URL=https://dev-api.skyoffice360.com\nOPS_SERVICE_URLS={\"core\":\"https://dev-api.skyoffice360.com/core\",\"crm-be\":\"https://dev-api.skyoffice360.com/crm\",\"inventory-be\":\"https://dev-api.skyoffice360.com/inventory\",\"accounting-be\":\"https://dev-api.skyoffice360.com/accounting\",\"projects-be\":\"https://dev-api.skyoffice360.com/projects\",\"timesheet-be\":\"https://dev-api.skyoffice360.com/timesheet\",\"dailystore-be\":\"https://dev-api.skyoffice360.com/dailystore\",\"people-connect-be\":\"https://dev-api.skyoffice360.com/people\",\"neura-be\":\"https://dev-api.skyoffice360.com/neura\",\"inbox-be\":\"https://dev-api.skyoffice360.com/inbox\",\"flow-be\":\"https://dev-api.skyoffice360.com/flow\",\"insight-be\":\"https://dev-api.skyoffice360.com/insight\",\"forms-be\":\"https://dev-api.skyoffice360.com/forms\",\"fulfillment-be\":\"https://dev-api.skyoffice360.com/fulfillment\",\"support-be\":\"https://dev-api.skyoffice360.com/support\",\"subscription-be\":\"https://dev-api.skyoffice360.com/subscription\"}"}, "qa": {"service_dir": "/github/neonbee/so360-command", "port": 13034, "next_env": "SO360_CORE_MOCK_MODE=false\nSO360_CORE_BASE_URL=http://127.0.0.1:6000\nSO360_SUBSCRIPTION_BASE_URL=http://127.0.0.1:6026\nSO360_SUPPORT_BASE_URL=http://127.0.0.1:6033\nSO360_SUPPORT_EMAIL=support@neonbee.app\nNEURA_BE_URL=http://127.0.0.1:6018\nOPS_SCRAPE_BASE_URL=https://dev-api.skyoffice360.com\nOPS_SERVICE_URLS={\"core\":\"https://dev-api.skyoffice360.com/core\",\"crm-be\":\"https://dev-api.skyoffice360.com/crm\",\"inventory-be\":\"https://dev-api.skyoffice360.com/inventory\",\"accounting-be\":\"https://dev-api.skyoffice360.com/accounting\",\"projects-be\":\"https://dev-api.skyoffice360.com/projects\",\"timesheet-be\":\"https://dev-api.skyoffice360.com/timesheet\",\"dailystore-be\":\"https://dev-api.skyoffice360.com/dailystore\",\"people-connect-be\":\"https://dev-api.skyoffice360.com/people\",\"neura-be\":\"https://dev-api.skyoffice360.com/neura\",\"inbox-be\":\"https://dev-api.skyoffice360.com/inbox\",\"flow-be\":\"https://dev-api.skyoffice360.com/flow\",\"insight-be\":\"https://dev-api.skyoffice360.com/insight\",\"forms-be\":\"https://dev-api.skyoffice360.com/forms\",\"fulfillment-be\":\"https://dev-api.skyoffice360.com/fulfillment\",\"support-be\":\"https://dev-api.skyoffice360.com/support\",\"subscription-be\":\"https://dev-api.skyoffice360.com/subscription\"}"}, "main": {"service_dir": "/apps/neonbee/so360-command", "port": 14034, "pm2_name": "command-prod", "target_host_secret": "INTERNAL_TOOLS_VM", "health_path": "/api/health", "next_env": "SO360_CORE_MOCK_MODE=false\nSO360_CORE_BASE_URL=https://api.neonbee.app/core\nSO360_SUBSCRIPTION_BASE_URL=https://api.neonbee.app/subscription\nSO360_SUPPORT_BASE_URL=https://api.neonbee.app/support\nNEXT_PUBLIC_COMMAND_BE_URL=https://command.neonbee.app\nNEURA_BE_URL=https://api.neonbee.app/neura\nOPS_SCRAPE_BASE_URL=https://api.neonbee.app\nOPS_SERVICE_URLS={\"core\":\"https://api.neonbee.app/core\",\"crm-be\":\"https://api.neonbee.app/crm\",\"inventory-be\":\"https://api.neonbee.app/inventory\",\"accounting-be\":\"https://api.neonbee.app/accounting\",\"projects-be\":\"https://api.neonbee.app/projects\",\"timesheet-be\":\"https://api.neonbee.app/timesheet\",\"dailystore-be\":\"https://api.neonbee.app/dailystore\",\"people-connect-be\":\"https://api.neonbee.app/people\",\"neura-be\":\"https://api.neonbee.app/neura\",\"inbox-be\":\"https://api.neonbee.app/inbox\",\"flow-be\":\"https://api.neonbee.app/flow\",\"insight-be\":\"https://api.neonbee.app/insight\",\"forms-be\":\"https://api.neonbee.app/forms\",\"fulfillment-be\":\"https://api.neonbee.app/fulfillment\",\"support-be\":\"https://api.neonbee.app/support\",\"subscription-be\":\"https://api.neonbee.app/subscription\"}"}},
-      "so360-mobility-pwa": {"kind": "nextjs", "service_name": "mobility-pwa", "develop": {"service_dir": "/github/neonbee/so360-mobility-pwa", "port": 6041, "next_env": "NEXT_PUBLIC_MOBILITY_API_URL=http://84.247.131.148:3040\nNEXT_PUBLIC_SSO_URL=https://dev-sso.skyoffice360.com\nNEXT_PUBLIC_VAPID_PUBLIC_KEY=BMji1zzD6W6q7fOESnM_gRunGPHtN71mmGCeOpVC9rVd2UA-LUHEW2H6lDGbSPrjIxY4NxpVMbLtuyEwr-9PYb8"}, "qa": {"service_dir": "/github/neonbee/so360-mobility-pwa", "port": 7041, "next_env": "NEXT_PUBLIC_MOBILITY_API_URL=http://84.247.131.148:3040\nNEXT_PUBLIC_SSO_URL=https://dev-sso.skyoffice360.com\nNEXT_PUBLIC_VAPID_PUBLIC_KEY=BMji1zzD6W6q7fOESnM_gRunGPHtN71mmGCeOpVC9rVd2UA-LUHEW2H6lDGbSPrjIxY4NxpVMbLtuyEwr-9PYb8"}, "main": {"service_dir": "/github/neonbee/so360-mobility-pwa", "port": 8041, "pm2_name": "mobility-pwa-prod", "kind": "nextjs-standalone", "next_env": "NEXT_PUBLIC_MOBILITY_API_URL=https://api.neonbee.app/mobility\nNEXT_PUBLIC_SSO_URL=https://sso.neonbee.app\nNEXT_PUBLIC_VAPID_PUBLIC_KEY=BMji1zzD6W6q7fOESnM_gRunGPHtN71mmGCeOpVC9rVd2UA-LUHEW2H6lDGbSPrjIxY4NxpVMbLtuyEwr-9PYb8"}},
-      "so360-partner-portal-fe": {"kind": "nextjs", "service_name": "partner-portal", "develop": {"service_dir": "/github/neonbee/so360-partner-portal-fe", "port": 6046, "next_env": "SO360_CORE_MOCK_MODE=false\nSO360_CORE_BASE_URL=http://127.0.0.1:6000\nSO360_SUBSCRIPTION_BASE_URL=http://127.0.0.1:6026\nSO360_SUPPORT_BASE_URL=http://127.0.0.1:6033\nSO360_SUPPORT_EMAIL=support@neonbee.app"}, "qa": {"service_dir": "/github/neonbee/so360-partner-portal-fe", "port": 7046, "next_env": "SO360_CORE_MOCK_MODE=false\nSO360_CORE_BASE_URL=http://127.0.0.1:6000\nSO360_SUBSCRIPTION_BASE_URL=http://127.0.0.1:6026\nSO360_SUPPORT_BASE_URL=http://127.0.0.1:6033\nSO360_SUPPORT_EMAIL=support@neonbee.app"}, "main": {"service_dir": "/github/neonbee/so360-partner-portal-fe", "port": 8046, "pm2_name": "partner-portal-prod", "next_env": "SO360_CORE_MOCK_MODE=false\nSO360_CORE_BASE_URL=https://api.neonbee.app/core\nSO360_SUBSCRIPTION_BASE_URL=https://api.neonbee.app/subscription\nSO360_SUPPORT_BASE_URL=https://api.neonbee.app/support\nSO360_SUPPORT_EMAIL=support@neonbee.app"}},
-      "so360-storefront-web-fe": {"kind": "nextjs", "service_name": "storefront-web-fe", "develop": {"service_dir": "/github/neonbee/so360-storefront-web-fe", "port": 6031, "next_env": "NEXT_PUBLIC_STOREFRONT_API_URL=https://dev-api.skyoffice360.com/storefront\nINTERNAL_API_URL=http://127.0.0.1:6020\nSTOREFRONT_API_INTERNAL_URL=http://127.0.0.1:6020\nNEXT_PUBLIC_SITE_URL=https://dev-store.skyoffice360.com"}, "qa": {"service_dir": "/github/neonbee/so360-storefront-web-fe", "port": 7031, "next_env": "NEXT_PUBLIC_STOREFRONT_API_URL=https://dev-api.skyoffice360.com/storefront\nINTERNAL_API_URL=http://127.0.0.1:6020\nSTOREFRONT_API_INTERNAL_URL=http://127.0.0.1:6020\nNEXT_PUBLIC_SITE_URL=https://dev-store.skyoffice360.com"}, "main": {"service_dir": "/github/neonbee/so360-storefront-web-fe", "port": 8031, "pm2_name": "storefront-web-prod", "target_host_secret": "STOREFRONT_PROD_IP", "ssh_key_secret": "STOREFRONT_PROD_SSH_KEY", "next_env": "INTERNAL_API_URL=http://127.0.0.1:8020"}},
-      "so360-tools-fe": {"kind": "nextjs", "service_name": "tools-fe", "develop": {"service_dir": "/github/neonbee/so360-tools-fe", "port": 6045, "next_env": "NEXT_PUBLIC_NEONBEE_APP_URL=https://dashboard.neonbee.app\nNEXT_PUBLIC_SSO_LOGIN_URL=https://sso.neonbee.app/login\nTOOLS_CORE_API_URL=http://127.0.0.1:6000\nTOOLS_CRM_API_URL=http://127.0.0.1:6003\nTOOLS_SUBSCRIPTION_API_URL=http://127.0.0.1:6026"}, "qa": {"service_dir": "/github/neonbee/so360-tools-fe", "port": 7045, "next_env": "NEXT_PUBLIC_NEONBEE_APP_URL=https://dashboard.neonbee.app\nNEXT_PUBLIC_SSO_LOGIN_URL=https://sso.neonbee.app/login\nTOOLS_CORE_API_URL=http://127.0.0.1:6000\nTOOLS_CRM_API_URL=http://127.0.0.1:6003\nTOOLS_SUBSCRIPTION_API_URL=http://127.0.0.1:6026"}, "main": {"service_dir": "/github/neonbee/so360-tools-fe", "port": 8045, "pm2_name": "tools-prod", "kind": "nextjs-standalone", "next_env": "NEXT_PUBLIC_NEONBEE_APP_URL=https://dashboard.neonbee.app\nNEXT_PUBLIC_SSO_LOGIN_URL=https://sso.neonbee.app/login\nTOOLS_CORE_API_URL=http://127.0.0.1:8000\nTOOLS_CRM_API_URL=http://127.0.0.1:8003\nTOOLS_SUBSCRIPTION_API_URL=http://127.0.0.1:8026"}},
-      "neonbee-website": {"kind": "nextjs", "service_name": "neonbee-website", "develop": {"service_dir": "/var/www/neonbee", "port": 6062, "next_env": ""}, "qa": {"service_dir": "/var/www/neonbee", "port": 7062, "next_env": ""}, "main": {"service_dir": "/github/neonbee/neonbee-website", "port": 6061, "pm2_name": "neonbee-website-prod", "target_host_secret": "INTERNAL_TOOLS_VM", "next_env": "", "ssh_key_secret": "INTERNAL_TOOLS_SSH_KEY"}, "_todo": "next_env comes from the neonbee-website repo variable WEBSITE_PUBLIC_ENV (not visible here): copy it into develop/main next_env. Old callers used repo secrets DEV_HOST/DEV_SSH_KEY (dev) and INTERNAL_TOOLS_SSH_KEY (prod): confirm DEV_HOST == SERVER_IP."},
-      "so360-command-be": {"kind": "backend", "service_name": "command-be", "health_path": "/v1/health", "develop": {"service_dir": "/github/neonbee/so360-command-be", "port": 12035}, "qa": {"service_dir": "/github/neonbee/so360-command-be", "port": 13035}, "main": {"service_dir": "/apps/neonbee/so360-command-be", "port": 14035, "pm2_name": "command-be-prod", "target_host_secret": "INTERNAL_TOOLS_VM", "pm2_instances": 2, "extra_env": "SO360_CORE_BASE_URL=https://api.neonbee.app/core\nSO360_SUBSCRIPTION_BASE_URL=https://api.neonbee.app/subscription\nSO360_AUTH_BYPASS=false"}},
-      "so360-storefront-api": {"kind": "backend", "service_name": "storefront-api", "develop": {"service_dir": "/github/neonbee/so360-storefront-api", "port": 6020, "health_path": "/v1/storefront/health", "extra_env": "STOREFRONT_DOMAIN_SUFFIX=skyoffice360.com\nMARKETING_BE_URL=https://dev-api.skyoffice360.com/marketing"}, "qa": {"service_dir": "/github/neonbee/so360-storefront-api", "port": 7020, "health_path": "/v1/storefront/health"}, "main": {"service_dir": "/github/neonbee/so360-storefront-api", "port": 8020, "health_path": "/api", "pm2_name": "storefront-api-prod", "target_host_secret": "STOREFRONT_PROD_IP", "ssh_key_secret": "STOREFRONT_PROD_SSH_KEY", "pm2_instances": 2, "publish_swagger": true, "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=https://api.neonbee.app/core\nSTOREFRONT_DOMAIN_SUFFIX=neonbee.store\nMARKETING_BE_URL=https://api.neonbee.app/marketing\nFORMS_BE_URL=https://api.neonbee.app/forms\nSTOREFRONT_URL=https://neonbee.store"}}
+      "so360-accounting-be": {
+        "kind": "backend",
+        "service_name": "accounting-be",
+        "service_dir": "/github/neonbee/so360-accounting-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6008,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nNEURA_BE_URL=http://127.0.0.1:6018\nCORE_BE_URL=http://127.0.0.1:6000\nINVENTORY_BE_URL=http://127.0.0.1:6006\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nFLOW_BE_URL=http://127.0.0.1:6021\nINSIGHT_BE_URL=http://127.0.0.1:6023\nPEOPLE_BE_URL=http://127.0.0.1:6015\nPROJECTS_BE_URL=http://127.0.0.1:6010\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nTIMESHEET_BE_URL=http://127.0.0.1:6012"
+        },
+        "extra_env_secrets": ["ACCOUNTING_INTERNAL_KEY", "ACCOUNTING_INTERNAL_KEY_2", "BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "INTERNAL_SERVICE_KEY", "INVENTORY_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PEOPLE_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY", "VENDOR_BANK_ENC_KEY"],
+        "qa": {
+          "port": 7008,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8008,
+          "pm2_name": "accounting-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nNEURA_BE_URL=http://127.0.0.1:8018\nCORE_BE_URL=http://127.0.0.1:8000\nINVENTORY_BE_URL=http://127.0.0.1:8006\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nFLOW_BE_URL=http://127.0.0.1:8021\nINSIGHT_BE_URL=http://127.0.0.1:8023\nPEOPLE_BE_URL=http://127.0.0.1:8015\nPROJECTS_BE_URL=http://127.0.0.1:8010\nSHELL_APP_URL=https://dashboard.neonbee.app\nTIMESHEET_BE_URL=http://127.0.0.1:8012\nFEATURE_ENTITLEMENT_MODE=ENFORCED",
+          "publish_swagger": true
+        }
+      },
+      "so360-accounting-fe": {
+        "kind": "vite-mfe",
+        "service_name": "accounting-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/accounting",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/accounting/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_ACCOUNTING_API=https://dev-api.skyoffice360.com/accounting"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.accounting.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.accounting.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_ACCOUNTING_API=https://staging.api.skyoffice360.com/accounting\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/accounting",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/accounting/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_ACCOUNTING_API=https://api.neonbee.app/accounting\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/accounting/assets/remoteEntry.js,https://cdn.neonbee.app/accounting/index.html"
+        }
+      },
+      "so360-chat-be": {
+        "kind": "backend",
+        "service_name": "chat-be",
+        "service_dir": "/github/neonbee/so360-chat-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6036,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nCORE_API_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nPEOPLE_BE_URL=http://127.0.0.1:6015\nREDIS_URL=redis://127.0.0.1:6379\nAPI_BASE_URL=https://dev-api.skyoffice360.com\nNEURA_BE_URL=http://127.0.0.1:6018"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CHAT_INTERNAL_KEY", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "INBOX_SERVICE_KEY", "INTERNAL_SERVICE_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7036,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8036,
+          "pm2_name": "chat-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nCORE_API_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nPEOPLE_BE_URL=http://127.0.0.1:8015\nREDIS_URL=redis://127.0.0.1:6379\nAPI_BASE_URL=https://api.neonbee.app\nNEURA_BE_URL=http://127.0.0.1:8018\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-chat-fe": {
+        "kind": "vite-mfe",
+        "service_name": "chat-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/chat",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/chat/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_CHAT_API=https://dev-api.skyoffice360.com/chat\nVITE_VAPID_PUBLIC_KEY=BItxf6nHGZiUKNSKM7zbN7aICFCkNHWwpv2ktW43VDzLwAff1e0rK1o3PkedlqQjnyjfHq9UlwOykuNmaxv9Cxo"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.chat.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.chat.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_CHAT_API=https://staging.api.skyoffice360.com/chat\nVITE_VAPID_PUBLIC_KEY=BItxf6nHGZiUKNSKM7zbN7aICFCkNHWwpv2ktW43VDzLwAff1e0rK1o3PkedlqQjnyjfHq9UlwOykuNmaxv9Cxo\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/chat",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/chat/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_CHAT_API=https://api.neonbee.app/chat\nVITE_ENVIRONMENT=cloud\nVITE_VAPID_PUBLIC_KEY=BItxf6nHGZiUKNSKM7zbN7aICFCkNHWwpv2ktW43VDzLwAff1e0rK1o3PkedlqQjnyjfHq9UlwOykuNmaxv9Cxo",
+          "cf_purge_urls": "https://cdn.neonbee.app/chat/assets/remoteEntry.js,https://cdn.neonbee.app/chat/index.html"
+        }
+      },
+      "so360-client-portal-pwa": {
+        "kind": "vite-mfe",
+        "service_name": "client-portal-pwa",
+        "develop": {
+          "nginx_root": "/var/www/dev-portal.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://dev-portal.skyoffice360.com/\nVITE_CORE_API_URL=https://dev-api.skyoffice360.com/core"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.portal.neonbee.app/html",
+          "vite_env": "VITE_BASE_URL=https://staging.portal.neonbee.app/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SUPABASE_URL=https://vnmhsifvskwdbianpjnc.supabase.co\nVITE_SUPABASE_ANON_KEY=sb_publishable_AQIZ_wj9Y0lAlaT3yrDZyw_oRYiOvWk\nVITE_CORE_API_URL=https://staging.api.skyoffice360.com/core\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/portal.neonbee.app/html",
+          "vite_env": "VITE_SUPABASE_URL=https://vnmhsifvskwdbianpjnc.supabase.co\nVITE_SUPABASE_ANON_KEY=sb_publishable_AQIZ_wj9Y0lAlaT3yrDZyw_oRYiOvWk\nVITE_CORE_API_URL=https://api.neonbee.app/core\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://portal.neonbee.app/index.html"
+        }
+      },
+      "so360-connect-be": {
+        "kind": "backend",
+        "service_name": "connect-be",
+        "service_dir": "/github/neonbee/so360-connect-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6048,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nCORE_API_URL=http://127.0.0.1:6000\nCONNECT_PUBLIC_URL=https://dev-api.skyoffice360.com/connect\nMARKETING_BE_URL=http://127.0.0.1:6056\nNEURA_BE_URL=http://127.0.0.1:6018\nINVENTORY_BE_URL=http://127.0.0.1:6006\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nCONNECT_SYNC_WORKER_ENABLED=true\nSES_FROM_EMAIL=noreply@neonbee.app"
+        },
+        "extra_env_secrets": ["ACCOUNTING_INTERNAL_KEY", "AWS_ACCESS_KEY_ID", "AWS_REGION", "AWS_SECRET_ACCESS_KEY", "BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CONNECT_ENCRYPTION_KEY", "CONNECT_INTERNAL_KEY", "CONNECT_INTERNAL_KEYS", "CORE_INTERNAL_KEY", "CORE_PARTNER_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "INVENTORY_INTERNAL_KEY", "MARKETING_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_SIGNING_SECRET", "STOREFRONT_INTERNAL_OPS_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7048,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8048,
+          "pm2_name": "connect-prod",
+          "pm2_instances": 1,
+          "pm2_max_memory": "500M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:8000\nCORE_API_URL=http://127.0.0.1:8000\nCONNECT_PUBLIC_URL=https://api.neonbee.app/connect\nMARKETING_BE_URL=http://127.0.0.1:8056\nSES_FROM_EMAIL=noreply@neonbee.app\nNEURA_BE_URL=http://127.0.0.1:8018\nINVENTORY_BE_URL=http://127.0.0.1:8006\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nCONNECT_SYNC_WORKER_ENABLED=true",
+          "publish_swagger": true
+        }
+      },
+      "so360-connect-fe": {
+        "kind": "vite-mfe",
+        "service_name": "connect-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/connect",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/connect/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_CONNECT_API=https://dev-api.skyoffice360.com/connect"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.connect.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.connect.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_CONNECT_API=https://staging.api.skyoffice360.com/connect\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/connect",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/connect/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_CONNECT_API=https://api.neonbee.app/connect\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/connect/assets/remoteEntry.js,https://cdn.neonbee.app/connect/index.html"
+        }
+      },
+      "so360-contentforge-be": {
+        "kind": "backend",
+        "service_name": "contentforge-be",
+        "service_dir": "/github/neonbee/so360-contentforge-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6053,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "NEURA_API_URL=http://127.0.0.1:6018"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CONTENTFORGE_INTEGRATION_KEY", "EMAIL_INTERNAL_KEY", "GEMINI_API_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "OPENAI_API_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7053,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8053,
+          "pm2_name": "contentforge-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NEURA_API_URL=http://127.0.0.1:8018"
+        }
+      },
+      "so360-core": {
+        "kind": "backend",
+        "service_name": "core",
+        "service_dir": "/github/neonbee/so360-core",
+        "health_path": "/v1/health",
+        "develop": {
+          "port": 6000,
+          "pm2_instances": 2,
+          "pm2_max_memory": "1G",
+          "extra_env": "EVENT_WORKERS_DISABLED=true\n# Linker only (lease-scoped cursor); relay stays off. Prod main has no linker yet.\nENGAGEMENT_LINKER_ENABLED=true\n# Audit-log retention purge (kill switch; prod stays off until policy is set).\nAUDIT_RETENTION_ENABLED=true\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nSUBSCRIPTION_SERVICE_URL=http://127.0.0.1:6026\nINBOX_BE_URL=http://127.0.0.1:6017\nNEURA_BE_URL=http://127.0.0.1:6018\nFLOW_BE_URL=http://127.0.0.1:6021\nINSIGHT_BE_URL=http://127.0.0.1:6023\nPEOPLE_BE_URL=http://127.0.0.1:6015\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nPROJECTS_BE_URL=http://127.0.0.1:6010\nINVENTORY_BE_URL=http://127.0.0.1:6006\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nCRM_BE_URL=http://127.0.0.1:6003\nTIMESHEET_BE_URL=http://127.0.0.1:6012\nSUPPORT_BE_URL=http://127.0.0.1:6033\nFORMS_BE_URL=http://127.0.0.1:6027\nFULFILLMENT_BE_URL=http://127.0.0.1:6032\nSIGN_BE_URL=http://127.0.0.1:6038\nFOLIO_BE_URL=http://127.0.0.1:6044\nMANUFACTURING_BE_URL=http://127.0.0.1:6034\nDAILYSTORE_BE_URL=http://127.0.0.1:6029\nCHAT_BE_URL=http://127.0.0.1:6036\nCONNECT_BE_URL=http://127.0.0.1:6048\nMARKETING_BE_URL=http://127.0.0.1:6056\nSIGNAL_BE_URL=http://127.0.0.1:6049\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com"
+        },
+        "extra_env_secrets": ["AWS_ACCESS_KEY_ID", "AWS_REGION", "AWS_SECRET_ACCESS_KEY", "BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CHANNEL_DELEGATION_SECRET", "CORE_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "FAILURE_TICKETS_GH_TOKEN", "FAILURE_TICKETS_PULSE_KEY", "FIREBASE_SERVICE_ACCOUNT", "FLOW_INTERNAL_KEY", "INBOX_SERVICE_KEY", "INTERNAL_SERVICE_KEY", "INVENTORY_INTERNAL_KEY", "MARKETING_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PARTNER_RESOLVE_INTERNAL_KEY", "PLATFORM_OPS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "SUPPORT_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7000,
+          "pm2_instances": 2,
+          "pm2_max_memory": "1G"
+        },
+        "main": {
+          "port": 8000,
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nNB_SHARED_CACHE_PG=true\nREALTIME_BROADCAST_ENABLED=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nSUBSCRIPTION_SERVICE_URL=http://127.0.0.1:8026\nINBOX_BE_URL=http://127.0.0.1:8017\nNEURA_BE_URL=http://127.0.0.1:8018\nFLOW_BE_URL=http://127.0.0.1:8021\nINSIGHT_BE_URL=http://127.0.0.1:8023\nPEOPLE_BE_URL=http://127.0.0.1:8015\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nPROJECTS_BE_URL=http://127.0.0.1:8010\nINVENTORY_BE_URL=http://127.0.0.1:8006\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nCRM_BE_URL=http://127.0.0.1:8003\nTIMESHEET_BE_URL=http://127.0.0.1:8012\nSUPPORT_BE_URL=http://127.0.0.1:8033\nFORMS_BE_URL=http://127.0.0.1:8027\nFULFILLMENT_BE_URL=http://127.0.0.1:8032\nSIGN_BE_URL=http://127.0.0.1:8038\nFOLIO_BE_URL=http://127.0.0.1:8044\nMANUFACTURING_BE_URL=http://127.0.0.1:8034\nDAILYSTORE_BE_URL=http://127.0.0.1:8029\nCHAT_BE_URL=http://127.0.0.1:8036\nCONNECT_BE_URL=http://127.0.0.1:8048\nMARKETING_BE_URL=http://127.0.0.1:8056\nSIGNAL_BE_URL=http://127.0.0.1:8049\nSHELL_APP_URL=https://dashboard.neonbee.app\nFAILURE_TICKETS_REPO=Neonbee-ai/platform-failures\nFAILURE_TICKETS_PULSE_URL=https://pulse.moonhive.in\nFAILURE_TICKETS_PULSE_PROJECT=f0df5df0-9685-4d48-9b44-41c609e01ce9"
+        }
+      },
+      "so360-crm-be": {
+        "kind": "backend",
+        "service_name": "crm-be",
+        "service_dir": "/github/neonbee/so360-crm-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6003,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nNEURA_BE_URL=http://127.0.0.1:6018\nCORE_BE_URL=http://127.0.0.1:6000\nCONNECT_BE_URL=http://127.0.0.1:6048\nMARKETING_BE_URL=http://127.0.0.1:6056\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nFLOW_API_URL=http://127.0.0.1:6021\nDOCUMENTS_API_URL=http://127.0.0.1:6037\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nCHAT_BE_URL=http://127.0.0.1:6036\nINSIGHT_BE_URL=http://127.0.0.1:6023\nMAINTENANCE_BE_URL=http://127.0.0.1:6058\nMANUFACTURING_BE_URL=http://127.0.0.1:6034\nPROJECTS_BE_URL=http://127.0.0.1:6010\nFORMS_BE_URL=http://127.0.0.1:6027\nPEOPLE_BE_URL=http://127.0.0.1:6015\nINVENTORY_BE_URL=http://127.0.0.1:6006\nINBOX_BE_URL=http://127.0.0.1:6017\nSUPPORT_BE_URL=http://127.0.0.1:6033\nTIMESHEET_BE_URL=http://127.0.0.1:6012\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nSTOREFRONT_BE_URL=https://dev-api.skyoffice360.com/storefront"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CHAT_INTERNAL_KEY", "CONNECT_INTERNAL_KEY", "CORE_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "FORMS_INTERNAL_KEY", "INTERNAL_SERVICE_KEY", "INVENTORY_INTERNAL_KEY", "MAINTENANCE_INTERNAL_KEY", "MARKETING_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PARTNER_RESOLVE_INTERNAL_KEY", "PEOPLE_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7003,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8003,
+          "pm2_name": "crm-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NEURA_BE_URL=http://127.0.0.1:8018\nCORE_BE_URL=http://127.0.0.1:8000\nCONNECT_BE_URL=http://127.0.0.1:8048\nMARKETING_BE_URL=http://127.0.0.1:8056\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nFLOW_API_URL=http://127.0.0.1:8021\nDOCUMENTS_API_URL=http://127.0.0.1:8037\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nCHAT_BE_URL=http://127.0.0.1:8036\nINSIGHT_BE_URL=http://127.0.0.1:8023\nMAINTENANCE_BE_URL=http://127.0.0.1:8058\nMANUFACTURING_BE_URL=http://127.0.0.1:8034\nPROJECTS_BE_URL=http://127.0.0.1:8010\nFORMS_BE_URL=http://127.0.0.1:8027\nPEOPLE_BE_URL=http://127.0.0.1:8015\nSHELL_APP_URL=https://dashboard.neonbee.app\nSTOREFRONT_BE_URL=https://api.neonbee.app/storefront\nFEATURE_ENTITLEMENT_MODE=ENFORCED",
+          "publish_swagger": true
+        }
+      },
+      "so360-crm-fe": {
+        "kind": "vite-mfe",
+        "service_name": "crm-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/crm",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/crm/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_CRM_API=https://dev-api.skyoffice360.com/crm\nVITE_SO360_MAINTENANCE_API=https://dev-api.skyoffice360.com/maintenance\nVITE_SO360_MARKETING_API=https://dev-api.skyoffice360.com/marketing"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.crm.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.crm.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_CRM_API=https://staging.api.skyoffice360.com/crm\nVITE_SO360_MAINTENANCE_API=https://staging.api.skyoffice360.com/maintenance\nVITE_SO360_MARKETING_API=https://staging.api.skyoffice360.com/marketing\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/crm",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/crm/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_CRM_API=https://api.neonbee.app/crm\nVITE_SO360_MAINTENANCE_API=https://api.neonbee.app/maintenance\nVITE_SO360_MARKETING_API=https://api.neonbee.app/marketing\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/crm/assets/remoteEntry.js,https://cdn.neonbee.app/crm/index.html"
+        }
+      },
+      "so360-dailystore-admin-be": {
+        "kind": "backend",
+        "service_name": "dailystore-admin-be",
+        "service_dir": "/github/neonbee/so360-dailystore-admin-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6029,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "NEURA_BE_URL=http://127.0.0.1:6018\nCORE_BE_URL=http://127.0.0.1:6000\nCORE_API_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nFULFILLMENT_BE_URL=http://127.0.0.1:6032\nCHAT_BE_URL=http://127.0.0.1:6036\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nCRM_BE_URL=http://127.0.0.1:6003\nFLOW_BE_URL=http://127.0.0.1:6021\nINSIGHT_BE_URL=http://127.0.0.1:6023\nSTOREFRONT_BE_URL=https://dev-api.skyoffice360.com/storefront"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CHANNEL_ENCRYPTION_KEY", "CHAT_INTERNAL_KEY", "CONNECT_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "DAILYSTORE_INTERNAL_KEY", "DAILYSTORE_PUBLIC_URL", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "INTERNAL_SERVICE_KEY", "INVENTORY_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7029,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8029,
+          "pm2_name": "dailystore-admin-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NEURA_BE_URL=http://127.0.0.1:8018\nCORE_BE_URL=http://127.0.0.1:8000\nCORE_API_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nFULFILLMENT_BE_URL=http://127.0.0.1:8032\nCHAT_BE_URL=http://127.0.0.1:8036\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nCRM_BE_URL=http://127.0.0.1:8003\nFLOW_BE_URL=http://127.0.0.1:8021\nINSIGHT_BE_URL=http://127.0.0.1:8023\nSTOREFRONT_BE_URL=https://api.neonbee.app/storefront\n# Storefront edge cache: purge this node's Next data cache after admin saves\n# (nodes cannot reach each other's :8031; Cloudflare purge covers the edge).\nSTOREFRONT_REVALIDATE_URLS=http://127.0.0.1:8031/api/revalidate",
+          "publish_swagger": true
+        }
+      },
+      "so360-dailystore-admin-fe": {
+        "kind": "vite-mfe",
+        "service_name": "dailystore-admin-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/dailystore-admin",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/dailystore-admin/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_DAILYSTORE_API=https://dev-api.skyoffice360.com/dailystore\nVITE_SO360_STOREFRONT_DOMAIN_SUFFIX=skyoffice360.com\nVITE_SO360_STOREFRONT_PREVIEW_URL=https://dev-store.skyoffice360.com"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.dailystore.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.dailystore.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_DAILYSTORE_API=https://staging.api.skyoffice360.com/dailystore\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/dailystore-admin",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/dailystore-admin/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_DAILYSTORE_API=https://api.neonbee.app/dailystore\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/dailystore-admin/assets/remoteEntry.js,https://cdn.neonbee.app/dailystore-admin/index.html"
+        }
+      },
+      "so360-documents-be": {
+        "kind": "backend",
+        "service_name": "documents-be",
+        "service_dir": "/github/neonbee/so360-documents-be",
+        "health_path": "/v1/health",
+        "develop": {
+          "port": 6037,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nCORE_API_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nPEOPLE_BE_URL=http://127.0.0.1:6015\nNEURA_BE_URL=http://127.0.0.1:6018\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "INTERNAL_SERVICE_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PEOPLE_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7037,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8037,
+          "pm2_name": "documents-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:8000\nCORE_API_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nPEOPLE_BE_URL=http://127.0.0.1:8015\nNEURA_BE_URL=http://127.0.0.1:8018\nSHELL_APP_URL=https://dashboard.neonbee.app\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-documents-fe": {
+        "kind": "vite-mfe",
+        "service_name": "documents-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/documents",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/documents/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_DOCUMENTS_API=https://dev-api.skyoffice360.com/documents"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.documents.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.documents.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_DOCUMENTS_API=https://staging.api.skyoffice360.com/documents\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/documents",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/documents/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_DOCUMENTS_API=https://api.neonbee.app/documents\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/documents/assets/remoteEntry.js,https://cdn.neonbee.app/documents/index.html"
+        }
+      },
+      "so360-flow-be": {
+        "kind": "backend",
+        "service_name": "flow-be",
+        "service_dir": "/github/neonbee/so360-flow-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6021,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nCRM_BE_URL=http://127.0.0.1:6003\nDAILYSTORE_BE_URL=http://127.0.0.1:6029\nFORMS_BE_URL=http://127.0.0.1:6027\nFULFILLMENT_BE_URL=http://127.0.0.1:6032\nINBOX_BE_URL=http://127.0.0.1:6017\nINVENTORY_BE_URL=http://127.0.0.1:6006\nMANUFACTURING_BE_URL=http://127.0.0.1:6034\nNEURA_BE_URL=http://127.0.0.1:6018\nPEOPLE_BE_URL=http://127.0.0.1:6015\nPROJECTS_BE_URL=http://127.0.0.1:6010\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nSUPPORT_BE_URL=http://127.0.0.1:6033\nTIMESHEET_BE_URL=http://127.0.0.1:6012"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CORE_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "INBOX_SERVICE_KEY", "INVENTORY_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PEOPLE_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7021,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8021,
+          "pm2_name": "flow-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nCRM_BE_URL=http://127.0.0.1:8003\nDAILYSTORE_BE_URL=http://127.0.0.1:8029\nFORMS_BE_URL=http://127.0.0.1:8027\nFULFILLMENT_BE_URL=http://127.0.0.1:8032\nINBOX_BE_URL=http://127.0.0.1:8017\nINVENTORY_BE_URL=http://127.0.0.1:8006\nMANUFACTURING_BE_URL=http://127.0.0.1:8034\nNEURA_BE_URL=http://127.0.0.1:8018\nPEOPLE_BE_URL=http://127.0.0.1:8015\nPROJECTS_BE_URL=http://127.0.0.1:8010\nSHELL_APP_URL=https://dashboard.neonbee.app\nSUPPORT_BE_URL=http://127.0.0.1:8033\nTIMESHEET_BE_URL=http://127.0.0.1:8012"
+        }
+      },
+      "so360-flow-fe": {
+        "kind": "vite-mfe",
+        "service_name": "flow-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/flow",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/flow/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_FLOW_API=https://dev-api.skyoffice360.com/flow"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.flow.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.flow.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_FLOW_API=https://staging.api.skyoffice360.com/flow\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/flow",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/flow/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_FLOW_API=https://api.neonbee.app/flow\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/flow/assets/remoteEntry.js,https://cdn.neonbee.app/flow/index.html"
+        }
+      },
+      "so360-folio-be": {
+        "kind": "backend",
+        "service_name": "folio-be",
+        "service_dir": "/github/neonbee/so360-folio-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6044,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nNEURA_BE_URL=http://127.0.0.1:6018\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nFOLIO_PUBLIC_URL=https://dev-api.skyoffice360.com/folio\nREDIS_URL=redis://127.0.0.1:6379"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7044,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8044,
+          "pm2_name": "folio-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nNEURA_BE_URL=http://127.0.0.1:8018\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nFOLIO_PUBLIC_URL=https://api.neonbee.app/folio\nFOLIO_COLLAB_PORT=8144\nREDIS_URL=redis://127.0.0.1:6379"
+        }
+      },
+      "so360-folio-fe": {
+        "kind": "vite-mfe",
+        "service_name": "folio-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/folio",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/folio/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_FOLIO_API=https://dev-api.skyoffice360.com/folio"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.folio.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.folio.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_FOLIO_API=https://staging.api.skyoffice360.com/folio\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/folio",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/folio/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_FOLIO_API=https://api.neonbee.app/folio\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/folio/assets/remoteEntry.js,https://cdn.neonbee.app/folio/index.html"
+        }
+      },
+      "so360-forms-be": {
+        "kind": "backend",
+        "service_name": "forms-be",
+        "service_dir": "/github/neonbee/so360-forms-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6027,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nCRM_BE_URL=http://127.0.0.1:6003\nFLOW_BE_URL=http://127.0.0.1:6021\nFULFILLMENT_BE_URL=http://127.0.0.1:6032\nINBOX_BE_URL=http://127.0.0.1:6017\nINSIGHT_BE_URL=http://127.0.0.1:6023\nINVENTORY_BE_URL=http://127.0.0.1:6006\nMARKETING_BE_URL=http://127.0.0.1:6056\nNEURA_BE_URL=http://127.0.0.1:6018\nPEOPLE_BE_URL=http://127.0.0.1:6015\nPROJECTS_BE_URL=http://127.0.0.1:6010\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nSIGN_BE_URL=http://127.0.0.1:6038\nSUPPORT_BE_URL=http://127.0.0.1:6033\nTIMESHEET_BE_URL=http://127.0.0.1:6012"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CORE_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "FORMS_INTERNAL_KEY", "INBOX_SERVICE_KEY", "MARKETING_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PARTNER_RESOLVE_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "SUPPORT_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7027,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8027,
+          "pm2_name": "forms-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nCRM_BE_URL=http://127.0.0.1:8003\nFLOW_BE_URL=http://127.0.0.1:8021\nFULFILLMENT_BE_URL=http://127.0.0.1:8032\nINBOX_BE_URL=http://127.0.0.1:8017\nINSIGHT_BE_URL=http://127.0.0.1:8023\nINVENTORY_BE_URL=http://127.0.0.1:8006\nMARKETING_BE_URL=http://127.0.0.1:8056\nNEURA_BE_URL=http://127.0.0.1:8018\nPEOPLE_BE_URL=http://127.0.0.1:8015\nPROJECTS_BE_URL=http://127.0.0.1:8010\nSHELL_APP_URL=https://dashboard.neonbee.app\nSIGN_BE_URL=http://127.0.0.1:8038\nSUPPORT_BE_URL=http://127.0.0.1:8033\nTIMESHEET_BE_URL=http://127.0.0.1:8012"
+        }
+      },
+      "so360-forms-fe": {
+        "kind": "vite-mfe",
+        "service_name": "forms-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/forms",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/forms/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_FORMS_API=https://dev-api.skyoffice360.com/forms\nVITE_FORMS_PUBLIC_ORIGIN=https://neonbee.app/forms"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.forms.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.forms.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_FORMS_API=https://staging.api.skyoffice360.com/forms\nVITE_FORMS_PUBLIC_ORIGIN=https://neonbee.app/forms\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/forms",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/forms/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_FORMS_API=https://api.neonbee.app/forms\nVITE_FORMS_PUBLIC_ORIGIN=https://neonbee.app/forms\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/forms/assets/remoteEntry.js,https://cdn.neonbee.app/forms/index.html"
+        }
+      },
+      "so360-fulfillment-be": {
+        "kind": "backend",
+        "service_name": "fulfillment-be",
+        "service_dir": "/github/neonbee/so360-fulfillment-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6032,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nCHAT_BE_URL=http://127.0.0.1:6036\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nCRM_BE_URL=http://127.0.0.1:6003\nFLOW_BE_URL=http://127.0.0.1:6021\nINSIGHT_BE_URL=http://127.0.0.1:6023\nINVENTORY_BE_URL=http://127.0.0.1:6006\nPEOPLE_BE_URL=http://127.0.0.1:6015\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nSUPPORT_BE_URL=http://127.0.0.1:6033\nNEURA_BE_URL=http://127.0.0.1:6018"
+        },
+        "extra_env_secrets": ["ACCOUNTING_INTERNAL_KEY", "BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CHAT_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "FULFILLMENT_INTERNAL_KEY", "INVENTORY_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7032,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8032,
+          "pm2_name": "fulfillment-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nCHAT_BE_URL=http://127.0.0.1:8036\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nCRM_BE_URL=http://127.0.0.1:8003\nFLOW_BE_URL=http://127.0.0.1:8021\nINSIGHT_BE_URL=http://127.0.0.1:8023\nINVENTORY_BE_URL=http://127.0.0.1:8006\nPEOPLE_BE_URL=http://127.0.0.1:8015\nSHELL_APP_URL=https://dashboard.neonbee.app\nSUPPORT_BE_URL=http://127.0.0.1:8033\nNEURA_BE_URL=http://127.0.0.1:8018\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-fulfillment-fe": {
+        "kind": "vite-mfe",
+        "service_name": "fulfillment-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/fulfillment",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/fulfillment/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_FULFILLMENT_API=https://dev-api.skyoffice360.com/fulfillment"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.fulfillment.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.fulfillment.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_FULFILLMENT_API=https://staging.api.skyoffice360.com/fulfillment\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/fulfillment",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/fulfillment/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_FULFILLMENT_API=https://api.neonbee.app/fulfillment\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/fulfillment/assets/remoteEntry.js,https://cdn.neonbee.app/fulfillment/index.html"
+        }
+      },
+      "so360-inbox-be": {
+        "kind": "backend",
+        "service_name": "inbox-be",
+        "service_dir": "/github/neonbee/so360-inbox-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6017,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCRM_BE_URL=http://127.0.0.1:6003\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nCONNECT_BE_URL=http://127.0.0.1:6048\nNEURA_BE_URL=http://127.0.0.1:6018\nSUPPORT_BE_URL=http://127.0.0.1:6033\nPROJECTS_BE_URL=http://127.0.0.1:6010\nMANUFACTURING_BE_URL=http://127.0.0.1:6034\nFORMS_BE_URL=http://127.0.0.1:6027\nFULFILLMENT_BE_URL=http://127.0.0.1:6032\nSTOREFRONT_BE_URL=https://dev-api.skyoffice360.com/storefront\nINVENTORY_BE_URL=http://127.0.0.1:6006\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nSIGN_BE_URL=http://127.0.0.1:6038\nPEOPLE_BE_URL=http://127.0.0.1:6015\nCHAT_BE_URL=http://127.0.0.1:6036\nFLOW_BE_URL=http://127.0.0.1:6021\nTIMESHEET_BE_URL=http://127.0.0.1:6012\nDAILYSTORE_ADMIN_BE_URL=http://127.0.0.1:6029\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com"
+        },
+        "extra_env_secrets": ["ACCOUNTING_INTERNAL_KEY", "BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CHAT_INTERNAL_KEY", "CONNECT_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "DAILYSTORE_INTERNAL_KEY", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "FORMS_INTERNAL_KEY", "FULFILLMENT_INTERNAL_KEY", "INBOX_SERVICE_KEY", "INTERNAL_SERVICE_KEY", "INVENTORY_INTERNAL_KEY", "MANUFACTURING_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PARTNER_RESOLVE_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "SUPPORT_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7017,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CRM_BE_URL=http://127.0.0.1:7003"
+        },
+        "main": {
+          "port": 8017,
+          "pm2_name": "inbox-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nCONNECT_BE_URL=http://127.0.0.1:8048\nNEURA_BE_URL=http://127.0.0.1:8018\nCRM_BE_URL=http://127.0.0.1:8003\nSUPPORT_BE_URL=http://127.0.0.1:8033\nPROJECTS_BE_URL=http://127.0.0.1:8010\nMANUFACTURING_BE_URL=http://127.0.0.1:8034\nFORMS_BE_URL=http://127.0.0.1:8027\nFORMS_PUBLIC_URL=https://neonbee.app\nFULFILLMENT_BE_URL=http://127.0.0.1:8032\nSTOREFRONT_BE_URL=https://api.neonbee.app/storefront\nINVENTORY_BE_URL=http://127.0.0.1:8006\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nSIGN_BE_URL=http://127.0.0.1:8038\nINBOX_UNIFIED_CONTACT_CONVERSATIONS=true\nINBOX_INTERNAL_AUDIENCE=true\nPEOPLE_BE_URL=http://127.0.0.1:8015\nCHAT_BE_URL=http://127.0.0.1:8036\nFLOW_BE_URL=http://127.0.0.1:8021\nTIMESHEET_BE_URL=http://127.0.0.1:8012\nDAILYSTORE_ADMIN_BE_URL=http://127.0.0.1:8029\nSHELL_APP_URL=https://dashboard.neonbee.app\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-inbox-fe": {
+        "kind": "vite-mfe",
+        "service_name": "inbox-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/inbox",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/inbox/"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.inbox.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.inbox.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/inbox",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/inbox/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_INBOX_API=https://api.neonbee.app/inbox\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/inbox/assets/remoteEntry.js,https://cdn.neonbee.app/inbox/index.html,https://cdn.neonbee.app/inbox/widget/neonbee-widget.js"
+        }
+      },
+      "so360-insight-be": {
+        "kind": "backend",
+        "service_name": "insight-be",
+        "service_dir": "/github/neonbee/so360-insight-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6023,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nTIMESHEET_BE_URL=http://127.0.0.1:6012\nPEOPLE_BE_URL=http://127.0.0.1:6015\nINBOX_BE_URL=http://127.0.0.1:6017\nNEURA_BE_URL=http://127.0.0.1:6018\nFLOW_BE_URL=http://127.0.0.1:6021\nFORMS_BE_URL=http://127.0.0.1:6027\nSUPPORT_BE_URL=http://127.0.0.1:6033\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nSIGN_BE_URL=http://127.0.0.1:6038"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CORE_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7023,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8023,
+          "pm2_name": "insight-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nTIMESHEET_BE_URL=http://127.0.0.1:8012\nPEOPLE_BE_URL=http://127.0.0.1:8015\nINBOX_BE_URL=http://127.0.0.1:8017\nNEURA_BE_URL=http://127.0.0.1:8018\nFLOW_BE_URL=http://127.0.0.1:8021\nFORMS_BE_URL=http://127.0.0.1:8027\nSUPPORT_BE_URL=http://127.0.0.1:8033\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nSIGN_BE_URL=http://127.0.0.1:8038\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-insight-fe": {
+        "kind": "vite-mfe",
+        "service_name": "insight-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/insight",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/insight/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_INSIGHT_API=https://dev-api.skyoffice360.com/insight\nVITE_SO360_MANUFACTURING_API=https://dev-api.skyoffice360.com/manufacturing"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.insight.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.insight.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_INSIGHT_API=https://staging.api.skyoffice360.com/insight\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/insight",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/insight/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_INSIGHT_API=https://api.neonbee.app/insight\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/insight/assets/remoteEntry.js,https://cdn.neonbee.app/insight/index.html"
+        }
+      },
+      "so360-inventory-be": {
+        "kind": "backend",
+        "service_name": "inventory-be",
+        "service_dir": "/github/neonbee/so360-inventory-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6006,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nNEURA_BE_URL=http://127.0.0.1:6018\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nFLOW_BE_URL=http://127.0.0.1:6021\nINSIGHT_BE_URL=http://127.0.0.1:6023\nPROJECTS_BE_URL=http://127.0.0.1:6010\nMANUFACTURING_BE_URL=http://127.0.0.1:6034\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com"
+        },
+        "extra_env_secrets": ["ACCOUNTING_INTERNAL_KEY", "BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "INTERNAL_SERVICE_KEY", "INVENTORY_INTERNAL_KEY", "MANUFACTURING_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY", "VENDOR_BANK_ENC_KEY"],
+        "qa": {
+          "port": 7006,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8006,
+          "pm2_name": "inventory-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NEURA_BE_URL=http://127.0.0.1:8018\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nFLOW_BE_URL=http://127.0.0.1:8021\nINSIGHT_BE_URL=http://127.0.0.1:8023\nPROJECTS_BE_URL=http://127.0.0.1:8010\nMANUFACTURING_BE_URL=http://127.0.0.1:8034\nSHELL_APP_URL=https://dashboard.neonbee.app\nFEATURE_ENTITLEMENT_MODE=ENFORCED",
+          "publish_swagger": true
+        }
+      },
+      "so360-inventory-fe": {
+        "kind": "vite-mfe",
+        "service_name": "inventory-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/inventory",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/inventory/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_INVENTORY_API=https://dev-api.skyoffice360.com/inventory"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.inventory.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.inventory.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_INVENTORY_API=https://staging.api.skyoffice360.com/inventory\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/inventory",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/inventory/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_INVENTORY_API=https://api.neonbee.app/inventory\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/inventory/assets/remoteEntry.js,https://cdn.neonbee.app/inventory/index.html"
+        }
+      },
+      "so360-lumen-be": {
+        "kind": "backend",
+        "service_name": "lumen-be",
+        "service_dir": "/github/neonbee/so360-lumen-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6054,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "NEURA_API_URL=http://127.0.0.1:6018"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD", "EMAIL_INTERNAL_KEY", "FIRECRAWL_API_KEY", "GEMINI_API_KEY", "LUMEN_INTEGRATION_KEY", "LUMEN_SITE_RENDER_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "OPENAI_API_KEY", "REVALIDATE_SECRET", "STOREFRONT_INTERNAL_OPS_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7054,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8054,
+          "pm2_name": "lumen-prod",
+          "pm2_instances": 1,
+          "pm2_max_memory": "500M",
+          "extra_env": "NEURA_API_URL=http://127.0.0.1:8018"
+        }
+      },
+      "so360-maintenance-fe": {
+        "kind": "vite-mfe",
+        "service_name": "maintenance-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/maintenance",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/maintenance/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_MAINTENANCE_API=https://dev-api.skyoffice360.com/maintenance"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.maintenance.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.maintenance.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_MAINTENANCE_API=https://staging.api.skyoffice360.com/maintenance\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/maintenance",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/maintenance/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_MAINTENANCE_API=https://api.neonbee.app/maintenance\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/maintenance/assets/remoteEntry.js,https://cdn.neonbee.app/maintenance/index.html"
+        }
+      },
+      "so360-manufacturing-be": {
+        "kind": "backend",
+        "service_name": "manufacturing-be",
+        "service_dir": "/github/neonbee/so360-manufacturing-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6034,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nCHAT_BE_URL=http://127.0.0.1:6036\nFLOW_BE_URL=http://127.0.0.1:6021\nPEOPLE_BE_URL=http://127.0.0.1:6015\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nNEURA_BE_URL=http://127.0.0.1:6018"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CHAT_INTERNAL_KEY", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "INVENTORY_INTERNAL_KEY", "MANUFACTURING_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7034,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8034,
+          "pm2_name": "manufacturing-prod",
+          "pm2_instances": 1,
+          "pm2_max_memory": "500M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nCHAT_BE_URL=http://127.0.0.1:8036\nFLOW_BE_URL=http://127.0.0.1:8021\nPEOPLE_BE_URL=http://127.0.0.1:8015\nSHELL_APP_URL=https://dashboard.neonbee.app\nNEURA_BE_URL=http://127.0.0.1:8018\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-manufacturing-fe": {
+        "kind": "vite-mfe",
+        "service_name": "manufacturing-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/manufacturing",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/manufacturing/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_MANUFACTURING_API=https://dev-api.skyoffice360.com/manufacturing\nVITE_SO360_INVENTORY_API=https://dev-api.skyoffice360.com/inventory"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.manufacturing.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.manufacturing.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_MANUFACTURING_API=https://staging.api.skyoffice360.com/manufacturing\nVITE_SO360_INVENTORY_API=https://staging.api.skyoffice360.com/inventory\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/manufacturing",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/manufacturing/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_MANUFACTURING_API=https://api.neonbee.app/manufacturing\n# Manufacturing reads Inventory directly (stock availability, item\n# search). Without this the origin has no build-time value and the\n# shell injects no window override for INVENTORY, so production fell\n# back to http://localhost:3006.\nVITE_SO360_INVENTORY_API=https://api.neonbee.app/inventory\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/manufacturing/assets/remoteEntry.js,https://cdn.neonbee.app/manufacturing/index.html"
+        }
+      },
+      "so360-marketing-be": {
+        "kind": "backend",
+        "service_name": "marketing-be",
+        "service_dir": "/github/neonbee/so360-marketing-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6056,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nCRM_BE_URL=http://127.0.0.1:6003\nSTOREFRONT_BE_URL=https://dev-api.skyoffice360.com/storefront\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nCONNECT_BE_URL=http://127.0.0.1:6048\nMARKETING_PUBLIC_URL=https://dev-api.skyoffice360.com/marketing\nFEATURE_ENTITLEMENT_MODE=ENFORCED\nMARKETING_WORKER_ENABLED=true"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CONNECT_INTERNAL_KEY", "CORE_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "INBOX_SERVICE_KEY", "INTERNAL_SERVICE_KEY", "MARKETING_INTERNAL_KEY", "MARKETING_TRACKING_SECRET", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7056,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8056,
+          "pm2_name": "marketing-prod",
+          "pm2_instances": 1,
+          "pm2_max_memory": "500M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:8000\nCRM_BE_URL=http://127.0.0.1:8003\nSTOREFRONT_BE_URL=https://api.neonbee.app/storefront\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nCONNECT_BE_URL=http://127.0.0.1:8048\nMARKETING_PUBLIC_URL=https://api.neonbee.app/marketing\nFEATURE_ENTITLEMENT_MODE=ENFORCED",
+          "publish_swagger": true
+        }
+      },
+      "so360-marketing-fe": {
+        "kind": "vite-mfe",
+        "service_name": "marketing-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/marketing",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/marketing/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_MARKETING_API_URL=https://dev-api.skyoffice360.com/marketing"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.marketing.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.marketing.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_MARKETING_API_URL=https://staging.api.skyoffice360.com/marketing\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/marketing",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/marketing/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_MARKETING_API_URL=https://api.neonbee.app/marketing\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/marketing/assets/remoteEntry.js,https://cdn.neonbee.app/marketing/index.html"
+        }
+      },
+      "so360-mobility-be": {
+        "kind": "backend",
+        "service_name": "mobility-be",
+        "service_dir": "/github/neonbee/so360-mobility-be",
+        "health_path": "/api",
+        "develop": {
+          "port": 6040,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nCORE_API_URL=https://dev-api.skyoffice360.com/core\nCRM_API_URL=https://dev-api.skyoffice360.com/crm\nFULFILLMENT_BE_URL=http://127.0.0.1:6032\nINVENTORY_BE_URL=http://127.0.0.1:6006\nMANUFACTURING_BE_URL=http://127.0.0.1:6034\nPROJECTS_BE_URL=http://127.0.0.1:6010"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "EMAIL_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7040,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8040,
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nHOST=0.0.0.0\nCORE_API_URL=https://api.neonbee.app/core\nCRM_API_URL=https://api.neonbee.app/crm\nVAPID_SUBJECT=mailto:admin@neonbee.app\nFULFILLMENT_BE_URL=http://127.0.0.1:8032\nINVENTORY_BE_URL=http://127.0.0.1:8006\nMANUFACTURING_BE_URL=http://127.0.0.1:8034\nPROJECTS_BE_URL=http://127.0.0.1:8010\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-neura-be": {
+        "kind": "backend",
+        "service_name": "neura-be",
+        "service_dir": "/github/neonbee/so360-neura-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6018,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nMAINTENANCE_API_URL=http://127.0.0.1:6058\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nCONTENTFORGE_API_URL=http://127.0.0.1:6053\nLUMEN_API_URL=http://127.0.0.1:6054\nMCP_GATEWAY_ENABLED=true\nMCP_WRITES_ENABLED=true\nMCP_OAUTH_ENABLED=true\nMCP_OAUTH_ISSUER=https://dev-mcp.skyoffice360.com\nMCP_RESOURCE_URL=https://dev-mcp.skyoffice360.com/mcp\nMCP_OAUTH_CONSENT_URL=https://dev-dashboard.skyoffice360.com/oauth/consent"
+        },
+        "extra_env_secrets": ["ANTHROPIC_API_KEY", "BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CONNECT_INTERNAL_KEY", "CONTENTFORGE_INTEGRATION_KEY", "CORE_INTERNAL_KEY", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "GEMINI_API_KEY", "INBOX_SERVICE_KEY", "LUMEN_INTEGRATION_KEY", "MCP_CONFIRM_TOKEN_SECRET", "MCP_OAUTH_ENC_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NEURA_INTERNAL_KEY_2", "NOTIFICATION_INTERNAL_KEY", "OPENAI_API_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7018,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8018,
+          "pm2_name": "neura-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nNB_SHARED_CACHE_PG=true\nCORE_BE_URL=http://127.0.0.1:8000\nMAINTENANCE_API_URL=http://127.0.0.1:8058\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nSHELL_APP_URL=https://dashboard.neonbee.app\nCONTENTFORGE_API_URL=http://127.0.0.1:8053\nLUMEN_API_URL=http://127.0.0.1:8054\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-neura-fe": {
+        "kind": "vite-mfe",
+        "service_name": "neura-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/neura",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/neura/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_NEURA_API=https://dev-api.skyoffice360.com/neura"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.neura.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.neura.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_NEURA_API=https://staging.api.skyoffice360.com/neura\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/neura",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/neura/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_NEURA_API=https://api.neonbee.app/neura\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/neura/assets/remoteEntry.js,https://cdn.neonbee.app/neura/index.html"
+        }
+      },
+      "so360-people-connect-be": {
+        "kind": "backend",
+        "service_name": "people-connect-be",
+        "service_dir": "/github/neonbee/so360-people-connect-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6015,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nCRM_BE_URL=http://127.0.0.1:6003\nPROJECTS_BE_URL=http://127.0.0.1:6010\nTIMESHEET_BE_URL=http://127.0.0.1:6012\nFLOW_BE_URL=http://127.0.0.1:6021\nNEURA_BE_URL=http://127.0.0.1:6018\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PAYROLL_ENCRYPTION_KEY", "PEOPLE_INTERNAL_KEY", "PEOPLE_INTERNAL_KEY_2", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7015,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8015,
+          "pm2_name": "people-connect-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nCRM_BE_URL=http://127.0.0.1:8003\nPROJECTS_BE_URL=http://127.0.0.1:8010\nTIMESHEET_BE_URL=http://127.0.0.1:8012\nFLOW_BE_URL=http://127.0.0.1:8021\nNEURA_BE_URL=http://127.0.0.1:8018\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nSHELL_APP_URL=https://dashboard.neonbee.app\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-people-connect-fe": {
+        "kind": "vite-mfe",
+        "service_name": "people-connect-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/people",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/people/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_PEOPLE_CONNECT_API=https://dev-api.skyoffice360.com/people"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.people.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.people.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_PEOPLE_CONNECT_API=https://staging.api.skyoffice360.com/people\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/people",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/people/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_PEOPLE_CONNECT_API=https://api.neonbee.app/people\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/people/assets/remoteEntry.js,https://cdn.neonbee.app/people/index.html"
+        }
+      },
+      "so360-platform-help-be": {
+        "kind": "backend",
+        "service_name": "platform-help-be",
+        "service_dir": "/github/neonbee/so360-platform-help-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6052,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_API_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nNEURA_BE_URL=http://127.0.0.1:6018"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CORE_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7052,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_API_URL=http://127.0.0.1:7000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:7026\nNEURA_BE_URL=http://127.0.0.1:7018"
+        },
+        "main": {
+          "port": 8052,
+          "pm2_name": "platform-help-prod",
+          "pm2_instances": 1,
+          "pm2_max_memory": "500M",
+          "extra_env": "CORE_API_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nNEURA_BE_URL=http://127.0.0.1:8018"
+        }
+      },
+      "so360-platform-help-fe": {
+        "kind": "vite-mfe",
+        "service_name": "platform-help-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/platform-help",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/platform-help/\nVITE_SO360_PLATFORM_HELP_API=https://dev-api.skyoffice360.com/platform-help"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging-cdn.skyoffice360.com/html/platform-help",
+          "vite_env": "VITE_BASE_URL=https://staging-cdn.skyoffice360.com/platform-help/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_PLATFORM_HELP_API=https://staging.api.skyoffice360.com/platform-help\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/platform-help",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/platform-help/\nVITE_SO360_PLATFORM_HELP_API=https://api.neonbee.app/platform-help\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/platform-help/assets/remoteEntry.js,https://cdn.neonbee.app/platform-help/index.html"
+        }
+      },
+      "so360-projects-be": {
+        "kind": "backend",
+        "service_name": "projects-be",
+        "service_dir": "/github/neonbee/so360-projects-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6010,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nNEURA_BE_URL=http://127.0.0.1:6018\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nCHAT_BE_URL=http://127.0.0.1:6036\nCRM_BE_URL=http://127.0.0.1:6003\nMAINTENANCE_BE_URL=http://127.0.0.1:6058\nFLOW_BE_URL=http://127.0.0.1:6021\nINVENTORY_BE_URL=http://127.0.0.1:6006\nMANUFACTURING_BE_URL=http://127.0.0.1:6034\nPEOPLE_BE_URL=http://127.0.0.1:6015\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nTIMESHEET_BE_URL=http://127.0.0.1:6012\nPROJECTS_ROW_SCOPE_ENABLED=true"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CHAT_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "MAINTENANCE_INTERNAL_KEY", "MANUFACTURING_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PEOPLE_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7010,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8010,
+          "pm2_name": "projects-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NEURA_BE_URL=http://127.0.0.1:8018\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nCHAT_BE_URL=http://127.0.0.1:8036\nCRM_BE_URL=http://127.0.0.1:8003\nMAINTENANCE_BE_URL=http://127.0.0.1:8058\nFLOW_BE_URL=http://127.0.0.1:8021\nINVENTORY_BE_URL=http://127.0.0.1:8006\nMANUFACTURING_BE_URL=http://127.0.0.1:8034\nPEOPLE_BE_URL=http://127.0.0.1:8015\nSHELL_APP_URL=https://dashboard.neonbee.app\nTIMESHEET_BE_URL=http://127.0.0.1:8012\nFEATURE_ENTITLEMENT_MODE=ENFORCED\nPROJECTS_ROW_SCOPE_ENABLED=true",
+          "publish_swagger": true
+        }
+      },
+      "so360-projects-fe": {
+        "kind": "vite-mfe",
+        "service_name": "projects-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/projects",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/projects/\nVITE_SO360_PROJECTS_API=https://dev-api.skyoffice360.com/projects"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.projects.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.projects.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/projects",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/projects/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_PROJECTS_API=https://api.neonbee.app/projects\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/projects/assets/remoteEntry.js,https://cdn.neonbee.app/projects/index.html"
+        }
+      },
+      "so360-sign-be": {
+        "kind": "backend",
+        "service_name": "sign-be",
+        "service_dir": "/github/neonbee/so360-sign-be",
+        "health_path": "/v1/health",
+        "develop": {
+          "port": 6038,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nCORE_API_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nINBOX_BE_URL=http://127.0.0.1:6017\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "EMAIL_INTERNAL_KEY", "INBOX_SERVICE_KEY", "MOBILITY_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7038,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8038,
+          "pm2_name": "sign-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nCORE_API_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nINBOX_BE_URL=http://127.0.0.1:8017\nSHELL_APP_URL=https://dashboard.neonbee.app\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-sign-fe": {
+        "kind": "vite-mfe",
+        "service_name": "sign-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/sign",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/sign/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_SIGN_API=https://dev-api.skyoffice360.com/sign"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.sign.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.sign.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_SIGN_API=https://staging.api.skyoffice360.com/sign\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/sign",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/sign/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_SIGN_API=https://api.neonbee.app/sign\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/sign/assets/remoteEntry.js,https://cdn.neonbee.app/sign/index.html"
+        }
+      },
+      "so360-sign-public-fe": {
+        "kind": "vite-mfe",
+        "service_name": "sign-public-fe",
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/s",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/s/\nVITE_SO360_SIGN_API=https://dev-api.skyoffice360.com/sign"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.sign.skyoffice360.com/html/s",
+          "vite_env": "VITE_BASE_URL=https://staging.sign.skyoffice360.com/s/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_SIGN_API=https://staging.api.skyoffice360.com/sign\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/sign.neonbee.app/html/s",
+          "vite_env": "VITE_BASE_URL=https://sign.neonbee.app/s/\nVITE_SO360_SIGN_API=https://api.neonbee.app/sign\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://sign.neonbee.app/s/index.html"
+        }
+      },
+      "so360-signal-be": {
+        "kind": "backend",
+        "service_name": "signal-be",
+        "service_dir": "/github/neonbee/so360-signal-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6049,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "SIGNAL_EVENT_CONSUMER_DISABLED=true\n# v2 shadow projection (R4). Workers are opt-in off prod; v1 stays off above,\n# so only v2-only workers start (prod main has no v2 code to compete with).\nSIGNAL_V2_MODE=shadow\nSIGNAL_WORKERS_ENABLED=true\nCORE_BE_URL=http://127.0.0.1:6000\nCORE_API_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nSIGNAL_PUBLIC_URL=http://127.0.0.1:6049\nNEURA_BE_URL=http://127.0.0.1:6018\nCRM_API_URL=http://127.0.0.1:6003\nPROJECTS_API_URL=http://127.0.0.1:6010\nSUPPORT_API_URL=http://127.0.0.1:6033\nPEOPLE_CONNECT_API_URL=http://127.0.0.1:6015\nCHAT_API_URL=http://127.0.0.1:6036\nCHAT_BE_URL=http://127.0.0.1:6036\nFLOW_API_URL=http://127.0.0.1:6021"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CORE_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PARTNER_RESOLVE_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7049,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:7000\nCORE_API_URL=http://127.0.0.1:7000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:7026\nSIGNAL_PUBLIC_URL=http://127.0.0.1:7049\nNEURA_BE_URL=http://127.0.0.1:7018\nCRM_API_URL=http://127.0.0.1:7003\nPROJECTS_API_URL=http://127.0.0.1:7010\nSUPPORT_API_URL=http://127.0.0.1:7033\nPEOPLE_CONNECT_API_URL=http://127.0.0.1:7015\nCHAT_API_URL=http://127.0.0.1:7036\nCHAT_BE_URL=http://127.0.0.1:7036\nFLOW_API_URL=http://127.0.0.1:7021"
+        },
+        "main": {
+          "port": 8049,
+          "pm2_name": "signal-prod",
+          "pm2_instances": 1,
+          "pm2_max_memory": "500M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:8000\nCORE_API_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nSIGNAL_PUBLIC_URL=http://127.0.0.1:8049\nNEURA_BE_URL=http://127.0.0.1:8018\nCRM_API_URL=http://127.0.0.1:8003\nPROJECTS_API_URL=http://127.0.0.1:8010\nSUPPORT_API_URL=http://127.0.0.1:8033\nPEOPLE_CONNECT_API_URL=http://127.0.0.1:8015\nCHAT_API_URL=http://127.0.0.1:8036\nCHAT_BE_URL=http://127.0.0.1:8036\nFLOW_API_URL=http://127.0.0.1:8021"
+        }
+      },
+      "so360-signal-fe": {
+        "kind": "vite-mfe",
+        "service_name": "signal-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/signal",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/signal/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_SIGNAL_API=https://dev-api.skyoffice360.com/signal"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.signal.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.signal.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_SIGNAL_API=https://staging.api.skyoffice360.com/signal\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/signal",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/signal/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_SIGNAL_API=https://api.neonbee.app/signal\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/signal/assets/remoteEntry.js,https://cdn.neonbee.app/signal/index.html"
+        }
+      },
+      "so360-sso-fe": {
+        "kind": "vite-mfe",
+        "service_name": "sso-fe",
+        "develop": {
+          "nginx_root": "/var/www/dev.login.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://dev-sso.skyoffice360.com/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_REDIRECT_URL=https://dev-dashboard.skyoffice360.com/auth/callback\nVITE_ENABLE_SIGNUP=true\nVITE_ENABLE_GOOGLE_SSO=true"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.login.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.login.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_ENABLE_SIGNUP=true\nVITE_ENABLE_GOOGLE_SSO=true\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/sso.neonbee.app/html",
+          "vite_env": "VITE_BASE_URL=https://sso.neonbee.app/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_ENVIRONMENT=cloud\nVITE_ENABLE_SIGNUP=true\nVITE_ENABLE_GOOGLE_SSO=true",
+          "cf_purge_urls": "https://sso.neonbee.app/assets/index.js,https://sso.neonbee.app/index.html"
+        }
+      },
+      "so360-subscription-be": {
+        "kind": "backend",
+        "service_name": "subscription-be",
+        "service_dir": "/github/neonbee/so360-subscription-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6026,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nNEURA_BE_URL=http://127.0.0.1:6018\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com\nNB_SHARED_CACHE_PG=true\nNB_SCHEDULER_DB_LOCK=true"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "COMPENSATION_ENCRYPTION_KEY", "CORE_INTERNAL_KEY", "EMAIL_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7026,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8026,
+          "pm2_name": "subscription-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nNB_SHARED_CACHE_PG=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nNEURA_BE_URL=http://127.0.0.1:8018\nSHELL_APP_URL=https://dashboard.neonbee.app"
+        }
+      },
+      "so360-support-be": {
+        "kind": "backend",
+        "service_name": "support-be",
+        "service_dir": "/github/neonbee/so360-support-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6033,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nINBOX_BE_URL=http://127.0.0.1:6017\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nFLOW_BE_URL=http://127.0.0.1:6021\nINSIGHT_BE_URL=http://127.0.0.1:6023\nMAINTENANCE_BE_URL=http://127.0.0.1:6058\nPEOPLE_BE_URL=http://127.0.0.1:6015\nCRM_BE_URL=http://127.0.0.1:6003\nINVENTORY_BE_URL=http://127.0.0.1:6006\nNEURA_BE_URL=http://127.0.0.1:6018\nFORMS_BE_URL=http://127.0.0.1:6027\nPROJECTS_BE_URL=http://127.0.0.1:6010\nSTOREFRONT_BE_URL=http://127.0.0.1:6020\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "CORE_INTERNAL_KEY", "CRM_SYNC_INTERNAL_KEY", "DOCS_INTERNAL_SERVICE_KEY", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "MAINTENANCE_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PARTNER_RESOLVE_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "SUPPORT_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7033,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M"
+        },
+        "main": {
+          "port": 8033,
+          "pm2_name": "support-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nINBOX_BE_URL=http://127.0.0.1:8017\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nFLOW_BE_URL=http://127.0.0.1:8021\nINSIGHT_BE_URL=http://127.0.0.1:8023\nMAINTENANCE_BE_URL=http://127.0.0.1:8058\nPEOPLE_BE_URL=http://127.0.0.1:8015\nCRM_BE_URL=http://127.0.0.1:8003\nINVENTORY_BE_URL=http://127.0.0.1:8006\nNEURA_BE_URL=http://127.0.0.1:8018\nFORMS_BE_URL=http://127.0.0.1:8027\nPROJECTS_BE_URL=http://127.0.0.1:8010\nSTOREFRONT_BE_URL=http://127.0.0.1:8020\nSHELL_APP_URL=https://dashboard.neonbee.app\nFEATURE_ENTITLEMENT_MODE=ENFORCED",
+          "publish_swagger": true
+        }
+      },
+      "so360-support-fe": {
+        "kind": "vite-mfe",
+        "service_name": "support-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/support",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/support/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_SUPPORT_API=https://dev-api.skyoffice360.com/support"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.support.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.support.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_SUPPORT_API=https://staging.api.skyoffice360.com/support\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/support",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/support/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_SUPPORT_API=https://api.neonbee.app/support\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/support/assets/remoteEntry.js,https://cdn.neonbee.app/support/index.html"
+        }
+      },
+      "so360-timesheet-be": {
+        "kind": "backend",
+        "service_name": "timesheet-be",
+        "service_dir": "/github/neonbee/so360-timesheet-be",
+        "health_path": "/health",
+        "develop": {
+          "port": 6012,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nPROJECTS_BE_URL=http://127.0.0.1:6010\nNEURA_BE_URL=http://127.0.0.1:6018\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nFLOW_BE_URL=http://127.0.0.1:6021\nINSIGHT_BE_URL=http://127.0.0.1:6023\nPEOPLE_BE_URL=http://127.0.0.1:6015\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com"
+        },
+        "extra_env_secrets": ["BUNNY_ACCESS_KEY", "BUNNY_PREFIX", "BUNNY_PULL_ZONE_URL", "BUNNY_STORAGE_HOSTNAME", "BUNNY_STORAGE_ZONE", "CF_R2_ACCESS_KEY_ID", "CF_R2_ACCOUNT_ID", "CF_R2_BUCKET", "CF_R2_PREFIX", "CF_R2_PUBLIC_URL", "CF_R2_SECRET_ACCESS_KEY", "CF_SAAS_API_TOKEN", "CF_SAAS_FALLBACK_HOSTNAME", "CF_SAAS_ZONE_ID", "EMAIL_INTERNAL_KEY", "FLOW_INTERNAL_KEY", "MOBILITY_INTERNAL_KEY", "NEURA_INTERNAL_KEY", "NOTIFICATION_INTERNAL_KEY", "PEOPLE_INTERNAL_KEY", "PROJECTS_INTERNAL_KEY", "STOREFRONT_INTERNAL_OPS_KEY", "SUBSCRIPTION_INTERNAL_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"],
+        "qa": {
+          "port": 7012,
+          "pm2_instances": 1,
+          "pm2_max_memory": "400M",
+          "extra_env": "CORE_BE_URL=http://127.0.0.1:7000\nPROJECTS_BE_URL=http://127.0.0.1:7010"
+        },
+        "main": {
+          "port": 8012,
+          "pm2_name": "timesheet-prod",
+          "pm2_instances": 2,
+          "pm2_max_memory": "500M",
+          "extra_env": "NEURA_BE_URL=http://127.0.0.1:8018\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nPROJECTS_BE_URL=http://127.0.0.1:8010\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nFLOW_BE_URL=http://127.0.0.1:8021\nINSIGHT_BE_URL=http://127.0.0.1:8023\nPEOPLE_BE_URL=http://127.0.0.1:8015\nSHELL_APP_URL=https://dashboard.neonbee.app\nFEATURE_ENTITLEMENT_MODE=ENFORCED"
+        }
+      },
+      "so360-timesheet-fe": {
+        "kind": "vite-mfe",
+        "service_name": "timesheet-fe",
+        "needs_shell_packages": true,
+        "develop": {
+          "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/timesheet",
+          "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/timesheet/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_TIMESHEET_API=https://dev-api.skyoffice360.com/timesheet"
+        },
+        "qa": {
+          "nginx_root": "/var/www/staging.timesheet.skyoffice360.com/html",
+          "vite_env": "VITE_BASE_URL=https://staging.timesheet.skyoffice360.com/\nVITE_SO360_CORE_API=https://staging.api.skyoffice360.com/core\nVITE_SO360_TIMESHEET_API=https://staging.api.skyoffice360.com/timesheet\nVITE_ENVIRONMENT=cloud"
+        },
+        "main": {
+          "nginx_root": "/var/www/cdn.neonbee.app/html/timesheet",
+          "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/timesheet/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_TIMESHEET_API=https://api.neonbee.app/timesheet\nVITE_ENVIRONMENT=cloud",
+          "cf_purge_urls": "https://cdn.neonbee.app/timesheet/assets/remoteEntry.js,https://cdn.neonbee.app/timesheet/index.html"
+        }
+      }
     }
   },
   "gate": {

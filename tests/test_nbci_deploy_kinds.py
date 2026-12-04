@@ -11,6 +11,10 @@ import nbci_deploy as D  # noqa: E402
 import nbci_deploy_kinds as K  # noqa: E402
 
 POLICY = json.load(open(os.path.join(ROOT, 'ci', 'policy.json')))
+# The 8 services are not in ci/policy.json yet (main #242: services == central_pilot + central_planned, these repos
+# listed as unsupported). Their old-caller values live in a fixture until the owner pilots them.
+SVC_FIXTURE = os.path.join(ROOT, 'tests', 'fixtures', 'deploy_nextjs_target_vm_services.json')
+POLICY['deploy']['services'].update(json.load(open(SVC_FIXTURE))['services'])
 NEXT = ['so360-command', 'so360-mobility-pwa', 'so360-partner-portal-fe', 'so360-storefront-web-fe', 'so360-tools-fe', 'neonbee-website']
 OTHER_VM_BE = ['so360-command-be', 'so360-storefront-api']
 NEW = NEXT + OTHER_VM_BE
