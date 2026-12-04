@@ -32,11 +32,11 @@
   "env": "8f908eb682b6db5796d28e3b1ecc0d0fc9cd28c1d0bb0b288a0f5de5eba4bf9d"
  },
  "so360-mobility-be@develop": {
-  "cfg": "d9974929bc26b1b21fbfe2dd6c0cc4eb317067f5c7192a973ccfe2423f17a476",
+  "cfg": "003a2fbcd7825f7f1496b12195e5abe26143897c4cdeee9f0e4c0f37c5f9da35",
   "env": "2e40ef691f959c494af0906e1091ed64c69b9ba6096eff688f49fb911c606858"
  },
  "so360-mobility-be@main": {
-  "cfg": "e9301bdd76ed99aca99ec8fcf121819ae409ec5fe33d5546bb67605d1ec30352",
+  "cfg": "636536ce126d4f2053f0e91c689a86ae44200f2d3e4c69c097323c71503a66eb",
   "env": "c191cb3c9ffd0aa88ac09ad3d0fb0160d69848fb6180bee5c0a0660ee8fad942"
  },
  "so360-platform-help-be@develop": {

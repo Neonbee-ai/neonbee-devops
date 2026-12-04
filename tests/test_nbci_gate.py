@@ -466,7 +466,9 @@ class SecretsNeverMeetRepoCode(unittest.TestCase):
 
     def test_given_both_workflows_then_the_labels_are_pinned_gcp_nb_ci_and_no_route_action(self):
         want = {'route': ['self-hosted', 'nb-ctl'], 'deploy': ['self-hosted', 'nb-deploy']}
-        per_wf = {('gate', 'verdict'): ['self-hosted', 'nb-ctl']}
+        per_wf = {('gate', 'verdict'): ['self-hosted', 'nb-ctl'],
+                  ('deploy', 'fetch'): ['self-hosted', 'nb-auto', 'nb-size-s'],       # small class: no repo code (Pulse b4a3b772)
+                  ('deploy', 'security'): ['self-hosted', 'nb-auto', 'nb-size-s']}
         for wf in self.WF:
             for j, d in self.WF[wf]['jobs'].items():
                 default = ['self-hosted', 'nb-untrusted'] if (wf, j) in UNTRUSTED_JOBS else ['self-hosted', 'nb-auto']

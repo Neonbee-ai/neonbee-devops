@@ -105,11 +105,11 @@ class PilotsUnchanged(unittest.TestCase):
 
 
 class LiveIntent(unittest.TestCase):
-    def test_given_the_ten_pilots_when_resolved_then_only_the_nine_live_repos_on_develop_are_live(self):
-        # given the ten pilots; when resolved on each central branch; then only these 9 on develop are live (mobility-be and main stay dry-run)
+    def test_given_the_ten_pilots_when_resolved_then_only_the_ten_live_repos_on_develop_are_live(self):
+        # given the ten pilots; when resolved on each central branch; then only these 10 on develop are live (main stays dry-run)
         live = {(r, 'develop') for r in ('so360-help-fe', 'so360-maintenance-be', 'so360-sign-be', 'so360-insight-be',
                                          'so360-platform-help-be', 'so360-platform-help-fe', 'so360-insight-fe',
-                                         'so360-signal-fe', 'so360-timesheet-fe')}
+                                         'so360-signal-fe', 'so360-timesheet-fe', 'so360-mobility-be')}
         got = {(r, b) for r in POLICY['deploy']['central_pilot'] for b in POLICY['deploy']['central_branches']
                if D.resolve(r, b, POLICY)['mode'] != 'dry-run'}
         self.assertEqual(got, live)
