@@ -84,7 +84,7 @@ class MappingApplied(unittest.TestCase):
                 self.assertNotIn('env_secret_map', svc.get('develop', {}), repo)
 
 
-D_MAIN_ADDED = ('ha_host_secret', 'release_bucket_var')
+D_MAIN_ADDED = ('ha_host_secret', 'release_bucket_var', 'ha_probe')
 
 
 class PilotsUnchanged(unittest.TestCase):
@@ -94,7 +94,7 @@ class PilotsUnchanged(unittest.TestCase):
         h = lambda x: hashlib.sha256(x.encode()).hexdigest()
         got = {}
         for r in POLICY['deploy']['central_pilot']:
-            for b in ('develop', 'main'):     # qa joined central_branches later (dry-run); its plan is covered by tests/test_central_qa_prod.py
+            for b in ('develop', 'main'):     # qa: manual dry-run only; its plan is covered by tests/test_central_qa_prod.py
                 cfg = D.resolve(r, b, POLICY)
                 env = h(D.render_env(cfg, fake, SHA)[0]) if cfg['kind'] == 'backend' else None
                 for k in D_MAIN_ADDED if b == 'main' else ():

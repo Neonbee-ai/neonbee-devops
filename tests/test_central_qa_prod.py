@@ -14,6 +14,8 @@ WF = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
 SHA = 'b' * 40
 FE, BE = 'so360-help-fe', 'so360-maintenance-be'
 PILOTS = POLICY['deploy']['central_pilot']
+QA_POLICY = copy.deepcopy(POLICY)
+QA_POLICY['deploy']['central_branches'] = ['develop', 'qa', 'main']    # a manual workflow_dispatch qa run resolves like this
 
 
 def push(repo, branch, sha=SHA):
@@ -46,17 +48,25 @@ def cli(*argv, cfg=None):
 
 
 class ShippedPolicyIsDryRunOnQaAndMain(unittest.TestCase):
-    def test_given_the_shipped_policy_when_each_pilot_pushes_qa_or_main_then_plan_and_resolve_are_dry_run(self):
+    def test_given_the_shipped_policy_when_each_pilot_pushes_main_then_plan_and_resolve_are_dry_run(self):
         # given the shipped policy (develop live for 9 pilots)
-        self.assertEqual(sorted(POLICY['deploy']['central_branches']), ['develop', 'main', 'qa'])
         for r in PILOTS:
-            for b in ('qa', 'main'):
-                # when the pilot pushes the branch
-                pl = D.plan(push(r, b), POLICY)
-                # then it is dispatched, and every view of the mode is dry-run
-                self.assertEqual(pl['mode'], 'dry-run', (r, b))
-                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
-                self.assertEqual(D.resolve(r, b, POLICY)['mode'], 'dry-run', (r, b))
+            # when the pilot pushes main; then it is dispatched and every view of the mode is dry-run
+            self.assertEqual(D.plan(push(r, 'main'), POLICY)['mode'], 'dry-run', r)
+            self.assertEqual(D.effective_mode(POLICY, r, 'main'), 'dry-run', r)
+            self.assertEqual(D.resolve(r, 'main', POLICY)['mode'], 'dry-run', r)
+
+    def test_given_the_shipped_policy_when_a_pilot_pushes_qa_then_nothing_is_dispatched(self):
+        # given qa is not in central_branches (CI capacity); when a pilot pushes qa; then no dispatch
+        self.assertEqual(POLICY['deploy']['central_branches'], ['develop', 'main'])
+        for r in PILOTS:
+            self.assertIsNone(D.plan(push(r, 'qa'), POLICY), r)
+
+    def test_given_a_manual_qa_run_when_each_pilot_is_resolved_then_it_is_valid_and_dry_run(self):
+        for r in PILOTS:
+            self.assertEqual(D.validate_inputs(r, 'qa', SHA), [], r)
+            self.assertEqual(D.effective_mode(POLICY, r, 'qa'), 'dry-run', r)
+            self.assertEqual(D.resolve(r, 'qa', QA_POLICY)['mode'], 'dry-run', r)
 
     def test_given_the_shipped_policy_then_no_service_carries_a_live_allow(self):
         # given every service block; then live_allow is absent (default off) on every branch
@@ -140,7 +150,7 @@ class ProdNeedsExplicitPerRepoPerBranchAllow(unittest.TestCase):
 
 class QaTarget(unittest.TestCase):
     def test_given_a_backend_pilot_on_qa_when_resolved_then_it_targets_the_staging_dir_and_port_on_the_dev_vm(self):
-        c = D.resolve(BE, 'qa', POLICY)
+        c = D.resolve(BE, 'qa', QA_POLICY)
         self.assertEqual((c['server_ip_secret'], c['ssh_key_secret'], c['env_target']), ('SERVER_IP', '', 'staging'))
         self.assertEqual((c['target_dir'], c['port'], c['pm2_name']),
                          ('/github/neonbee-staging/so360-maintenance-be', 7058, 'maintenance-be-staging'))
@@ -148,17 +158,17 @@ class QaTarget(unittest.TestCase):
         self.assertNotIn('ha_host_secret', c)
 
     def test_given_a_frontend_pilot_on_qa_when_resolved_then_it_targets_the_staging_web_root_without_cf_purge(self):
-        c = D.resolve(FE, 'qa', POLICY)
+        c = D.resolve(FE, 'qa', QA_POLICY)
         self.assertEqual(c['target_dir'], '/var/www/staging-cdn.skyoffice360.com/html/contact-support')
         self.assertEqual((c['server_ip_secret'], c['cf_purge_urls']), ('SERVER_IP', ''))
         self.assertTrue(c['prev_dir'].startswith('/var/lib/nbci-deploy/'))
 
     def test_given_every_pilot_on_qa_then_it_never_reaches_a_prod_vm(self):
         for r in PILOTS:
-            self.assertEqual(D.resolve(r, 'qa', POLICY)['server_ip_secret'], 'SERVER_IP', r)
+            self.assertEqual(D.resolve(r, 'qa', QA_POLICY)['server_ip_secret'], 'SERVER_IP', r)
 
     def test_given_a_backend_on_qa_then_the_env_uses_staging_secret_names(self):
-        c = D.resolve(BE, 'qa', POLICY)
+        c = D.resolve(BE, 'qa', QA_POLICY)
         sec = {'SUPABASE_URL_STAGING': 'u-stg', 'SUPABASE_URL': 'u-prod', 'JWT_SECRET_STAGING': 'j-stg', 'JWT_SECRET': 'j-prod'}
         env = dict(line.split('=', 1) for line in D.render_env(c, sec, SHA)[0].splitlines() if '=' in line)
         self.assertEqual((env['SUPABASE_URL'], env['JWT_SECRET'], env['NODE_ENV']), ('u-stg', 'j-stg', 'staging'))
@@ -183,7 +193,7 @@ class MainHaStandbyAndRelease(unittest.TestCase):
 
     def test_given_develop_or_qa_when_resolved_then_no_ha_or_release_keys(self):
         for b in ('develop', 'qa'):
-            c = D.resolve(BE, b, POLICY)
+            c = D.resolve(BE, b, QA_POLICY)
             self.assertNotIn('ha_host_secret', c, b)
             self.assertNotIn('release_bucket_var', c, b)
 
@@ -196,10 +206,60 @@ class MainHaStandbyAndRelease(unittest.TestCase):
 
     def test_given_qa_or_a_bad_sha_when_the_release_key_is_built_then_it_is_refused(self):
         with self.assertRaises(SystemExit):
-            D.release_key(D.resolve(BE, 'qa', POLICY), SHA)
+            D.release_key(D.resolve(BE, 'qa', QA_POLICY), SHA)
         for bad in ('', 'abc', SHA + ';id'):
             with self.assertRaises(SystemExit):
                 D.release_key(D.resolve(BE, 'main', POLICY), bad)
+
+
+class HaProbeFlag(unittest.TestCase):
+    def pol(self, flag):
+        p = copy.deepcopy(POLICY)
+        p['deploy']['ha_probe'] = flag
+        return p
+
+    def test_given_the_shipped_policy_then_ha_probe_is_off(self):
+        self.assertIs(POLICY['deploy']['ha_probe'], False)
+        for r in PILOTS:
+            c = D.resolve(r, 'main', POLICY)
+            self.assertIs(c['ha_probe'], False, r)
+            self.assertEqual(D.ha_probe_script(c), '', r)
+
+    def test_given_ha_probe_false_when_the_main_plan_runs_then_no_ssh_or_rsync_command_is_emitted(self):
+        c = D.resolve(BE, 'main', self.pol(False))
+        rc, out, _ = cli('ha-probe-script', cfg=c)
+        self.assertEqual((rc, out), (0, ''))
+
+    def test_given_ha_probe_true_when_the_main_plan_runs_then_ssh_probe_and_rsync_dry_run_are_emitted(self):
+        c = D.resolve(BE, 'main', self.pol(True))
+        self.assertIs(c['ha_probe'], True)
+        sh = D.ha_probe_script(c)
+        self.assertIn('ssh -o BatchMode=yes "root@$NBS_HA_VM_IP" true', sh)
+        self.assertIn('rsync -az --delete --dry-run', sh)
+        self.assertIn('root@$NBS_HA_VM_IP:/github/neonbee/so360-maintenance-be/', sh)
+        self.assertIn('--exclude=.env*', sh)
+        for word in ('pm2 ', 'nginx -s', 'aws '):
+            self.assertNotIn(word, sh, word)
+        self.assertEqual(cli('ha-probe-script', cfg=c)[1], sh)
+
+    def test_given_ha_probe_true_but_the_service_has_no_ha_target_then_nothing_is_emitted(self):
+        p = self.pol(True)
+        p['deploy']['services'][BE]['ha_standby'] = False
+        c = D.resolve(BE, 'main', p)
+        self.assertIs(c['ha_probe'], False)
+        self.assertEqual(D.ha_probe_script(c), '')
+
+    def test_given_ha_probe_true_on_develop_or_qa_then_nothing_is_emitted(self):
+        p = self.pol(True)
+        p['deploy']['central_branches'] = ['develop', 'qa', 'main']
+        for b in ('develop', 'qa'):
+            self.assertEqual(D.ha_probe_script(D.resolve(BE, b, p)), '', b)
+
+    def test_given_ha_probe_in_policy_then_the_schema_accepts_only_a_boolean(self):
+        from test_policy_invariants import _validate
+        schema = json.load(open(os.path.join(ROOT, 'ci', 'policy.schema.json')))
+        self.assertEqual(_validate(self.pol(True), schema), [])
+        self.assertNotEqual(_validate(self.pol('yes'), schema), [])
 
 
 class LiveGuard(unittest.TestCase):
@@ -219,7 +279,7 @@ class LiveGuard(unittest.TestCase):
         self.assertEqual(cli('live-guard', cfg={'mode': 'dry-run', 'branch': 'main'})[0], 0)
         rc, out, _ = cli('release-key', SHA, cfg=D.resolve(BE, 'main', POLICY))
         self.assertEqual((rc, out.strip()), (0, 'maintenance-be/%s.tar.gz' % SHA))
-        self.assertNotEqual(cli('release-key', SHA, cfg=D.resolve(BE, 'qa', POLICY))[0], 0)
+        self.assertNotEqual(cli('release-key', SHA, cfg=D.resolve(BE, 'qa', QA_POLICY))[0], 0)
 
 
 class Workflow(unittest.TestCase):
@@ -233,14 +293,30 @@ class Workflow(unittest.TestCase):
         first_vm = next(i for i, s in enumerate(self.steps()) if 'ssh' in (s.get('run') or '') or 'rsync' in (s.get('run') or ''))
         self.assertLess(g, first_vm)
 
-    def test_given_the_ha_and_release_step_then_it_runs_on_main_only_and_never_uploads(self):
-        st = next(s for s in self.steps() if s.get('name', '').startswith('Prod HA standby'))
+    def ha_step(self):
+        return next(s for s in self.steps() if s.get('name', '').startswith('Prod HA standby'))
+
+    def test_given_the_ha_and_release_step_then_it_runs_on_main_only_and_never_contacts_a_vm_itself(self):
+        st = self.ha_step()
         self.assertIn("env.IN_BRANCH == 'main'", st['if'])
-        self.assertEqual(st['env']['NBS_HA_VM_IP'], '${{ secrets.HA_VM_IP }}')
         self.assertIn('live-guard', st['run'])
-        self.assertIn('--dry-run', st['run'])
-        for word in ('aws ', 's3 cp', 'pm2 ', 'nginx -s'):
+        self.assertNotIn('ha-probe-script', st['run'])
+        self.assertNotIn('NBS_HA_VM_IP', str(st.get('env')))     # plan step never holds the HA VM address
+        # the plan step emits no network command
+        for word in ('ssh ', 'ssh-keyscan', 'rsync ', 'aws ', 's3 cp', 'pm2 ', 'nginx -s', 'curl '):
             self.assertNotIn(word, st['run'], word)
+
+    def test_given_the_probe_step_then_it_and_the_ha_vm_secret_run_only_when_ha_probe_is_true_on_main(self):
+        st = next(s for s in self.steps() if s.get('name', '').startswith('Prod HA standby probe'))
+        self.assertIn('fromJSON(needs.route.outputs.cfg).ha_probe == true', st['if'])
+        self.assertIn("env.IN_BRANCH == 'main'", st['if'])
+        self.assertEqual(st['env'], {'NBS_HA_VM_IP': '${{ secrets.HA_VM_IP }}'})
+        self.assertIn('live-guard', st['run'])
+        # its only network commands come from ha_probe_script (empty when the flag is off)
+        for word in ('ssh ', 'ssh-keyscan', 'rsync '):
+            self.assertNotIn(word, st['run'], word)
+        others = [s for s in self.steps() if 'HA_VM_IP' in str(s.get('env'))]
+        self.assertEqual([s['name'] for s in others], [st['name']])
 
     def test_given_the_workflow_then_nothing_uploads_to_s3(self):
         self.assertNotIn('aws s3', WF)

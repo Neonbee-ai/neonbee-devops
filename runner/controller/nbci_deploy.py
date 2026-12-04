@@ -338,7 +338,24 @@ def resolve(repo, branch, policy):
         # prod HA standby (second target, same artifact) + S3 release copy: planned only (dry-run), see NEVER_LIVE
         cfg['ha_host_secret'] = HA_HOST_SECRET if (cfg['server_ip_secret'] in HA_FOR_HOSTS and cfg.get('ha_standby') is not False) else ''
         cfg['release_bucket_var'] = RELEASE_BUCKET_VAR
+        # contacting the HA VM (ssh probe + rsync --dry-run) is opt-in: it may be the VM serving prod (owner OK needed)
+        cfg['ha_probe'] = bool(cfg['ha_host_secret']) and d.get('ha_probe') is True
     return cfg
+
+
+def ha_probe_script(cfg):
+    """Shell for the HA standby probe (ssh + rsync --dry-run, host from env NBS_HA_VM_IP), or '' when deploy.ha_probe is
+    off (the default): then the main step only prints the plan and contacts no VM."""
+    if cfg.get('branch') != 'main' or not cfg.get('ha_probe') or not cfg.get('ha_host_secret'):
+        return ''
+    tgt, ex = cfg['target_dir'], K.rsync_filters(cfg['excludes'])
+    return '\n'.join([
+        'set -u',
+        '[ -n "${NBS_HA_VM_IP:-}" ] || { echo "::warning::secret %s not visible to neonbee-devops - HA probe skipped"; exit 0; }' % cfg['ha_host_secret'],
+        'ssh-keyscan -H "$NBS_HA_VM_IP" >> ~/.ssh/known_hosts 2>/dev/null',
+        'ssh -o BatchMode=yes "root@$NBS_HA_VM_IP" true || { echo "::warning::SSH probe to the HA standby failed"; exit 0; }',
+        "rsync -az --delete --dry-run %s --itemize-changes --stats artifact/ \"root@$NBS_HA_VM_IP:%s/\" > rsync-ha.out || echo \"::warning::HA rsync --dry-run failed\"" % (ex, tgt),
+        "grep -E '^(Number of|Total)' rsync-ha.out || true", ''])
 
 
 def release_key(cfg, sha):
@@ -585,6 +602,8 @@ def main(argv):
         swagger_publish(cfg, secrets_from_env(os.environ), nbci_policy.POLICY, fetch)
     elif cmd == 'release-key':  # release-key SHA  (cfg in env CFG)
         print(release_key(json.loads(os.environ['CFG']), argv[2]))
+    elif cmd == 'ha-probe-script':   # cfg in env CFG -> shell on stdout ('' unless deploy.ha_probe is true)
+        print(ha_probe_script(json.loads(os.environ['CFG'])), end='')
     elif cmd == 'live-guard':   # live-guard  (cfg in env CFG) -> exit 1 with the reason when live steps must not run
         why = live_guard(json.loads(os.environ['CFG']))
         if why:

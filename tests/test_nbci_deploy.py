@@ -1018,19 +1018,19 @@ class SwaggerPublish(unittest.TestCase):
 
 
 class QaStaging(unittest.TestCase):
-    """qa/staging is dispatched as a dry-run (ports, roots, env) and never live."""
+    """qa/staging: modelled, manual dry-run only (not auto-dispatched), never live."""
     def qa_policy(self, **d):
         p = copy.deepcopy(POLICY)
         p['deploy']['central_branches'] = ['develop', 'qa', 'main']
         p['deploy'].update(d)
         return p
 
-    def test_given_the_shipped_policy_then_qa_is_dispatched_as_dry_run_and_never_live(self):
+    def test_given_the_shipped_policy_then_qa_is_not_auto_dispatched_but_valid_for_a_manual_dry_run(self):
         d = POLICY['deploy']
-        self.assertIn('qa', d['central_branches'])
+        self.assertEqual(d['central_branches'], ['develop', 'main'])      # CI capacity: no automatic qa dry-run yet
         self.assertNotIn('qa', d['live_branches'])
-        self.assertEqual(D.plan(push(ref='refs/heads/qa'), POLICY)['mode'], 'dry-run')
-        self.assertEqual(D.validate_inputs(BE, 'qa', SHA), [])
+        self.assertIsNone(D.plan(push(ref='refs/heads/qa'), POLICY))
+        self.assertEqual(D.validate_inputs(BE, 'qa', SHA), [])           # manual workflow_dispatch qa dry-run
 
     def test_given_a_backend_on_qa_then_it_has_the_staging_port_dir_and_pm2_name_of_the_old_staging_deploy(self):
         c = D.resolve(BE, 'qa', self.qa_policy())
