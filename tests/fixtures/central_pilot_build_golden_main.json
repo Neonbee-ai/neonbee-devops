@@ -1,5 +1,5 @@
 {
- "_doc": "Golden: resolve() of the 10 central pilots and the vite build env (`nbci_deploy.py exports`) of the 5 FE pilots, generated from main 41ef3d5 BEFORE the vite-shell / central build env change (Pulse b4a3b772). Never regenerate from new code. The resolved section was refreshed after #241 (e90dda95) for its only change: so360-help-fe and so360-maintenance-be carry old_deploy_disabled=true and are mode live on develop; vite_exports stays the 41ef3d5 baseline. Refreshed again after the batch-2 Dev go-live (ci/central-deploy-dev-live-batch2) for its only change: so360-sign-be, so360-insight-be, so360-platform-help-be, so360-platform-help-fe, so360-insight-fe, so360-signal-fe and so360-timesheet-fe carry old_deploy_disabled=true and are mode live on develop (main stays dry-run).",
+ "_doc": "Golden: resolve() of the 10 central pilots and the vite build env (`nbci_deploy.py exports`) of the 5 FE pilots, generated from main 41ef3d5 BEFORE the vite-shell / central build env change (Pulse b4a3b772). Never regenerate from new code. The resolved section was refreshed after #241 (e90dda95) for its only change: so360-help-fe and so360-maintenance-be carry old_deploy_disabled=true and are mode live on develop; vite_exports stays the 41ef3d5 baseline. Refreshed again after the batch-2 Dev go-live (ci/central-deploy-dev-live-batch2) for its only change: so360-sign-be, so360-insight-be, so360-platform-help-be, so360-platform-help-fe, so360-insight-fe, so360-signal-fe and so360-timesheet-fe carry old_deploy_disabled=true and are mode live on develop (main stays dry-run). Refreshed again after the mobility-be Dev go-live (ci/central-deploy-dev-live-mobility) for its only change: so360-mobility-be carries old_deploy_disabled=true and is mode live on develop (main stays dry-run).",
  "resolved": {
   "so360-help-fe": {
    "develop": {
@@ -374,7 +374,8 @@
     "health_path": "/api",
     "health_sleep_s": 2,
     "kind": "backend",
-    "mode": "dry-run",
+    "mode": "live",
+    "old_deploy_disabled": true,
     "pm2_instances": 1,
     "pm2_max_memory": "400M",
     "pm2_name": "mobility-be-dev",
@@ -431,6 +432,7 @@
     "health_sleep_s": 2,
     "kind": "backend",
     "mode": "dry-run",
+    "old_deploy_disabled": true,
     "pm2_instances": 2,
     "pm2_max_memory": "500M",
     "pm2_name": "mobility-be-prod",
