@@ -13,6 +13,7 @@ Canary: repository_dispatch always runs the workflow from the default branch (ma
 list (`deploy.central_pilot`): only those repos are ever dispatched and a bad central change never touches the other ~80
 repos. Old per-repo workflows keep deploying (rollback path)."""
 import base64, json, os, re, shutil, subprocess, sys, urllib.request
+import nbci_deploy_kinds as K     # nextjs kinds + per-service target VM (kept apart to keep this module's hooks small)
 
 ZERO = '0' * 40
 NEVER_LIVE = ('qa',)     # qa/staging is modelled (ports, roots) but never deploys live from here; also not in live_branches (tested)
@@ -196,6 +197,8 @@ def layout(kind):
                 'must_exist': ['dist', 'package.json', 'package-lock.json', 'node_modules'], 'excludes': BE_EXCLUDES}
     if kind == 'vite-mfe':
         return {'copy': [], 'flat_dist': True, 'prod_deps': False, 'must_exist': ['index.html'], 'excludes': []}
+    if K.is_kind(kind):
+        return K.layout(kind)
     raise ValueError('unknown kind %r' % kind)
 
 
@@ -206,6 +209,8 @@ def devdep_leaks(pkg, installed):
 
 
 def stage(kind, src, out):
+    if K.is_kind(kind):
+        return K.stage(kind, src, out)
     lay = layout(kind)
     if os.path.exists(out):
         shutil.rmtree(out)
@@ -270,7 +275,7 @@ def check_cfg(cfg):
             if not RE_SECRET_NAME.match(str(name)) or name in NEVER_IN_SERVICE_ENV:
                 raise SystemExit('bad secret name in extra_env_secrets: %r' % (name,))
         parse_env_lines(cfg['extra_env'])
-    elif cfg['cf_purge_urls'] != '':
+    elif cfg.get('cf_purge_urls', '') != '':
         if cfg['cf_purge_urls'] != 'all' and not all(re.match(r'^https://[A-Za-z0-9._~:/?#@!$&()*+=%-]+$', u) for u in cfg['cf_purge_urls'].split(',')):
             raise SystemExit('cf_purge_urls must be "all" or comma-separated https URLs with no spaces/quotes')
 
@@ -296,6 +301,8 @@ def resolve(repo, branch, policy):
         cfg.setdefault('extra_env', '')
         cfg.setdefault('extra_env_secrets', [])
         cfg['publish_swagger'] = bool(cfg.get('publish_swagger')) and branch == 'main'     # old: prod caller only
+    elif K.is_kind(cfg['kind']):
+        K.resolve_kind(cfg, branch, remote_dir)
     else:
         cfg['target_dir'] = cfg['nginx_root']
         cfg.setdefault('cf_purge_urls', '')
@@ -304,7 +311,7 @@ def resolve(repo, branch, policy):
     cfg['prev_dir'] = prev_dir(repo, branch, cfg['kind'], cfg['target_dir'])
     cfg['excludes'] = layout(cfg['kind'])['excludes']
     check_cfg(cfg)
-    return cfg
+    return K.resolve_host(cfg, branch)
 
 
 def secret_value(secrets, key, branch):
@@ -438,7 +445,7 @@ def main(argv):
         print(json.dumps(resolve(argv[2], argv[3], nbci_policy.POLICY)))
     elif cmd == 'get':          # get KEY  (reads the resolved config from env CFG)
         v = json.loads(os.environ['CFG']).get(argv[2], '')
-        print(' '.join('--exclude=' + x for x in v) if argv[2] == 'excludes' else v)
+        print(K.rsync_filters(v) if argv[2] == 'excludes' else v)
     elif cmd == 'exports':      # shell `export` lines for the vite env of the resolved config (env CFG)
         import shlex
         for line in str(json.loads(os.environ['CFG']).get('vite_env', '')).splitlines():

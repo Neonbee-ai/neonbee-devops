@@ -967,11 +967,15 @@ class QaStaging(unittest.TestCase):
         self.assertEqual((D.effective_mode(p, BE, 'develop'), D.effective_mode(p, BE, 'qa')), ('live', 'dry-run'))
 
     def test_given_the_workflow_then_qa_deploys_to_the_dev_staging_vm_not_the_prod_vm(self):
+        # #247: the VM comes from the resolved server_ip_secret (one "Target VM" step, each allowed name mapped as
+        # NBS_<NAME>); the default for develop and qa is SERVER_IP (dev/staging VM), only main defaults to PROD_SERVER_IP.
         import re
-        exprs = re.findall(r"SERVER_IP: \$\{\{ (.*?) \}\}", WF)
-        self.assertGreaterEqual(len(exprs), 6)
-        for e in exprs:
-            self.assertEqual(e, "(env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP")
+        self.assertEqual(re.findall(r"(?m)^\s+SERVER_IP: \$\{\{ (.*?) \}\}", WF), [])     # no step reads an IP secret by itself
+        self.assertEqual(mapped_secrets(step('Target VM')), {'SERVER_IP', 'PROD_SERVER_IP', 'INTERNAL_TOOLS_VM', 'STOREFRONT_PROD_IP'})
+        p = self.qa_policy(central_pilot=sorted(POLICY['deploy']['services']))
+        for r in POLICY['deploy']['services']:      # every shipped service, every kind
+            self.assertEqual([D.resolve(r, b, p)['server_ip_secret'] for b in ('develop', 'qa')], ['SERVER_IP', 'SERVER_IP'], r)
+            self.assertNotEqual(D.resolve(r, 'main', p)['server_ip_secret'], 'SERVER_IP', r)
 
     def test_given_every_shipped_service_then_it_has_a_qa_entry(self):
         for r, s in POLICY['deploy']['services'].items():
