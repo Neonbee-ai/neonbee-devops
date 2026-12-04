@@ -460,8 +460,29 @@ def swagger_publish(cfg, secrets, policy, fetch, http=http_json, log=print):
     return 'published'
 
 
+def link_shell(workspace):
+    """Serve so360-shell-fe at both depths module repos use. Flat repos (help-fe) reach
+    ../so360-shell-fe from their root, nested ones (insight-fe, signal-fe, ...) reach
+    ../../so360-shell-fe. The repo sits at <ws>/app and the shell at <ws>/so360-shell-fe,
+    so the nested style needs <ws>/../so360-shell-fe -> <ws>/so360-shell-fe (the old
+    reusable workflow linked _work/so360-shell-fe for the same reason)."""
+    real = os.path.join(os.path.abspath(workspace), 'so360-shell-fe')
+    if not os.path.isdir(real):
+        return None
+    outer = os.path.join(os.path.dirname(os.path.abspath(workspace)), 'so360-shell-fe')
+    if os.path.islink(outer):
+        os.unlink(outer)            # left by an earlier job: never inherit it
+    elif os.path.exists(outer):
+        raise RuntimeError('%s is a real directory; refusing to build against it' % outer)
+    os.symlink(real, outer)
+    return outer
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
+    if cmd == 'link-shell':     # link-shell WORKSPACE
+        print(link_shell(argv[2]) or 'no so360-shell-fe checkout, nothing linked')
+        return 0
     if cmd == 'resolve':
         import nbci_policy
         print(json.dumps(resolve(argv[2], argv[3], nbci_policy.POLICY)))

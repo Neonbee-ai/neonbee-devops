@@ -1,5 +1,5 @@
 {
- "_doc": "Golden: resolve() of the 10 central pilots and the vite build env (`nbci_deploy.py exports`) of the 5 FE pilots, generated from main 41ef3d5 BEFORE the vite-shell / central build env change (Pulse b4a3b772). Never regenerate from new code.",
+ "_doc": "Golden: resolve() of the 10 central pilots and the vite build env (`nbci_deploy.py exports`) of the 5 FE pilots, generated from main 41ef3d5 BEFORE the vite-shell / central build env change (Pulse b4a3b772). Never regenerate from new code. The resolved section was refreshed after #241 (e90dda95) for its only change: so360-help-fe and so360-maintenance-be carry old_deploy_disabled=true and are mode live on develop; vite_exports stays the 41ef3d5 baseline.",
  "resolved": {
   "so360-help-fe": {
    "develop": {
@@ -12,9 +12,10 @@
     "health_checks": 15,
     "health_sleep_s": 2,
     "kind": "vite-mfe",
-    "mode": "dry-run",
+    "mode": "live",
     "needs_shell_packages": true,
     "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/contact-support",
+    "old_deploy_disabled": true,
     "prev_dir": "/var/lib/nbci-deploy/so360-help-fe-develop-prev",
     "repo": "so360-help-fe",
     "server_ip_secret": "SERVER_IP",
@@ -36,6 +37,7 @@
     "mode": "dry-run",
     "needs_shell_packages": true,
     "nginx_root": "/var/www/cdn.neonbee.app/html/contact-support",
+    "old_deploy_disabled": true,
     "prev_dir": "/var/lib/nbci-deploy/so360-help-fe-main-prev",
     "repo": "so360-help-fe",
     "server_ip_secret": "PROD_SERVER_IP",
@@ -251,7 +253,8 @@
     "health_path": "/health",
     "health_sleep_s": 2,
     "kind": "backend",
-    "mode": "dry-run",
+    "mode": "live",
+    "old_deploy_disabled": true,
     "pm2_instances": 1,
     "pm2_max_memory": "400M",
     "pm2_name": "maintenance-be-dev",
@@ -309,6 +312,7 @@
     "health_sleep_s": 2,
     "kind": "backend",
     "mode": "dry-run",
+    "old_deploy_disabled": true,
     "pm2_instances": 2,
     "pm2_max_memory": "500M",
     "pm2_name": "maintenance-prod",
