@@ -19,6 +19,12 @@ BATCH2 = ('so360-sign-be', 'so360-insight-be', 'so360-platform-help-be', 'so360-
           'so360-insight-fe', 'so360-signal-fe', 'so360-timesheet-fe')   # batch 2: passed the full central dry-run on develop
 LIVE = (FE, BE) + BATCH2  # the only 9 repos live on Dev (develop); everything else, and every repo on main/qa, stays dry-run
 MOBILITY = 'so360-mobility-be'   # the one pilot not live yet (its central dry-run re-run had not finished)
+# The remaining deployable repos added to central_planned (dry-run only) -> the kind their old caller maps onto
+REMAINING = {'so360-shell-fe': 'vite-shell', 'so360-storefront-api': 'backend', 'so360-command-be': 'backend',
+             'so360-storefront-web-fe': 'nextjs', 'so360-command': 'nextjs', 'so360-mobility-pwa': 'nextjs',
+             'so360-partner-portal-fe': 'nextjs', 'so360-tools-fe': 'nextjs'}
+# Deployable repos that fit no central kind yet: kept out of the policy until designed
+NEEDS_DESIGN = ('neonbee-website', 'so360-coverage', 'so360-crew-mobile')
 
 
 def pol(**d):
@@ -158,15 +164,16 @@ class Rollout(unittest.TestCase):
             for b in self.BRANCHES:
                 c = D.resolve(r, b, self.ALL)
                 self.assertEqual(c['mode'], 'live' if (r in LIVE and b == 'develop') else 'dry-run', (r, b))
-                self.assertIn(c['kind'], ('backend', 'vite-mfe'), (r, b))
-                self.assertTrue(c['target_dir'].startswith('/'), (r, b))
+                self.assertIn(c['kind'], ('backend', 'vite-mfe', 'vite-shell', 'nextjs', 'nextjs-standalone'), (r, b))
+                if c['kind'] != 'vite-shell':   # the shell ships per target (targets[].nginx_root), not one target_dir
+                    self.assertTrue(c['target_dir'].startswith('/'), (r, b))
 
     def test_given_a_backend_then_it_has_a_dir_health_path_and_an_int_port_per_branch(self):
         for r, s in self.D_['services'].items():
             if s['kind'] != 'backend':
                 continue
-            self.assertTrue(s['service_dir'].startswith('/github/neonbee/'), r)
             for b in self.BRANCHES:
+                self.assertTrue(s.get(b, {}).get('service_dir', s.get('service_dir', '')).startswith(('/github/neonbee/', '/apps/neonbee/')), (r, b))
                 c = D.resolve(r, b, self.ALL)
                 self.assertIsInstance(c['port'], int, (r, b))
                 self.assertTrue(c['health_path'].startswith('/'), (r, b))
@@ -197,10 +204,10 @@ class Rollout(unittest.TestCase):
                 roots.add(c['nginx_root'])
             self.assertEqual(len(roots), 2, r)   # dev and prod must never share a web root
 
-    def test_given_the_rollout_then_unsupported_kinds_stay_out(self):
-        for r in ('so360-shell-fe', 'so360-command', 'so360-command-be', 'so360-storefront-api', 'so360-storefront-web-fe',
-                  'so360-tools-fe', 'so360-mobility-pwa', 'so360-partner-portal-fe', 'neonbee-website'):
+    def test_given_the_rollout_then_repos_that_need_design_stay_out(self):
+        for r in NEEDS_DESIGN:
             self.assertNotIn(r, self.D_['services'], r)
+            self.assertNotIn(r, self.D_['central_pilot'] + self.D_['central_planned'] + self.D_['live_repos'], r)
 
     def test_given_the_rollout_then_a_push_to_any_pilot_plans_a_dry_run_dispatch(self):
         for r in self.D_['central_pilot']:
@@ -215,7 +222,7 @@ class Rollout(unittest.TestCase):
 
     def test_given_the_planned_list_then_it_is_disjoint_from_batch_one_and_covers_the_rest_of_the_services(self):
         d = self.D_
-        self.assertEqual(len(d['central_planned']), 47)
+        self.assertEqual(len(d['central_planned']), 55)
         self.assertFalse(set(d['central_pilot']) & set(d['central_planned']))
         self.assertEqual(sorted(d['central_pilot'] + d['central_planned']), sorted(d['services']))
 
@@ -233,6 +240,8 @@ class Rollout(unittest.TestCase):
 
     def test_given_every_repo_then_its_old_caller_values_are_carried(self):
         for r, s in self.D_['services'].items():
+            if r in REMAINING:   # values carried by tests/test_nbci_deploy_kinds.py + test_nbci_deploy_vite_shell.py (parity per old caller)
+                continue
             if s['kind'] == 'backend':
                 self.assertIn('extra_env_secrets', s, r)
                 for b in ('develop', 'qa', 'main'):
@@ -311,7 +320,76 @@ class Rollout(unittest.TestCase):
             self.assertEqual(D.resolve(r, b, self.ALL)['mode'], 'dry-run', (r, b))
 
     def test_given_an_unsupported_repo_then_no_plan(self):
-        self.assertIsNone(D.plan(push(repo='so360-storefront-api'), POLICY))
+        self.assertIsNone(D.plan(push(repo='neonbee-website'), POLICY))
+
+
+
+class RemainingReposPlanned(unittest.TestCase):
+    """The 8 remaining deployable repos are planned: values resolve, nothing dispatches, nothing goes live."""
+    D_ = POLICY['deploy']
+
+    def as_pilot(self, repo):
+        p = copy.deepcopy(POLICY)
+        p['deploy']['central_pilot'] = [repo]
+        return p
+
+    def test_given_the_shipped_policy_then_each_remaining_repo_is_planned_with_a_service_block(self):
+        # given the shipped policy
+        for r, kind in REMAINING.items():
+            # then the repo is planned, has its own service block of the expected kind, and is neither piloted nor live
+            self.assertIn(r, self.D_['central_planned'], r)
+            self.assertEqual(self.D_['services'][r]['kind'], kind, r)
+            self.assertNotIn(r, self.D_['central_pilot'] + self.D_['live_repos'], r)
+
+    def test_given_a_remaining_repo_when_resolved_as_a_pilot_on_develop_and_main_then_it_resolves_dry_run(self):
+        for r, kind in REMAINING.items():
+            for b in ('develop', 'main'):
+                # when it is resolved as if piloted
+                c = D.resolve(r, b, self.as_pilot(r))
+                # then the config resolves to its kind (prod may use the standalone Next.js build) and stays dry-run
+                self.assertIn(c['kind'], (kind, kind + '-standalone') if b == 'main' else (kind,), (r, b))
+                self.assertEqual(c['mode'], 'dry-run', (r, b))
+
+    def test_given_a_remaining_repo_when_its_develop_config_resolves_then_it_targets_the_dev_vm(self):
+        for r in REMAINING:
+            # when develop is resolved
+            c = D.resolve(r, 'develop', self.as_pilot(r))
+            # then it goes to the standard dev VM with the shared keys only
+            self.assertEqual((c['server_ip_secret'], c['ssh_key_secret']), ('SERVER_IP', ''), r)
+
+    def test_given_the_shipped_policy_when_a_remaining_repo_pushes_then_nothing_is_dispatched(self):
+        for r in REMAINING:
+            for ref in ('refs/heads/develop', 'refs/heads/main', 'refs/heads/qa'):
+                # when it pushes, then no central deploy is planned
+                self.assertIsNone(D.plan(push(repo=r, ref=ref), POLICY), (r, ref))
+
+    def test_given_the_shipped_policy_then_each_remaining_repo_stays_dry_run_on_develop_main_and_qa(self):
+        for r in REMAINING:
+            # given its old deploy is still on
+            self.assertFalse(D.old_deploy_disabled(POLICY, r), r)
+            self.assertNotIn('old_deploy_disabled', self.D_['services'][r], r)
+            for b in ('develop', 'main', 'qa'):
+                # then the effective mode is dry-run on every branch
+                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
+
+    def test_given_mode_live_and_the_repo_in_live_repos_when_old_deploy_is_not_disabled_then_it_stays_dry_run(self):
+        for r in REMAINING:
+            # given someone adds it to live_repos without switching its old deploy off
+            p = self.as_pilot(r)
+            p['deploy']['live_repos'] = p['deploy']['live_repos'] + [r]
+            # then it is still dry-run and flagged as a live conflict
+            self.assertEqual(D.effective_mode(p, r, 'develop'), 'dry-run', r)
+            self.assertIn(r, D.live_conflicts(p), r)
+
+    def test_given_the_remaining_backends_then_their_env_secret_names_are_in_the_deploy_allow_list(self):
+        # given the backend .env allow-list the central workflow maps (NBS_<NAME>)
+        need = D.needed_secrets(POLICY, 'env')
+        for r, kind in REMAINING.items():
+            if kind != 'backend':
+                continue
+            # then every extra_env_secrets name of the remaining backends is allowed
+            self.assertTrue(self.D_['services'][r]['extra_env_secrets'], r)
+            self.assertLessEqual(set(self.D_['services'][r]['extra_env_secrets']), need, r)
 
 
 class Handling(unittest.TestCase):
