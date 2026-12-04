@@ -11,6 +11,9 @@
 # Secrets never meet repo code: only route/fetch hold the app key (they run none), build/unit/security hold nothing, deploy holds the SSH key and runs none.
 # No build/install on the VM, no Docker, no raw source. Backend artifact ships PRODUCTION node_modules (rule 0).
 # Dry-run (default): everything up to `rsync --dry-run`; live needs policy mode=live + repo in live_repos + live branch.
+# Per-repo values the old callers carried: extra_env + extra_env_secrets (names; values from this repo's/org secrets) -> service .env,
+# pm2_instances/pm2_max_memory, cf_purge_urls (prod frontends), publish_swagger (prod backends), qa/staging ports and roots (qa is
+# modelled only: not in central_branches, never live).
 # The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
 # =============================================================================
 name: central-deploy
@@ -295,7 +298,7 @@ jobs:
 
       - name: SSH probe (fail early and say which secret scope to fix)
         env:
-          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
         run: |
           # 2026-12-02: the old per-repo workflows ran with the CALLER repo's secrets (so360-help-fe has its own
           # CONTABO_SSH_KEY / SERVER_IP / PROD_SERVER_IP); this repo only sees the older org-level ones -> publickey denied.
@@ -307,7 +310,7 @@ jobs:
       - name: Node ABI must match the VM (live backend only; native modules ship prebuilt)
         if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
         env:
-          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           r=$(node -p process.versions.modules)
@@ -317,7 +320,7 @@ jobs:
 
       - name: rsync the artifact (--dry-run unless mode is live)
         env:
-          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
@@ -332,31 +335,63 @@ jobs:
           rsync -az --delete $flag $ex --itemize-changes --stats artifact/ "root@$SERVER_IP:$tgt/" > rsync.out
           { echo '### rsync'; echo '```'; grep '^\*deleting' rsync.out | head -50 || true; grep -E '^(Number of|Total)' rsync.out; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Write the service .env (backend; dry-run renders and lists key names only, live ships it to the VM)
+        if: ${{ needs.route.outputs.kind == 'backend' }}
+        env:
+          SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          # the policy lists secret NAMES per service (extra_env_secrets); nbci_deploy.py picks only those. Values never reach a run: line.
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          strict=""; [ "$MODE" = "live" ] && strict="--strict"
+          { echo '### service env'; echo '```'; $nb env-render "$RUNNER_TEMP/env.ci" $strict; echo '```'; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "${PIPESTATUS[0]}" = 0 ] || { rm -f "$RUNNER_TEMP/env.ci"; exit 1; }
+          if [ "$MODE" = "live" ]; then
+            ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+            tgt=$($nb get target_dir)
+            # CI keys win over the VM's existing .env (same merge as the old workflows); keys only the VM has are kept
+            ssh "root@$SERVER_IP" "cat '$tgt/.env' 2>/dev/null || true" > "$RUNNER_TEMP/env.cur"
+            $nb env-merge "$RUNNER_TEMP/env.ci" "$RUNNER_TEMP/env.cur" "$RUNNER_TEMP/env.new" || { rm -f "$RUNNER_TEMP"/env.*; exit 1; }
+            ssh "root@$SERVER_IP" "cd '$tgt' && umask 077 && cat > .env.new && mv .env.new .env" < "$RUNNER_TEMP/env.new" || { rm -f "$RUNNER_TEMP"/env.*; echo "::error::could not write the .env on the VM"; exit 1; }
+          fi
+          rm -f "$RUNNER_TEMP"/env.*
+
       - name: Activate, verify new pid online, health-check, auto-restore on failure (live backend only)
         if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
         env:
-          SERVER_IP: ${{ env.IN_BRANCH == 'develop' && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
         run: |
-          pm2n=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get pm2_name)
-          port=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get port)
-          hp=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get health_path)
-          n=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get health_checks)
-          sl=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get health_sleep_s)
-          tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
-          ex=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get excludes)
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          pm2n=$($nb get pm2_name)
+          port=$($nb get port)
+          hp=$($nb get health_path)
+          n=$($nb get health_checks)
+          sl=$($nb get health_sleep_s)
+          tgt=$($nb get target_dir)
+          ex=$($nb get excludes)
+          inst=$($nb get pm2_instances)
+          mem=$($nb get pm2_max_memory)
           NVM='export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh";'
-          prevd=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get prev_dir)
+          prevd=$($nb get prev_dir)
+          # same as the old non-reload path: (re)start with the service's pm2 instance count and memory cap
+          start="cd '$tgt' && m=\$(find dist -name main.js | head -1) && PORT=$port pm2 start \"\$m\" --name '$pm2n' --cwd '$tgt' --instances $inst --max-memory-restart $mem --update-env"
           restore() {
             echo "::error::$1 - restoring $prevd"
-            ssh "root@$SERVER_IP" "rsync -a --delete $ex '$prevd/' '$tgt/' && $NVM pm2 reload '$pm2n' --update-env" || echo "::error::RESTORE FAILED"
+            ssh "root@$SERVER_IP" "rsync -a --delete $ex '$prevd/' '$tgt/' && $NVM (pm2 reload '$pm2n' --update-env || ($start))" || echo "::error::RESTORE FAILED"
             exit 1
           }
-          prev=$(ssh "root@$SERVER_IP" "$NVM pm2 jlist" | python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" pm2-pids "$pm2n") || restore "could not read the current pm2 pids"
-          [ -n "$prev" ] || restore "no current pm2 pids for $pm2n"
-          ssh "root@$SERVER_IP" "$NVM pm2 reload '$pm2n' --update-env" || restore "pm2 reload failed"
+          prev=$(ssh "root@$SERVER_IP" "$NVM pm2 jlist" | $nb pm2-pids "$pm2n") || restore "could not read the current pm2 pids"
+          plan=$(ssh "root@$SERVER_IP" "$NVM pm2 jlist" | $nb pm2-plan "$pm2n" "$inst") || restore "could not plan the pm2 activation"
+          echo "pm2 $pm2n: plan=$plan instances=$inst"
+          if [ "$plan" = reload ]; then
+            [ -n "$prev" ] || restore "no current pm2 pids for $pm2n"
+            ssh "root@$SERVER_IP" "$NVM pm2 reload '$pm2n' --update-env" || restore "pm2 reload failed"
+          else
+            ssh "root@$SERVER_IP" "$NVM pm2 delete '$pm2n' 2>/dev/null || true; $NVM $start && pm2 save" || restore "pm2 start failed"
+          fi
           ok=0
           for i in $(seq 1 "$n"); do
-            if ssh "root@$SERVER_IP" "$NVM pm2 jlist" | python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" pm2-reloaded "$pm2n" "$prev"; then ok=1; break; fi
+            if ssh "root@$SERVER_IP" "$NVM pm2 jlist" | $nb pm2-reloaded "$pm2n" "$prev"; then ok=1; break; fi
             sleep "$sl"
           done
           [ "$ok" = 1 ] || restore "pm2 did not come online on a new pid"
@@ -365,3 +400,18 @@ jobs:
             sleep "$sl"
           done
           restore "health check failed"
+
+      - name: Publish swagger snapshot to the Neura catalog repo (backend publish_swagger on main; soft, never fails the deploy)
+        if: ${{ needs.route.outputs.kind == 'backend' }}
+        continue-on-error: true
+        env:
+          SERVER_IP: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && secrets.SERVER_IP || secrets.PROD_SERVER_IP }}
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" swagger-publish "root@$SERVER_IP"
+
+      - name: Purge the Cloudflare cache (frontend cf_purge_urls on main; soft, never fails the deploy)
+        if: ${{ needs.route.outputs.kind == 'vite-mfe' }}
+        continue-on-error: true
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" cf-purge

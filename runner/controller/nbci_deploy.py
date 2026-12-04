@@ -12,9 +12,32 @@ plus a small CLI used by .github/workflows/deploy.yml:
 Canary: repository_dispatch always runs the workflow from the default branch (main), so the canary is the policy pilot
 list (`deploy.central_pilot`): only those repos are ever dispatched and a bad central change never touches the other ~80
 repos. Old per-repo workflows keep deploying (rollback path)."""
-import json, os, re, shutil, subprocess, sys
+import base64, json, os, re, shutil, subprocess, sys, urllib.request
 
 ZERO = '0' * 40
+NEVER_LIVE = ('qa',)     # qa/staging is modelled (ports, roots) but never deploys live from here; also not in live_branches (tested)
+RE_ENV_KEY, RE_SECRET_NAME, RE_MEM = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$'), re.compile(r'^[A-Z][A-Z0-9_]*$'), re.compile(r'^[1-9][0-9]*[KMG]$')
+ENV_SUFFIX = {'develop': 'dev', 'qa': 'staging', 'main': 'prod'}
+NODE_ENV = {'develop': 'development', 'qa': 'staging', 'main': 'production'}
+PORT_BAND = {'develop': 6000, 'qa': 7000, 'main': 8000}
+# KEY written to the service .env <- secret names tried in order (first non-empty wins). Same sources as the old
+# neonbee-deploy-backend (dev + staging) and neonbee-deploy-prod env blocks; every other env secret is listed per service
+# in policy services.<repo>.extra_env_secrets.
+BASE_ENV_SECRETS = {
+    'develop': {'SUPABASE_URL': ['SUPABASE_URL_DEV', 'SUPABASE_URL'], 'SUPABASE_KEY': ['SUPABASE_ANON_KEY_DEV', 'SUPABASE_ANON_KEY'],
+                'SUPABASE_ANON_KEY': ['SUPABASE_ANON_KEY_DEV', 'SUPABASE_ANON_KEY'],
+                'SUPABASE_SERVICE_KEY': ['SUPABASE_SERVICE_KEY_DEV', 'SUPABASE_SERVICE_KEY'],
+                'SUPABASE_SERVICE_ROLE_KEY': ['SUPABASE_SERVICE_KEY_DEV', 'SUPABASE_SERVICE_KEY'],
+                'JWT_SECRET': ['JWT_SECRET_DEV', 'JWT_SECRET'], 'CORS_ORIGINS': ['CORS_ORIGINS_DEV'], 'ENCRYPTION_KEY': ['ENCRYPTION_KEY']},
+    'qa': {'SUPABASE_URL': ['SUPABASE_URL_STAGING'], 'SUPABASE_KEY': ['SUPABASE_ANON_KEY_STAGING'], 'SUPABASE_ANON_KEY': ['SUPABASE_ANON_KEY_STAGING'],
+           'SUPABASE_SERVICE_KEY': ['SUPABASE_SERVICE_KEY_STAGING'], 'SUPABASE_SERVICE_ROLE_KEY': ['SUPABASE_SERVICE_KEY_STAGING'],
+           'JWT_SECRET': ['JWT_SECRET_STAGING'], 'CORS_ORIGINS': ['CORS_ORIGINS_STAGING'], 'ENCRYPTION_KEY': ['ENCRYPTION_KEY']},
+    'main': {'SUPABASE_URL': ['SUPABASE_URL'], 'SUPABASE_KEY': ['SUPABASE_ANON_KEY'], 'SUPABASE_ANON_KEY': ['SUPABASE_ANON_KEY'],
+             'SUPABASE_SERVICE_KEY': ['SUPABASE_SERVICE_KEY'], 'SUPABASE_SERVICE_ROLE_KEY': ['SUPABASE_SERVICE_KEY'],
+             'JWT_SECRET': ['JWT_SECRET'], 'CORS_ORIGINS': ['CORS_ORIGINS_PROD'], 'ENCRYPTION_KEY': ['ENCRYPTION_KEY']}}
+_TEST_ONLY = {'ANTHROPIC_API_KEY': ['ANTHROPIC_API_KEY_DEV', 'ANTHROPIC_API_KEY'], 'AWS_ACCESS_KEY_ID': ['AWS_ACCESS_KEY_ID_DEV', 'AWS_ACCESS_KEY_ID'],
+              'AWS_SECRET_ACCESS_KEY': ['AWS_SECRET_ACCESS_KEY_DEV', 'AWS_SECRET_ACCESS_KEY']}   # dev/staging use a separate key (test spend apart from prod)
+SECRET_ALIASES = {'develop': _TEST_ONLY, 'qa': dict(_TEST_ONLY, STOREFRONT_JWT_SECRET=['STOREFRONT_JWT_SECRET_STAGING']), 'main': {}}
 BE_EXCLUDES = ['.env*', '.slot', 'dist-prev', '.nb-ecosystem.*.json', 'ecosystem.config*', 'logs', 'uploads']     # VM-owned files an artifact sync must never delete
 
 
@@ -42,7 +65,7 @@ def effective_mode(policy, repo, branch):
     """live only when ALL of: policy mode live, repo in live_repos AND its old deploy declared disabled, branch live-capable."""
     d = _deploy(policy)
     ok = (d['mode'] == 'live' and repo in d['live_repos'] and old_deploy_disabled(policy, repo)
-          and branch in d['live_branches'])
+          and branch in d['live_branches'] and branch not in NEVER_LIVE)
     return 'live' if ok else 'dry-run'
 
 
@@ -179,12 +202,13 @@ def verify(kind, out):
 
 
 def remote_dir(service_dir, branch):
-    """Dev VM keeps the service under /github/neonbee-dev (old workflow: Deploy to Dev)."""
-    if branch != 'develop':
+    """Dev VM keeps the service under /github/neonbee-dev (old workflow: Deploy to Dev), staging (qa) under /github/neonbee-staging."""
+    if branch not in ('develop', 'qa'):
         return service_dir
+    suffix = ENV_SUFFIX[branch]
     if service_dir.startswith('/github/neonbee/'):
-        return '/github/neonbee-dev/' + service_dir[len('/github/neonbee/'):]
-    return service_dir.rstrip('/') + '-dev'
+        return '/github/neonbee-%s/' % suffix + service_dir[len('/github/neonbee/'):]
+    return service_dir.rstrip('/') + '-' + suffix
 
 
 def prev_dir(repo, branch, kind, target):
@@ -192,6 +216,37 @@ def prev_dir(repo, branch, kind, target):
     if kind == 'vite-mfe':
         return '/var/lib/nbci-deploy/%s-%s-prev' % (repo, branch)
     return target.rstrip('/') + '-prev'
+
+
+def parse_env_lines(text):
+    """KEY=value lines (one per line; blank lines and # comments skipped) -> [(key, value)]. A bad key is refused."""
+    out = []
+    for line in str(text or '').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        k, sep, v = line.partition('=')
+        if not sep or not RE_ENV_KEY.match(k.strip()):
+            raise SystemExit('bad env line (need KEY=value): %r' % line.split('=')[0][:40])
+        out.append((k.strip(), v))
+    return out
+
+
+def check_cfg(cfg):
+    """Policy values reach env files, pm2 and curl: refuse anything but the exact expected shapes."""
+    if cfg['kind'] == 'backend':
+        n = cfg['pm2_instances']
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 16:
+            raise SystemExit('pm2_instances must be an integer 1..16, got %r' % (n,))
+        if not RE_MEM.match(str(cfg['pm2_max_memory'])):
+            raise SystemExit('pm2_max_memory must look like 400M, got %r' % (cfg['pm2_max_memory'],))
+        for name in cfg['extra_env_secrets']:
+            if not RE_SECRET_NAME.match(str(name)):
+                raise SystemExit('bad secret name in extra_env_secrets: %r' % (name,))
+        parse_env_lines(cfg['extra_env'])
+    elif cfg['cf_purge_urls'] != '':
+        if cfg['cf_purge_urls'] != 'all' and not all(re.match(r'^https://[A-Za-z0-9._~:/?#@!$&()*+=%-]+$', u) for u in cfg['cf_purge_urls'].split(',')):
+            raise SystemExit('cf_purge_urls must be "all" or comma-separated https URLs with no spaces/quotes')
 
 
 def resolve(repo, branch, policy):
@@ -203,17 +258,151 @@ def resolve(repo, branch, policy):
     cfg = {k: v for k, v in svc.items() if k not in ('develop', 'main', 'qa')}
     cfg.update(per)
     cfg.update({'repo': repo, 'branch': branch, 'mode': effective_mode(policy, repo, branch),
-                'env_target': 'dev' if branch == 'develop' else 'prod',
+                'env_target': ENV_SUFFIX[branch],
                 'ci_attempts': policy['retries']['npm_ci_attempts'], 'ci_backoff_s': policy['retries']['npm_ci_backoff_s'],
                 'health_checks': policy['retries']['health_checks'], 'health_sleep_s': policy['retries']['health_check_sleep_s']})
     if cfg['kind'] == 'backend':
         cfg['target_dir'] = remote_dir(cfg['service_dir'], branch)
-        cfg.setdefault('pm2_name', '%s-%s' % (cfg['service_name'], 'dev' if branch == 'develop' else 'prod'))
+        cfg.setdefault('pm2_name', '%s-%s' % (cfg['service_name'], ENV_SUFFIX[branch]))
+        # old reusable defaults: neonbee-deploy-backend 1 / 400M (dev, staging), neonbee-deploy-prod 2 / 500M
+        cfg.setdefault('pm2_instances', 2 if branch == 'main' else 1)
+        cfg.setdefault('pm2_max_memory', '500M' if branch == 'main' else '400M')
+        cfg.setdefault('extra_env', '')
+        cfg.setdefault('extra_env_secrets', [])
+        cfg['publish_swagger'] = bool(cfg.get('publish_swagger')) and branch == 'main'     # old: prod caller only
     else:
         cfg['target_dir'] = cfg['nginx_root']
+        cfg.setdefault('cf_purge_urls', '')
+        if branch != 'main':
+            cfg['cf_purge_urls'] = ''                                                       # old: only the prod workflow purges
     cfg['prev_dir'] = prev_dir(repo, branch, cfg['kind'], cfg['target_dir'])
     cfg['excludes'] = layout(cfg['kind'])['excludes']
+    check_cfg(cfg)
     return cfg
+
+
+def secret_value(secrets, key, branch):
+    """First non-empty secret among the sources of `key` for the branch (dev/staging prefer *_DEV / *_STAGING)."""
+    for n in SECRET_ALIASES[branch].get(key, [key]):
+        v = (secrets or {}).get(n)
+        if v:
+            return v
+    return ''
+
+
+def render_env(cfg, secrets, sha):
+    """The service .env the old deploy wrote: fixed header, base secrets, the service's extra_env_secrets (by NAME), then
+    extra_env lines. Empty values are dropped (old: sed '/=$/d'). Returns (text, keys, missing) - `missing` are secret names
+    the policy asks for that this run cannot see (module-repo-only secrets): never silently ignored, strict mode fails on them."""
+    b, pairs, missing = cfg['branch'], [], []
+    pairs += [('NODE_ENV', NODE_ENV[b]), ('RELEASE_SHA', sha), ('SERVICE_PORT_BAND', str(PORT_BAND[b])), ('PORT', str(cfg['port']))]
+    wanted = list(BASE_ENV_SECRETS[b].items()) + [(n, None) for n in cfg['extra_env_secrets']]
+    for key, srcs in wanted:
+        v = secret_value(secrets, key, b) if srcs is None else next((secrets.get(n) for n in srcs if (secrets or {}).get(n)), '')
+        name = key if srcs is None else srcs[-1]
+        if not v:
+            missing.append(name)
+            continue
+        if key == 'FIREBASE_SERVICE_ACCOUNT':          # multi-line JSON -> base64 for safe .env transport (Core decodes ..._B64)
+            if 'service_account' not in v:
+                missing.append(key)
+                continue
+            key, v = 'FIREBASE_SERVICE_ACCOUNT_B64', base64.b64encode(v.encode()).decode()
+        if '\n' in v or '\r' in v:
+            raise SystemExit('secret %s holds a newline: refusing to write it into a .env' % name)
+        pairs.append((key, v))
+    pairs += parse_env_lines(cfg['extra_env'])
+    final = {}
+    for k, v in pairs:
+        final[k] = v
+    final = {k: v for k, v in final.items() if v != ''}
+    return ''.join('%s=%s\n' % kv for kv in final.items()), list(final), sorted(set(missing))
+
+
+def merge_env(ci_text, existing_text):
+    """The old merge: every CI key wins; keys only the VM's existing .env has are kept."""
+    ci = parse_env_lines(ci_text)
+    keys = {k for k, _ in ci}
+    keep = [(k, v) for k, v in parse_env_lines(existing_text) if k not in keys]
+    return ''.join('%s=%s\n' % kv for kv in ci + keep)
+
+
+def pm2_plan(jlist, name, instances):
+    """'reload' when the app runs with exactly `instances` online workers (rolling swap), else 'start' (absent or a different
+    instance count: delete + start with --instances, like the old non-reload path)."""
+    apps = [a for a in json.loads(jlist or '[]') if a.get('name') == name]
+    online = [a for a in apps if (a.get('pm2_env') or {}).get('status') == 'online']
+    return 'reload' if apps and len(apps) == len(online) == int(instances) else 'start'
+
+
+def cf_purge_body(urls):
+    """Cloudflare purge_cache body: everything, or the listed files."""
+    return {'purge_everything': True} if urls == 'all' else {'files': [u for u in urls.split(',') if u]}
+
+
+def http_json(method, url, headers, body=None):
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers=dict(headers, **{'Content-Type': 'application/json'}), method=method)
+    with urllib.request.urlopen(req, timeout=30) as r:      # nosec - fixed https endpoints from policy
+        return json.loads(r.read().decode() or '{}')
+
+
+def cf_purge(cfg, secrets, policy, http=http_json, log=print):
+    """Soft step (never fails the deploy, like the old one). Dry-run only prints what would be purged."""
+    urls = cfg.get('cf_purge_urls') or ''
+    if not urls:
+        return 'none'
+    body = cf_purge_body(urls)
+    c = _deploy(policy)['cf_purge']
+    if cfg['mode'] != 'live':
+        log('dry-run: would purge %s' % json.dumps(body))
+        return 'dry-run'
+    zone, tok = (secrets or {}).get(c['zone_secret']), (secrets or {}).get(c['token_secret'])
+    if not zone or not tok:
+        log('No CF credentials (%s / %s), skipping' % (c['zone_secret'], c['token_secret']))
+        return 'no-credentials'
+    try:
+        ok = http('POST', 'https://api.cloudflare.com/client/v4/zones/%s/purge_cache' % zone, {'Authorization': 'Bearer ' + tok}, body).get('success') is True
+    except Exception as e:      # noqa: BLE001 - soft by design; the message never carries the token
+        log('CF purge failed (deploy still succeeded): %s' % type(e).__name__)
+        return 'failed'
+    log('Cloudflare cache purged' if ok else 'CF purge failed (deploy still succeeded)')
+    return 'purged' if ok else 'failed'
+
+
+def swagger_publish(cfg, secrets, policy, fetch, http=http_json, log=print):
+    """Soft step: store the live service's swagger JSON as a snapshot file on the catalog repo (neura catalog auto-regen).
+    `fetch(path)` returns the JSON text served by the service on the VM, or ''. Never fails the deploy."""
+    if not cfg.get('publish_swagger'):
+        return 'none'
+    c = _deploy(policy)['swagger']
+    if cfg['mode'] != 'live':
+        log('dry-run: would publish %s swagger to %s/%s/%s.json' % (cfg['pm2_name'], c['repo'], c['dir'], cfg['pm2_name']))
+        return 'dry-run'
+    tok = (secrets or {}).get(c['token_secret'])
+    if not tok:
+        log('no %s - skipping swagger publish' % c['token_secret'])
+        return 'no-token'
+    doc = next((t for t in (fetch(p) for p in c['paths']) if t and t.lstrip().startswith('{')), '')
+    if not doc:
+        log('no swagger JSON served - skipping')
+        return 'no-doc'
+    api = 'https://api.github.com/repos/%s/contents/%s/%s.json' % (c['repo'], c['dir'], cfg['pm2_name'])
+    h = {'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github+json'}
+    try:
+        try:
+            sha = http('GET', api + '?ref=' + c['branch'], h).get('sha')
+        except Exception:      # noqa: BLE001 - no snapshot yet
+            sha = None
+        body = {'branch': c['branch'], 'message': 'chore(catalog): %s swagger snapshot from prod deploy' % cfg['pm2_name'],
+                'content': base64.b64encode(doc.encode()).decode()}
+        if sha:
+            body['sha'] = sha
+        http('PUT', api, h, body)
+    except Exception as e:      # noqa: BLE001
+        log('snapshot publish failed (soft): %s' % type(e).__name__)
+        return 'failed'
+    log('snapshot published: %s/%s.json' % (c['dir'], cfg['pm2_name']))
+    return 'published'
 
 
 def main(argv):
@@ -249,6 +438,38 @@ def main(argv):
     elif cmd == 'pm2-reloaded':  # pm2-reloaded NAME "prev pids"  (jlist on stdin)
         prev = [int(x) for x in argv[3].split()]
         return 0 if reload_ok(prev, sys.stdin.read(), argv[2]) else 1
+    elif cmd == 'pm2-plan':     # pm2-plan NAME INSTANCES  (jlist on stdin) -> reload | start
+        print(pm2_plan(sys.stdin.read(), argv[2], argv[3]))
+    elif cmd == 'env-render':   # env-render OUT [--strict]  (cfg in env CFG, secrets JSON in env SECRETS_JSON, sha in env IN_SHA); prints NAMES only
+        cfg, sec = json.loads(os.environ['CFG']), json.loads(os.environ.get('SECRETS_JSON') or '{}')
+        text, keys, missing = render_env(cfg, sec, os.environ['IN_SHA'])
+        fd = os.open(argv[2], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(text)
+        print('env keys (%d): %s' % (len(keys), ' '.join(keys)))
+        if missing:
+            print('secrets not visible to this run (%d): %s' % (len(missing), ' '.join(missing)))
+            if '--strict' in argv:
+                print('live deploy refused: the .env would be incomplete (move these secrets to org level or the devops repo)', file=sys.stderr)
+                return 1
+    elif cmd == 'env-merge':    # env-merge CI EXISTING OUT
+        merged = merge_env(open(argv[2]).read(), open(argv[3]).read())
+        fd = os.open(argv[4], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(merged)
+    elif cmd == 'cf-purge':     # cfg in env CFG, secrets JSON in env SECRETS_JSON
+        import nbci_policy
+        cf_purge(json.loads(os.environ['CFG']), json.loads(os.environ.get('SECRETS_JSON') or '{}'), nbci_policy.POLICY)
+    elif cmd == 'swagger-publish':   # swagger-publish SSH_TARGET  (cfg in env CFG, secrets JSON in env SECRETS_JSON)
+        import nbci_policy
+        cfg, sw = json.loads(os.environ['CFG']), nbci_policy.POLICY['deploy']['swagger']
+
+        def fetch(path):    # curl on the VM itself: the service port is not exposed
+            r = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=%d' % sw['ssh_connect_s'], argv[2],
+                                'curl -sf -m %d http://127.0.0.1:%d%s' % (sw['fetch_s'], int(cfg['port']), path)],
+                               capture_output=True, text=True, timeout=sw['fetch_s'] * 3)
+            return r.stdout if r.returncode == 0 else ''
+        swagger_publish(cfg, json.loads(os.environ.get('SECRETS_JSON') or '{}'), nbci_policy.POLICY, fetch)
     elif cmd == 'stage':
         print(stage(argv[2], argv[3], argv[4]))
     elif cmd == 'verify':
