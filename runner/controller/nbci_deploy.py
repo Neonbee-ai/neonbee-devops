@@ -59,6 +59,8 @@ def needed_secrets(policy, step):
     for svc in d['services'].values():
         for key in svc.get('extra_env_secrets', []):
             names.update(n for al in SECRET_ALIASES.values() for n in al.get(key, [key]))
+        for scope in [svc] + [svc.get(b, {}) for b in ('develop', 'qa', 'main')]:
+            names.update(scope.get('env_secret_map', {}).values())
     return names
 
 
@@ -274,6 +276,12 @@ def check_cfg(cfg):
         for name in cfg['extra_env_secrets']:
             if not RE_SECRET_NAME.match(str(name)) or name in NEVER_IN_SERVICE_ENV:
                 raise SystemExit('bad secret name in extra_env_secrets: %r' % (name,))
+        # env_secret_map {ENV_VAR: SOURCE_SECRET}: a per-service value for an env var the service already receives
+        for key, src in (cfg.get('env_secret_map') or {}).items():
+            if key not in cfg['extra_env_secrets']:
+                raise SystemExit('env_secret_map key %r is not in this service\'s extra_env_secrets' % (key,))
+            if not RE_SECRET_NAME.match(str(src)) or src in NEVER_IN_SERVICE_ENV:
+                raise SystemExit('bad secret name in env_secret_map: %r' % (src,))
         parse_env_lines(cfg['extra_env'])
     elif cfg.get('cf_purge_urls', '') != '':
         if cfg['cf_purge_urls'] != 'all' and not all(re.match(r'^https://[A-Za-z0-9._~:/?#@!$&()*+=%-]+$', u) for u in cfg['cf_purge_urls'].split(',')):
@@ -323,6 +331,10 @@ def secret_value(secrets, key, branch):
     return ''
 
 
+def _newline(name):
+    raise SystemExit('secret %s holds a newline: refusing to write it into a .env' % name)
+
+
 def render_env(cfg, secrets, sha):
     """The service .env the old deploy wrote: fixed header, base secrets, the service's extra_env_secrets (by NAME), then
     extra_env lines. Empty values are dropped (old: sed '/=$/d'). Returns (text, keys, missing) - `missing` are secret names
@@ -330,7 +342,17 @@ def render_env(cfg, secrets, sha):
     b, pairs, missing = cfg['branch'], [], []
     pairs += [('NODE_ENV', NODE_ENV[b]), ('RELEASE_SHA', sha), ('SERVICE_PORT_BAND', str(PORT_BAND[b])), ('PORT', str(cfg['port']))]
     wanted = list(BASE_ENV_SECRETS[b].items()) + [(n, None) for n in cfg['extra_env_secrets']]
+    smap = cfg.get('env_secret_map') or {}
     for key, srcs in wanted:
+        if srcs is None and key in smap:
+            # per-service value: ONLY the mapped secret, never an alias or the shared name (it holds another service's value)
+            v = (secrets or {}).get(smap[key])
+            if not v:
+                raise SystemExit('secret %s (env_secret_map for %s) is missing or empty: refusing to write the .env' % (smap[key], key))
+            if '\n' in v or '\r' in v:
+                _newline(smap[key])
+            pairs.append((key, v))
+            continue
         v = secret_value(secrets, key, b) if srcs is None else next((secrets.get(n) for n in srcs if (secrets or {}).get(n)), '')
         name = key if srcs is None else srcs[-1]
         if not v:
@@ -342,7 +364,7 @@ def render_env(cfg, secrets, sha):
                 continue
             key, v = 'FIREBASE_SERVICE_ACCOUNT_B64', base64.b64encode(v.encode()).decode()
         if '\n' in v or '\r' in v:
-            raise SystemExit('secret %s holds a newline: refusing to write it into a .env' % name)
+            _newline(name)
         pairs.append((key, v))
     pairs += parse_env_lines(cfg['extra_env'])
     final = {}

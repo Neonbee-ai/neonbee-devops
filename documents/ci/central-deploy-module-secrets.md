@@ -68,3 +68,19 @@ Generated from `gh api` secret NAMES only (no values read) for the 29 backends: 
 | `SUBSCRIPTION_INTERNAL_KEY` | 24 | accounting-be, chat-be, core, crm-be, dailystore-admin-be, flow-be, folio-be, forms-be, fulfillment-be, inbox-be, insight-be, inventory-be, manufacturing-be, marketing-be, mobility-be, neura-be, people-connect-be, platform-help-be, projects-be, sign-be, signal-be, subscription-be, support-be, timesheet-be |
 | `SUPPORT_INTERNAL_KEY` | 4 | core, forms-be, inbox-be, support-be |
 | `VENDOR_BANK_ENC_KEY` | 2 | accounting-be, inventory-be |
+
+## Per-service values (`env_secret_map`)
+
+Some env var names held a different value per repo under the old per-repo deploys (compared by hash on the Dev VM). Policy `services.<repo>[.<branch>].env_secret_map` `{ENV_VAR: SOURCE_SECRET}` writes `ENV_VAR` from the devops-repo secret `SOURCE_SECRET` only: no `_DEV` alias, no fallback to the shared name. A missing or empty source secret fails the "Write the service .env" step (dry-run too) with an error naming it. The map key must already be in the service's `extra_env_secrets`; control-plane names are refused; the source must be in the step's named `NBS_` list (tests keep it equal to `needed_secrets`).
+
+Mapped today (develop only; `main` still reads the shared name until its values are checked):
+
+| New secret (devops repo) | Written as | Must hold the value of |
+|---|---|---|
+| `NEURA_GEMINI_API_KEY` | `GEMINI_API_KEY` | so360-neura-be's own Gemini key |
+| `NEURA_OPENAI_API_KEY` | `OPENAI_API_KEY` | so360-neura-be's own OpenAI key |
+| `ACCOUNTING_BANK_ENC_KEY` | `VENDOR_BANK_ENC_KEY` | so360-accounting-be's bank encryption key (never inventory-be's: data becomes undecryptable) |
+| `CONNECT_AWS_ACCESS_KEY_ID` | `AWS_ACCESS_KEY_ID` | so360-connect-be's AWS access key id |
+| `CONNECT_AWS_SECRET_ACCESS_KEY` | `AWS_SECRET_ACCESS_KEY` | so360-connect-be's AWS secret key |
+
+The shared names keep the other services' values: `GEMINI_API_KEY` / `OPENAI_API_KEY` = contentforge-be and lumen-be; `VENDOR_BANK_ENC_KEY` = inventory-be; `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (+ `_DEV`) = core. Accounting maps to its existing env name `VENDOR_BANK_ENC_KEY` (its code falls back to it) rather than adding `BANK_ACCOUNT_ENC_KEY`, so no new env var is introduced.

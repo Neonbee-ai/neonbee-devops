@@ -369,6 +369,7 @@ jobs:
         env:
           # explicit allow-list (never the whole secrets context): base .env sources + every service's extra_env_secrets, kept equal to
           # nbci_deploy.needed_secrets(policy, 'env') by tests/test_nbci_deploy.py. Values never reach a run: line.
+          NBS_ACCOUNTING_BANK_ENC_KEY: ${{ secrets.ACCOUNTING_BANK_ENC_KEY }}
           NBS_ACCOUNTING_INTERNAL_KEY: ${{ secrets.ACCOUNTING_INTERNAL_KEY }}
           NBS_ACCOUNTING_INTERNAL_KEY_2: ${{ secrets.ACCOUNTING_INTERNAL_KEY_2 }}
           NBS_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -396,6 +397,8 @@ jobs:
           NBS_CHANNEL_ENCRYPTION_KEY: ${{ secrets.CHANNEL_ENCRYPTION_KEY }}
           NBS_CHAT_INTERNAL_KEY: ${{ secrets.CHAT_INTERNAL_KEY }}
           NBS_COMPENSATION_ENCRYPTION_KEY: ${{ secrets.COMPENSATION_ENCRYPTION_KEY }}
+          NBS_CONNECT_AWS_ACCESS_KEY_ID: ${{ secrets.CONNECT_AWS_ACCESS_KEY_ID }}
+          NBS_CONNECT_AWS_SECRET_ACCESS_KEY: ${{ secrets.CONNECT_AWS_SECRET_ACCESS_KEY }}
           NBS_CONNECT_ENCRYPTION_KEY: ${{ secrets.CONNECT_ENCRYPTION_KEY }}
           NBS_CONNECT_INTERNAL_KEY: ${{ secrets.CONNECT_INTERNAL_KEY }}
           NBS_CONNECT_INTERNAL_KEYS: ${{ secrets.CONNECT_INTERNAL_KEYS }}
@@ -438,8 +441,10 @@ jobs:
           NBS_MCP_CONFIRM_TOKEN_SECRET: ${{ secrets.MCP_CONFIRM_TOKEN_SECRET }}
           NBS_MCP_OAUTH_ENC_KEY: ${{ secrets.MCP_OAUTH_ENC_KEY }}
           NBS_MOBILITY_INTERNAL_KEY: ${{ secrets.MOBILITY_INTERNAL_KEY }}
+          NBS_NEURA_GEMINI_API_KEY: ${{ secrets.NEURA_GEMINI_API_KEY }}
           NBS_NEURA_INTERNAL_KEY: ${{ secrets.NEURA_INTERNAL_KEY }}
           NBS_NEURA_INTERNAL_KEY_2: ${{ secrets.NEURA_INTERNAL_KEY_2 }}
+          NBS_NEURA_OPENAI_API_KEY: ${{ secrets.NEURA_OPENAI_API_KEY }}
           NBS_NOTIFICATION_INTERNAL_KEY: ${{ secrets.NOTIFICATION_INTERNAL_KEY }}
           NBS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           NBS_PARTNER_RESOLVE_INTERNAL_KEY: ${{ secrets.PARTNER_RESOLVE_INTERNAL_KEY }}

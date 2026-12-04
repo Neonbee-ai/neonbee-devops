@@ -15,7 +15,7 @@ POLICY = json.load(open(POLICY_PATH))
 
 def _validate(v, s, path='$'):
     """Minimal JSON-Schema subset (type, required, properties, additionalProperties, items, minimum, maximum,
-    enum, const, maxItems, minProperties): the runner has no jsonschema package."""
+    enum, const, maxItems, minProperties, pattern, propertyNames): the runner has no jsonschema package."""
     errs = []
     t = s.get('type')
     types = {'object': dict, 'array': list, 'string': str, 'boolean': bool, 'integer': int, 'number': (int, float)}
@@ -28,6 +28,8 @@ def _validate(v, s, path='$'):
         errs.append('%s: must be %r' % (path, s['const']))
     if 'enum' in s and v not in s['enum']:
         errs.append('%s: not in %r' % (path, s['enum']))
+    if isinstance(v, str) and 'pattern' in s and not re.search(s['pattern'], v):
+        errs.append('%s: does not match %s' % (path, s['pattern']))
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         if 'minimum' in s and v < s['minimum']:
             errs.append('%s: < %s' % (path, s['minimum']))
@@ -43,6 +45,9 @@ def _validate(v, s, path='$'):
             if k not in v:
                 errs.append('%s: missing %s' % (path, k))
         props = s.get('properties', {})
+        for k in v:
+            if 'propertyNames' in s:
+                errs += _validate(k, s['propertyNames'], '%s.<key %s>' % (path, k))
         for k, x in v.items():
             if k in props:
                 errs += _validate(x, props[k], path + '.' + k)
