@@ -1141,12 +1141,13 @@ def tick(gh, gcp, st, mode='scale'):
         for jid in stuck: served.pop(str(jid), None)
         EVENTS['need_full_poll'] = True      # re-poll the queue next pass; the cleared marks let it re-buy a VM
         log('stuck jobs: served mark cleared, VM re-bought next pass', stuck)
-    want, serve_ids = L.cap_creates(want, waiting, served, now)
+    want, serve_for = L.serve_plan(want, waiting, served, now, classes)     # per create: only its own class's jobs
     if warm_on and warm.get('class') in byname:        # warm floor: bought without a queued job, so after cap_creates
         nw = L.warm_want(live, warm, now, MAX_VM_S, JOB_MAX_S + L.NO_JOB_STARTUP_S) - sum(1 for c in want if c['name'] == warm['class'])
         if nw > 0:
             log('warm floor: buying %d %s VM(s)' % (nw, warm['class']))
             want = [byname[warm['class']]] * nw + want
+            serve_for = [[] for _ in range(nw)] + serve_for
     room = 0
     if mode == 'status':
         for j in waiting:
@@ -1167,12 +1168,11 @@ def tick(gh, gcp, st, mode='scale'):
         room = cap['vcpu']
         reserve = cfg['quota']['reserve_deploy_vcpu']
         held = 0          # vCPU of gate VMs refused for room this pass: the legacy lane leaves it free (L.may_start)
-        for c in want:
+        for i, c in enumerate(want):
             if image and L.minutes_room(c, vm_room) and L.fits(c, cap) and L.may_start(c, spend, cap['vcpu'], reserve, held):
                 if create_vm(gh, gcp, c, failures, image, issued):
                     started = True; cap = L.take(c, cap); room = cap['vcpu']
-                    for _ in range(L.slots_of(c)):
-                        if serve_ids: served[str(serve_ids.pop(0))] = now
+                    for jid in serve_for[i]: served[str(jid)] = now
                 else:
                     day['create_fail'] += 1
                     kinds = ','.join(sorted({k for _, k in failures})) or 'api'

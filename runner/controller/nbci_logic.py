@@ -688,6 +688,32 @@ def spill_class(job_labels, classes):
     return next((c for c in classes if c.get('host') != 'controller' and want <= lower(c['labels'])), None)
 
 
+def demand_class(j, classes, now=None, spill_s=ROUTE_SPILL_S):
+    """The VM class a waiting job is demand for (plan_packed's rule): its own class, or for a controller job waiting
+    >= spill_s the packed class that also carries its label. None = no VM serves it."""
+    c = class_for(j['labels'], classes)
+    if c and c.get('host') == 'controller' and now is not None and now - j.get('created', now) >= spill_s:
+        c = spill_class(j['labels'], classes)
+    return c if c and c.get('host') != 'controller' else None
+
+
+def serve_plan(want, waiting, served, now, classes, window_s=SERVE_WINDOW_S):
+    """cap_creates by class (Pulse b4a3b772): each create is paired only with unserved jobs of its own class (a small
+    variant serves its base's jobs), at most slots_of(c) of them; a create with no such job is dropped. Returns
+    (want, one id list per kept create); the caller marks a create's ids served only when THAT create succeeds.
+    2026-12-04 08:58: a legacy-prod-s VM popped the ids of two gate jobs whose VMs were refused for room, so they
+    looked served (want=0) until the stuck-job sweep 17 min later."""
+    open_jobs = [j for j in waiting if now - served.get(str(j['id']), 0) >= window_s]
+    taken, out, per = set(), [], []
+    for c in want:
+        base = c.get('size_of', c['name'])
+        mine = [j['id'] for j in open_jobs
+                if j['id'] not in taken and (demand_class(j, classes, now) or {}).get('name') == base][:slots_of(c)]
+        if mine:
+            taken.update(mine); out.append(c); per.append(mine)
+    return out, per
+
+
 SMALL_SUFFIX = '-s'
 
 
@@ -743,10 +769,8 @@ def plan_packed(waiting, supply_by_class, classes, now=None, spill_s=ROUTE_SPILL
     need = {}
     live_by_class = live_by_class or {}
     for j in waiting:
-        c = class_for(j['labels'], classes)
-        if c and c.get('host') == 'controller' and now is not None and now - j.get('created', now) >= spill_s:
-            c = spill_class(j['labels'], classes)
-        if c and c.get('host') != 'controller':
+        c = demand_class(j, classes, now, spill_s)
+        if c:
             need[c['name']] = need.get(c['name'], 0) + 1
     out = []
     # deploy (priority 0, standard) > gate classes (priority >= 1) > packed Spot legacy lane: the create loop buys in
