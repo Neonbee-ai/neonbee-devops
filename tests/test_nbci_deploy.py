@@ -217,7 +217,7 @@ class Rollout(unittest.TestCase):
         pilot = self.D_['central_pilot']
         self.assertEqual(pilot[:2], [FE, BE])
         self.assertTrue(set(LIVE) <= set(pilot))   # the live pilots are still pilots (batch 3 adds dry-run pilots after them)
-        for big in ('so360-core', 'so360-shell-fe', 'so360-storefront-api', 'so360-storefront-web-fe', 'so360-crm-be', 'so360-inbox-be', 'so360-connect-be', 'so360-neura-be'):
+        for big in ('so360-core', 'so360-shell-fe', 'so360-storefront-api', 'so360-storefront-web-fe', 'so360-crm-be', 'so360-inbox-be', 'so360-connect-be'):   # neura-be is a dry-run pilot since batch 4
             self.assertNotIn(big, pilot)
         self.assertEqual(sorted(s for s in LIVE if self.D_['services'][s]['kind'] == 'backend' and s != BE), sorted(['so360-sign-be', 'so360-insight-be', 'so360-platform-help-be']))
 
