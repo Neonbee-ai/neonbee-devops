@@ -138,7 +138,7 @@
         "central_branches": { "type": "array", "items": { "type": "string" } },
         "live_branches": { "type": "array", "items": { "type": "string" } },
         "ha_probe": { "type": "boolean", "description": "true = the main dry-run step ssh-probes and rsync --dry-runs the prod HA standby VM (may be serving prod: owner OK only); default false = plan only" },
-        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 40 },
+        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 70 },
         "central_planned": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
         "live_repos": { "type": "array", "items": { "type": "string" } },
         "dedupe_s": { "type": "integer", "minimum": 0 },

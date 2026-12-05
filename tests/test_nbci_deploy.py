@@ -217,7 +217,7 @@ class Rollout(unittest.TestCase):
         pilot = self.D_['central_pilot']
         self.assertEqual(pilot[:2], [FE, BE])
         self.assertTrue(set(LIVE) <= set(pilot))   # the live pilots are still pilots (batch 3 adds dry-run pilots after them)
-        for big in ('so360-core', 'so360-shell-fe', 'so360-storefront-api', 'so360-storefront-web-fe', 'so360-crm-be', 'so360-inbox-be', 'so360-connect-be', 'so360-neura-be'):
+        for big in ('so360-core', 'so360-shell-fe', 'so360-storefront-api', 'so360-storefront-web-fe', 'so360-crm-be', 'so360-inbox-be', 'so360-connect-be'):   # neura-be is a dry-run pilot since batch 4
             self.assertNotIn(big, pilot)
         self.assertEqual(sorted(s for s in LIVE if self.D_['services'][s]['kind'] == 'backend' and s != BE), sorted(['so360-sign-be', 'so360-insight-be', 'so360-platform-help-be']))
 
@@ -236,7 +236,7 @@ class Rollout(unittest.TestCase):
 
     def test_given_the_schema_then_batch_one_stays_small_and_planned_is_a_listed_property(self):
         sch = json.load(open(os.path.join(ROOT, 'ci', 'policy.schema.json')))['properties']['deploy']
-        self.assertLessEqual(sch['properties']['central_pilot']['maxItems'], 40)
+        self.assertLessEqual(sch['properties']['central_pilot']['maxItems'], 70)
         self.assertLessEqual(len(self.D_['central_pilot']), sch['properties']['central_pilot']['maxItems'])
         self.assertIn('central_planned', sch['required'])
 
@@ -1220,3 +1220,44 @@ class DryRunPilotBatch3(unittest.TestCase):
             self.assertIn(r, self.D_['central_pilot'], r)
             self.assertEqual(D.effective_mode(POLICY, r, 'develop'), 'live', r)
             self.assertEqual(D.effective_mode(POLICY, r, 'main'), 'dry-run', r)
+
+
+BATCH4_DRY_RUN = (
+    'so360-lumen-be', 'so360-maintenance-fe', 'so360-manufacturing-be', 'so360-manufacturing-fe', 'so360-marketing-be',
+    'so360-marketing-fe', 'so360-neura-be', 'so360-neura-fe', 'so360-people-connect-be', 'so360-people-connect-fe',
+    'so360-projects-be', 'so360-projects-fe', 'so360-sign-fe', 'so360-sign-public-fe', 'so360-signal-be', 'so360-sso-fe',
+    'so360-subscription-be', 'so360-support-be', 'so360-support-fe', 'so360-timesheet-be')
+
+
+class DryRunPilotBatch4(unittest.TestCase):
+    """20 more repos moved central_planned -> central_pilot: dispatchable as DRY-RUN only (not live, old deploy untouched)."""
+    D_ = POLICY['deploy']
+
+    def test_given_the_twenty_when_policy_is_read_then_each_is_a_pilot_and_no_longer_planned(self):
+        self.assertEqual(len(set(BATCH4_DRY_RUN)), 20)
+        self.assertFalse(set(BATCH4_DRY_RUN) & set(BATCH3_DRY_RUN))
+        for r in BATCH4_DRY_RUN:
+            self.assertIn(r, self.D_['central_pilot'], r)
+            self.assertNotIn(r, self.D_['central_planned'], r)
+            self.assertIn(r, self.D_['services'], r)
+
+    def test_given_the_twenty_when_a_push_lands_on_develop_then_it_is_dispatchable_as_dry_run(self):
+        for r in BATCH4_DRY_RUN:
+            p = D.plan(push(repo=r, ref='refs/heads/develop'), POLICY)
+            self.assertIsNotNone(p, r)
+            self.assertEqual(p['mode'], 'dry-run', r)
+            self.assertEqual(D.resolve(r, 'develop', POLICY)['mode'], 'dry-run', r)
+
+    def test_given_the_twenty_when_effective_mode_is_asked_then_dry_run_on_develop_main_and_qa(self):
+        for r in BATCH4_DRY_RUN:
+            for b in ('develop', 'main', 'qa'):
+                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
+
+    def test_given_the_twenty_then_none_is_live_and_none_has_its_old_deploy_disabled(self):
+        for r in BATCH4_DRY_RUN:
+            self.assertNotIn(r, self.D_['live_repos'], r)
+            self.assertFalse(D.old_deploy_disabled(POLICY, r), r)
+
+    def test_given_the_live_set_then_it_is_unchanged_by_batch_four(self):
+        self.assertEqual(sorted(self.D_['live_repos']), sorted(LIVE))
+        self.assertFalse(set(BATCH4_DRY_RUN) & set(LIVE))
