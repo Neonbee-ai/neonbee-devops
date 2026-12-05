@@ -93,14 +93,16 @@ class PilotsUnchanged(unittest.TestCase):
         fake = {n: 'v-' + n for n in D.needed_secrets(POLICY, 'env')}
         h = lambda x: hashlib.sha256(x.encode()).hexdigest()
         got = {}
-        for r in POLICY['deploy']['central_pilot']:
+        ten = sorted({k.split('@')[0] for k in base})   # the 10 live pilots recorded in the baseline; later dry-run pilots have no baseline
+        for r in ten:
             for b in ('develop', 'main'):     # qa: manual dry-run only; its plan is covered by tests/test_central_qa_prod.py
                 cfg = D.resolve(r, b, POLICY)
                 env = h(D.render_env(cfg, fake, SHA)[0]) if cfg['kind'] == 'backend' else None
                 for k in D_MAIN_ADDED if b == 'main' else ():
                     cfg.pop(k)              # main-only HA standby / S3 release plan keys added with the qa/main dry-run path
                 got['%s@%s' % (r, b)] = {'cfg': h(json.dumps(cfg, sort_keys=True)), 'env': env}
-        self.assertEqual(len(POLICY['deploy']['central_pilot']), 10)
+        self.assertEqual(len(ten), 10)
+        self.assertTrue(set(ten) <= set(POLICY['deploy']['central_pilot']))
         self.assertEqual(got, base)
 
 

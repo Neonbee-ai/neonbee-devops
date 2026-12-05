@@ -215,14 +215,15 @@ class Rollout(unittest.TestCase):
 
     def test_given_batch_one_then_it_is_the_two_pilots_plus_eight_small_non_core_repos(self):
         pilot = self.D_['central_pilot']
-        self.assertEqual((len(pilot), pilot[:2]), (10, [FE, BE]))
+        self.assertEqual(pilot[:2], [FE, BE])
+        self.assertTrue(set(LIVE) <= set(pilot))   # the 10 live pilots are still pilots (batch 3 adds dry-run pilots after them)
         for big in ('so360-core', 'so360-shell-fe', 'so360-storefront-api', 'so360-storefront-web-fe', 'so360-crm-be', 'so360-inbox-be', 'so360-connect-be', 'so360-neura-be'):
             self.assertNotIn(big, pilot)
-        self.assertEqual(sorted(s for s in pilot if self.D_['services'][s]['kind'] == 'backend' and s != BE), sorted(['so360-mobility-be', 'so360-sign-be', 'so360-insight-be', 'so360-platform-help-be']))
+        self.assertEqual(sorted(s for s in LIVE if self.D_['services'][s]['kind'] == 'backend' and s != BE), sorted(['so360-mobility-be', 'so360-sign-be', 'so360-insight-be', 'so360-platform-help-be']))
 
     def test_given_the_planned_list_then_it_is_disjoint_from_batch_one_and_covers_the_rest_of_the_services(self):
         d = self.D_
-        self.assertEqual(len(d['central_planned']), 55)
+        self.assertEqual(len(d['central_planned']), len(d['services']) - len(d['central_pilot']))
         self.assertFalse(set(d['central_pilot']) & set(d['central_planned']))
         self.assertEqual(sorted(d['central_pilot'] + d['central_planned']), sorted(d['services']))
 
@@ -235,7 +236,8 @@ class Rollout(unittest.TestCase):
 
     def test_given_the_schema_then_batch_one_stays_small_and_planned_is_a_listed_property(self):
         sch = json.load(open(os.path.join(ROOT, 'ci', 'policy.schema.json')))['properties']['deploy']
-        self.assertLessEqual(sch['properties']['central_pilot']['maxItems'], 12)
+        self.assertLessEqual(sch['properties']['central_pilot']['maxItems'], 40)
+        self.assertLessEqual(len(self.D_['central_pilot']), sch['properties']['central_pilot']['maxItems'])
         self.assertIn('central_planned', sch['required'])
 
     def test_given_every_repo_then_its_old_caller_values_are_carried(self):
@@ -277,8 +279,9 @@ class Rollout(unittest.TestCase):
 
     def test_given_the_shipped_policy_when_each_of_the_ten_pilots_pushes_then_all_ten_pilots_go_live_and_only_on_develop(self):
         # given the shipped policy (mode live, live_repos = the 10 live pilots, live_branches = develop)
-        pilot = self.D_['central_pilot']
+        pilot = list(LIVE)   # the 10 live pilots (the dry-run-only pilots are covered by DryRunPilotBatch3)
         self.assertEqual(len(pilot), 10)
+        self.assertTrue(set(pilot) <= set(self.D_['central_pilot']))
         for r in pilot:
             for b in ('develop', 'main', 'qa'):
                 # when the pilot pushes / is resolved on that branch
@@ -291,8 +294,7 @@ class Rollout(unittest.TestCase):
 
     def test_given_mode_live_when_a_repo_is_not_in_live_repos_then_it_stays_dry_run_on_every_branch(self):
         # given the shipped live policy: every pilot is live, so the repos outside live_repos are the planned ones
-        self.assertEqual([r for r in self.D_['central_pilot'] if r not in LIVE], [])
-        rest = list(self.D_['central_planned'])
+        rest = list(self.D_['central_planned']) + [r for r in self.D_['central_pilot'] if r not in LIVE]
         self.assertTrue(rest)
         for r in rest:
             # then none of them declares its old deploy off and none is live on any branch
@@ -1147,3 +1149,48 @@ class QaStaging(unittest.TestCase):
     def test_given_every_shipped_service_then_it_has_a_qa_entry(self):
         for r, s in POLICY['deploy']['services'].items():
             self.assertIn('qa', s, r)
+
+
+BATCH3_DRY_RUN = (
+    'so360-accounting-be', 'so360-accounting-fe', 'so360-chat-be', 'so360-chat-fe', 'so360-client-portal-pwa',
+    'so360-connect-fe', 'so360-contentforge-be', 'so360-crm-fe', 'so360-dailystore-admin-fe', 'so360-documents-be',
+    'so360-documents-fe', 'so360-flow-be', 'so360-flow-fe', 'so360-folio-be', 'so360-folio-fe', 'so360-forms-fe',
+    'so360-fulfillment-fe', 'so360-inbox-fe', 'so360-inventory-be', 'so360-inventory-fe')
+
+
+class DryRunPilotBatch3(unittest.TestCase):
+    """20 repos moved central_planned -> central_pilot: dispatchable as DRY-RUN only (not live, old deploy untouched)."""
+    D_ = POLICY['deploy']
+
+    def test_given_the_twenty_when_policy_is_read_then_each_is_a_pilot_and_no_longer_planned(self):
+        # given the policy; when reading the lists; then the 20 are pilots, not planned, still modelled in services
+        self.assertEqual(len(set(BATCH3_DRY_RUN)), 20)
+        for r in BATCH3_DRY_RUN:
+            self.assertIn(r, self.D_['central_pilot'], r)
+            self.assertNotIn(r, self.D_['central_planned'], r)
+            self.assertIn(r, self.D_['services'], r)
+
+    def test_given_the_twenty_when_a_push_lands_on_develop_then_it_is_dispatchable_as_dry_run(self):
+        # given a push to develop; when planned; then a dry-run dispatch is produced and resolve accepts it
+        for r in BATCH3_DRY_RUN:
+            p = D.plan(push(repo=r, ref='refs/heads/develop'), POLICY)
+            self.assertIsNotNone(p, r)
+            self.assertEqual(p['mode'], 'dry-run', r)
+            self.assertEqual(D.resolve(r, 'develop', POLICY)['mode'], 'dry-run', r)
+
+    def test_given_the_twenty_when_effective_mode_is_asked_then_dry_run_on_develop_main_and_qa(self):
+        for r in BATCH3_DRY_RUN:
+            for b in ('develop', 'main', 'qa'):
+                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
+
+    def test_given_the_twenty_then_none_is_live_and_none_has_its_old_deploy_disabled(self):
+        for r in BATCH3_DRY_RUN:
+            self.assertNotIn(r, self.D_['live_repos'], r)
+            self.assertFalse(D.old_deploy_disabled(POLICY, r), r)
+
+    def test_given_the_ten_live_pilots_then_they_are_unchanged_and_still_live_on_develop_only(self):
+        self.assertEqual(sorted(self.D_['live_repos']), sorted(LIVE))
+        for r in LIVE:
+            self.assertIn(r, self.D_['central_pilot'], r)
+            self.assertEqual(D.effective_mode(POLICY, r, 'develop'), 'live', r)
+            self.assertEqual(D.effective_mode(POLICY, r, 'main'), 'dry-run', r)
