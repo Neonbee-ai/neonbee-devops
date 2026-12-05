@@ -84,7 +84,7 @@ class MappingApplied(unittest.TestCase):
                 self.assertNotIn('env_secret_map', svc.get('develop', {}), repo)
 
 
-D_MAIN_ADDED = ('ha_host_secret', 'release_bucket_var', 'ha_probe')
+D_MAIN_ADDED = ('ha_host_secret', 'release_bucket_var', 'ha_probe', 'prod_probe')
 
 
 class PilotsUnchanged(unittest.TestCase):
