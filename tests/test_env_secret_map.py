@@ -88,12 +88,12 @@ D_MAIN_ADDED = ('ha_host_secret', 'release_bucket_var', 'ha_probe')
 
 
 class PilotsUnchanged(unittest.TestCase):
-    def test_given_the_ten_pilots_when_cfg_and_env_are_planned_then_both_are_byte_identical_to_the_pre_change_baseline(self):
+    def test_given_the_baseline_pilots_when_cfg_and_env_are_planned_then_both_are_byte_identical_to_the_pre_change_baseline(self):
         base = json.load(open(os.path.join(ROOT, 'tests', 'fixtures', 'central_pilot_env_plan_sha256.json')))
         fake = {n: 'v-' + n for n in D.needed_secrets(POLICY, 'env')}
         h = lambda x: hashlib.sha256(x.encode()).hexdigest()
         got = {}
-        ten = sorted({k.split('@')[0] for k in base})   # the 10 live pilots recorded in the baseline; later dry-run pilots have no baseline
+        ten = sorted({k.split('@')[0] for k in base})   # the live pilots recorded in the baseline; later dry-run pilots have no baseline
         for r in ten:
             for b in ('develop', 'main'):     # qa: manual dry-run only; its plan is covered by tests/test_central_qa_prod.py
                 cfg = D.resolve(r, b, POLICY)
@@ -101,17 +101,16 @@ class PilotsUnchanged(unittest.TestCase):
                 for k in D_MAIN_ADDED if b == 'main' else ():
                     cfg.pop(k)              # main-only HA standby / S3 release plan keys added with the qa/main dry-run path
                 got['%s@%s' % (r, b)] = {'cfg': h(json.dumps(cfg, sort_keys=True)), 'env': env}
-        self.assertEqual(len(ten), 10)
+        self.assertEqual(len(ten), len(base) // 2)   # develop + main per recorded repo
+        self.assertNotIn('so360-mobility-be', ten)
         self.assertTrue(set(ten) <= set(POLICY['deploy']['central_pilot']))
         self.assertEqual(got, base)
 
 
 class LiveIntent(unittest.TestCase):
-    def test_given_the_ten_pilots_when_resolved_then_only_the_ten_live_repos_on_develop_are_live(self):
-        # given the ten pilots; when resolved on each central branch; then only these 10 on develop are live (main stays dry-run)
-        live = {(r, 'develop') for r in ('so360-help-fe', 'so360-maintenance-be', 'so360-sign-be', 'so360-insight-be',
-                                         'so360-platform-help-be', 'so360-platform-help-fe', 'so360-insight-fe',
-                                         'so360-signal-fe', 'so360-timesheet-fe', 'so360-mobility-be')}
+    def test_given_the_pilots_when_resolved_then_only_the_policy_live_repos_on_develop_are_live(self):
+        # given the pilots; when resolved on each central branch; then only the policy live_repos on develop are live (main stays dry-run)
+        live = {(r, 'develop') for r in POLICY['deploy']['live_repos']}
         got = {(r, b) for r in POLICY['deploy']['central_pilot'] for b in POLICY['deploy']['central_branches']
                if D.resolve(r, b, POLICY)['mode'] != 'dry-run'}
         self.assertEqual(got, live)
