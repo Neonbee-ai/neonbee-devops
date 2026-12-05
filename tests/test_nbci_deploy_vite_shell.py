@@ -234,10 +234,11 @@ class NoSecretInTheBuild(unittest.TestCase):
                         self.assertRegex(str(v), r'^\$\{\{ secrets\.[A-Z0-9_]+ \}\}$', (s.get('name'), k))
 
 
-# ── D. the 10 pilots stay byte-identical except the intended new build values ───────────────────────
+# ── D. the baseline pilots stay byte-identical except the intended new build values ───────────────────────
 class PilotsUnchanged(unittest.TestCase):
-    def test_given_the_ten_pilots_when_resolved_then_the_config_is_byte_identical_to_main(self):
-        self.assertEqual(len(GOLDEN['resolved']), 10)
+    def test_given_the_baseline_pilots_when_resolved_then_the_config_is_byte_identical_to_main(self):
+        self.assertNotIn('so360-mobility-be', GOLDEN['resolved'])
+        self.assertTrue(set(GOLDEN['resolved']) <= set(POLICY['deploy']['central_pilot']))
         for r, per in GOLDEN['resolved'].items():
             for b, want in per.items():
                 got = D.resolve(r, b, SHIPPED)

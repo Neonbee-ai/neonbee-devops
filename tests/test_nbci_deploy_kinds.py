@@ -15,13 +15,12 @@ POLICY = json.load(open(os.path.join(ROOT, 'ci', 'policy.json')))
 # needs design first (develop host/key are its own repo secrets), so its old-caller values stay in the fixture.
 SVC_FIXTURE = os.path.join(ROOT, 'tests', 'fixtures', 'deploy_nextjs_target_vm_services.json')
 POLICY['deploy']['services'].update(json.load(open(SVC_FIXTURE))['services'])
-NEXT = ['so360-command', 'so360-mobility-pwa', 'so360-partner-portal-fe', 'so360-storefront-web-fe', 'so360-tools-fe', 'neonbee-website']
+NEXT = ['so360-command', 'so360-partner-portal-fe', 'so360-storefront-web-fe', 'so360-tools-fe', 'neonbee-website']
 OTHER_VM_BE = ['so360-command-be', 'so360-storefront-api']
 NEW = NEXT + OTHER_VM_BE
 # repo -> (develop port, main port, main pm2 name, main host secret, main extra ssh key, main kind)   [old callers]
 PARITY = {
     'so360-command': (12034, 14034, 'command-prod', 'INTERNAL_TOOLS_VM', '', 'nextjs'),
-    'so360-mobility-pwa': (6041, 8041, 'mobility-pwa-prod', 'PROD_SERVER_IP', '', 'nextjs-standalone'),
     'so360-partner-portal-fe': (6046, 8046, 'partner-portal-prod', 'PROD_SERVER_IP', '', 'nextjs'),
     'so360-storefront-web-fe': (6031, 8031, 'storefront-web-prod', 'STOREFRONT_PROD_IP', 'STOREFRONT_PROD_SSH_KEY', 'nextjs'),
     'so360-tools-fe': (6045, 8045, 'tools-prod', 'PROD_SERVER_IP', '', 'nextjs-standalone'),
