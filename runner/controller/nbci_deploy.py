@@ -340,7 +340,33 @@ def resolve(repo, branch, policy):
         cfg['release_bucket_var'] = RELEASE_BUCKET_VAR
         # contacting the HA VM (ssh probe + rsync --dry-run) is opt-in: it may be the VM serving prod (owner OK needed)
         cfg['ha_probe'] = bool(cfg['ha_host_secret']) and d.get('ha_probe') is True
+        # contacting the prod primary VM at all (ssh-keyscan, ssh probe, rsync --dry-run) is opt-in too: owner OK needed
+        cfg['prod_probe'] = d.get('prod_probe') is True
     return cfg
+
+
+def vm_contact(cfg):
+    """True when the deploy job may open a network connection to the target VM. develop/qa always (unchanged);
+    main (prod) only when policy deploy.prod_probe is true (default false: plan only, no VM contact)."""
+    return cfg.get('branch') != 'main' or cfg.get('prod_probe') is True
+
+
+def prod_vm_plan(cfg):
+    """Plan printed instead of contacting the prod VM (main, deploy.prod_probe false): secret NAMES, dirs and
+    excludes only - never a secret value or address."""
+    if vm_contact(cfg):
+        return ''
+    keys = ['CONTABO_SSH_KEY', 'DIGITALOCEAN_SSH_KEY'] + ([cfg['ssh_key_secret']] if cfg.get('ssh_key_secret') else [])
+    out = ['### prod VM (plan only - policy deploy.prod_probe is false: no ssh / ssh-keyscan / rsync to the VM)',
+           'kind: %s  mode: %s' % (cfg.get('kind', ''), cfg.get('mode', '')),
+           'target VM secret: %s' % cfg.get('server_ip_secret', ''),
+           'ssh key secrets: %s' % ', '.join(keys)]
+    if cfg.get('kind') == 'vite-shell':
+        out += ['target %s: %s (prev %s)' % (t['name'], t['nginx_root'], t.get('prev_dir', '')) for t in cfg.get('targets', [])]
+    else:
+        out += ['target dir: %s' % cfg.get('target_dir', ''), 'prev dir: %s' % cfg.get('prev_dir', ''),
+                'excludes: %s' % K.rsync_filters(cfg.get('excludes', []))]
+    return '\n'.join(out) + '\n'
 
 
 def ha_probe_script(cfg):
@@ -604,6 +630,10 @@ def main(argv):
         print(release_key(json.loads(os.environ['CFG']), argv[2]))
     elif cmd == 'ha-probe-script':   # cfg in env CFG -> shell on stdout ('' unless deploy.ha_probe is true)
         print(ha_probe_script(json.loads(os.environ['CFG'])), end='')
+    elif cmd == 'vm-contact':   # vm-contact  (cfg in env CFG) -> true/false
+        print('true' if vm_contact(json.loads(os.environ['CFG'])) else 'false')
+    elif cmd == 'prod-vm-plan':   # prod-vm-plan  (cfg in env CFG) -> plan text ('' when VM contact is allowed)
+        print(prod_vm_plan(json.loads(os.environ['CFG'])), end='')
     elif cmd == 'live-guard':   # live-guard  (cfg in env CFG) -> exit 1 with the reason when live steps must not run
         why = live_guard(json.loads(os.environ['CFG']))
         if why:

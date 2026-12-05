@@ -16,6 +16,8 @@
 # qa (staging) and main (prod) are DRY-RUN only (nbci_deploy.NEVER_LIVE + per-repo per-branch live_allow, default off); qa only via
 # manual workflow_dispatch (not in central_branches). main also plans the prod HA standby (secret name, dir, excludes; ssh/rsync
 # --dry-run to it only when policy deploy.ha_probe is true) and the S3 release copy (key + sha256 only, no upload).
+# main contacts NO prod VM by default: the SSH agent / Target VM / SSH probe / rsync (and live-only) steps are skipped and
+# a plan (secret names, dirs, excludes; never an address) is printed, unless policy deploy.prod_probe is true (owner OK).
 # The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
 # =============================================================================
 name: central-deploy
@@ -354,7 +356,16 @@ jobs:
       - name: Live guard (qa/main are dry-run only - refuse before anything touches a VM)
         run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" live-guard
 
+      - name: Prod VM plan (main, policy deploy.prod_probe false - no ssh / ssh-keyscan / rsync to the prod VM)
+        # the VM steps below are skipped on main unless deploy.prod_probe is true (owner OK): a skipped step never
+        # evaluates its env, so the prod VM address / SSH keys do not reach any step. develop/qa: this step is skipped.
+        if: ${{ env.IN_BRANCH == 'main' && fromJSON(needs.route.outputs.cfg).prod_probe != true }}
+        run: |
+          [ "$MODE" != "live" ] || { echo "::error::live on main needs VM contact (deploy.prod_probe true)"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" prod-vm-plan | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: SSH agent
+        if: ${{ (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         env:
           SSH_KEY: ${{ secrets.CONTABO_SSH_KEY }}
           SSH_KEY_DO: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
@@ -370,7 +381,7 @@ jobs:
           ssh-add -l    # public fingerprints only: compare with the key the VM accepts
 
       - name: SSH agent - per-service VM key (policy ssh_key_secret, e.g. STOREFRONT_PROD_SSH_KEY)
-        if: ${{ fromJSON(needs.route.outputs.cfg).ssh_key_secret != '' }}
+        if: ${{ fromJSON(needs.route.outputs.cfg).ssh_key_secret != '' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         env:
           # each allowed key mapped by name (nbci_deploy_kinds.SSH_KEY_SECRETS); never a dynamic secrets lookup
           NBS_INTERNAL_TOOLS_SSH_KEY: ${{ secrets.INTERNAL_TOOLS_SSH_KEY }}
@@ -383,6 +394,7 @@ jobs:
           ssh-add -l
 
       - name: Target VM (policy target_host_secret; default develop SERVER_IP, main PROD_SERVER_IP)
+        if: ${{ (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         env:
           # each allowed host mapped by name (nbci_deploy_kinds.HOST_SECRETS); never a dynamic secrets lookup
           NBS_SERVER_IP: ${{ secrets.SERVER_IP }}
@@ -396,6 +408,7 @@ jobs:
           echo "SERVER_IP=$hv" >> "$GITHUB_ENV"    # masked in logs (secret value); later steps read $SERVER_IP
 
       - name: SSH probe (fail early and say which secret scope to fix)
+        if: ${{ (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
           # 2026-12-02: the old per-repo workflows ran with the CALLER repo's secrets (so360-help-fe has its own
           # CONTABO_SSH_KEY / SERVER_IP / PROD_SERVER_IP); this repo only sees the older org-level ones -> publickey denied.
@@ -405,7 +418,7 @@ jobs:
             exit 1; }
 
       - name: Node ABI must match the VM (live backend only; native modules ship prebuilt)
-        if: ${{ needs.route.outputs.mode == 'live' && (needs.route.outputs.kind == 'backend' || needs.route.outputs.kind == 'nextjs') }}
+        if: ${{ needs.route.outputs.mode == 'live' && (needs.route.outputs.kind == 'backend' || needs.route.outputs.kind == 'nextjs') && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           r=$(node -p process.versions.modules)
@@ -414,7 +427,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" abi-check "$r" "$v"
 
       - name: rsync the artifact (--dry-run unless mode is live)
-        if: ${{ needs.route.outputs.kind != 'vite-shell' }}
+        if: ${{ needs.route.outputs.kind != 'vite-shell' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
           tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
@@ -556,7 +569,7 @@ jobs:
           rm -f "$RUNNER_TEMP"/env.*
 
       - name: Activate, verify new pid online, health-check, auto-restore on failure (live backend only)
-        if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' }}
+        if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
           nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
           pm2n=$($nb get pm2_name)
@@ -635,7 +648,7 @@ jobs:
 
       # ── Shell host (vite-shell, Pulse b4a3b772): runner/controller/nbci_deploy_kinds.py ───────────────────────
       - name: Ship the Shell targets - rsync each (--dry-run unless live), then bundle check + nginx -t/reload, auto-restore on failure
-        if: ${{ needs.route.outputs.kind == 'vite-shell' }}
+        if: ${{ needs.route.outputs.kind == 'vite-shell' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
           K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
           ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
@@ -671,7 +684,7 @@ jobs:
 
       # ── Next.js kinds (Pulse b4a3b772): runner/controller/nbci_deploy_kinds.py ───────────────────────────────
       - name: Activate the Next.js app under pm2, health-check, auto-restore on failure (live nextjs kinds only)
-        if: ${{ needs.route.outputs.mode == 'live' && startsWith(needs.route.outputs.kind, 'nextjs') }}
+        if: ${{ needs.route.outputs.mode == 'live' && startsWith(needs.route.outputs.kind, 'nextjs') && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
           D="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
           K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"

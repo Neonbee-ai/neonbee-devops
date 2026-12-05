@@ -243,7 +243,7 @@ class PilotsUnchanged(unittest.TestCase):
             for b, want in per.items():
                 got = D.resolve(r, b, SHIPPED)
                 if b == 'main':     # main-only HA standby / S3 release plan keys (qa/main dry-run path); everything else unchanged
-                    got = {k: v for k, v in got.items() if k not in ('ha_host_secret', 'release_bucket_var', 'ha_probe')}
+                    got = {k: v for k, v in got.items() if k not in ('ha_host_secret', 'release_bucket_var', 'ha_probe', 'prod_probe')}
                 self.assertEqual(json.dumps(got, sort_keys=True), json.dumps(want, sort_keys=True), (r, b))
 
     def test_given_the_five_fe_pilots_on_develop_then_only_supabase_environment_and_default_core_api_are_added(self):
@@ -296,7 +296,7 @@ class ShellWiring(unittest.TestCase):
 
     def test_given_a_shell_deploy_then_it_is_dry_run_unless_live_and_restores_on_failure(self):
         st = step('deploy', 'Ship the Shell')
-        self.assertEqual(st['if'], "${{ needs.route.outputs.kind == 'vite-shell' }}")
+        self.assertEqual(st['if'], "${{ needs.route.outputs.kind == 'vite-shell' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}")    # main: deploy.prod_probe (Pulse b4a3b772)
         self.assertIn('--dry-run', st['run'])
         self.assertIn('rollback snapshot failed', st['run'])
         self.assertIn('RESTORE FAILED', st['run'])

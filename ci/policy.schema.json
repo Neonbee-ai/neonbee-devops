@@ -138,6 +138,7 @@
         "central_branches": { "type": "array", "items": { "type": "string" } },
         "live_branches": { "type": "array", "items": { "type": "string" } },
         "ha_probe": { "type": "boolean", "description": "true = the main dry-run step ssh-probes and rsync --dry-runs the prod HA standby VM (may be serving prod: owner OK only); default false = plan only" },
+        "prod_probe": { "type": "boolean", "description": "true = on main (prod) the deploy job contacts the prod primary VM (ssh-keyscan, ssh probe, rsync --dry-run; owner OK only); default false = plan only, the prod VM secrets never reach a step" },
         "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 70 },
         "central_planned": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
         "live_repos": { "type": "array", "items": { "type": "string" } },
