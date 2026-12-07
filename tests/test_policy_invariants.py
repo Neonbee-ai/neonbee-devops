@@ -105,9 +105,9 @@ class UserDecisions(unittest.TestCase):
         self.assertNotRegex(json.dumps(POLICY).lower(), r'sub_budget|sub-budget')
         self.assertNotIn('sub_budgets', json.load(open(SCHEMA_PATH))['properties']['budget']['properties'])
 
-    def test_given_budget_then_all_vms_together_run_at_most_5_hours_a_day(self):
-        # user decision 2026-12-07: total VM time per UTC day is at most 5 hours (300 min)
-        self.assertLessEqual(POLICY['budget']['daily_vm_min'], 300)
+    def test_given_budget_then_all_vms_together_run_at_most_10_hours_a_day(self):
+        # user decision 2026-12-07: total VM time per UTC day is at most 10 hours (600 min)
+        self.assertLessEqual(POLICY['budget']['daily_vm_min'], 600)
         self.assertGreater(POLICY['budget']['daily_vm_min'], 0)
 
     def test_given_packed_vm_then_it_accepts_jobs_while_one_max_job_can_still_finish(self):
