@@ -30,9 +30,9 @@
     "stuck_job_s": 1200
   },
   "budget": {
-    "_doc": "ONE daily budget for the whole platform (user decision 2026-12-02): every controller process (main + org-scaler) adds its spend to the same shared ledger (runner/controller/nbci_ledger.py) and gates on the total. No role has its own share.",
+    "_doc": "ONE daily budget for the whole platform (user decision 2026-12-02): every controller process (main + org-scaler) adds its spend to the same shared ledger (runner/controller/nbci_ledger.py) and gates on the total. No role has its own share. daily_vm_min = 300 (5 VM-hours/day, user decision 2026-12-07): at the cap no gate/AQA VM starts until 00:00 UTC; deploy VMs are exempt.",
     "daily_usd": 4,
-    "daily_vm_min": 3000
+    "daily_vm_min": 300
   },
   "guard": {
     "max_vms": 8,

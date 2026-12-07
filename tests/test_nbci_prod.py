@@ -556,16 +556,28 @@ class AqaIdempotentCreate(unittest.TestCase):
             raise RuntimeError('unexpected ' + path)
         return gh
 
-    def _run(self, G, st):
+    def _run(self, G, st, enabled=True):
         nbci.EVENTS['aqa'] = [{'repo': 'so360-forms-be', 'run': {'id': 2, 'name': 'Deploy', 'event': 'push', 'conclusion': 'success',
                                'head_branch': 'develop', 'head_sha': 'd' * 40, 'workflow_id': 9, 'html_url': ''}}]
         st['aqa_bundle'] = 'f' * 40
         dry, nbci.DRY = nbci.DRY, False
         saved, nbci.save_state = nbci.save_state, (lambda s: None)
         load = nbci.L.load        # create path under test: independent of a release-time contract_ready=false hold
-        nbci.L.load = lambda p: dict(load(p), contract_ready=True) if p.endswith('aqa.json') else load(p)
+        nbci.L.load = lambda p: dict(load(p), contract_ready=True, enabled=enabled) if p.endswith('aqa.json') else load(p)
         try: nbci.aqa_trigger(self._gh(), G, st, NOW, '2026-11-27', [])
         finally: nbci.DRY = dry; nbci.save_state = saved; nbci.L.load = load
+
+    def test_given_aqa_is_disabled_then_no_vm_create_is_sent_and_the_event_is_held(self):
+        # user decision 2026-12-07: ci/aqa.json enabled=false -> AQA never creates a VM
+        posts, st = [], fresh_state()
+        class G:
+            def compute(self, p, m='GET', b=None):
+                if m == 'POST': posts.append(p)
+                return {'items': []}
+            def wait_op(self, op, z, t): return op
+        self._run(G(), st, enabled=False)
+        self.assertEqual(posts, [])
+        self.assertEqual(len(st.get('aqa_pending', [])), 1)
 
     def test_given_a_develop_deploy_then_the_replay_range_is_main_to_head(self):
         seen = []
@@ -581,8 +593,10 @@ class AqaIdempotentCreate(unittest.TestCase):
                                'head_branch': 'develop', 'head_sha': 'd' * 40, 'workflow_id': 9, 'html_url': ''}}]
         st['aqa_bundle'] = 'f' * 40
         saved, nbci.save_state = nbci.save_state, (lambda s: None)
+        load = nbci.L.load        # AQA on for this test, whatever ci/aqa.json says today
+        nbci.L.load = lambda p: dict(load(p), enabled=True) if p.endswith('aqa.json') else load(p)
         try: nbci.aqa_trigger(gh, G(), st, NOW, '2026-11-27', [])
-        finally: nbci.save_state = saved
+        finally: nbci.save_state = saved; nbci.L.load = load
         self.assertTrue(any('/compare/main...' + 'd' * 40 in p for p in seen), seen)
 
     def test_given_a_red_develop_deploy_then_one_alert_per_repo_branch_and_a_second_is_deduped(self):
