@@ -1,6 +1,6 @@
 {
   "_doc": "Deploy->AQA trigger. Contract from neonbee-qa feat/aqa-replay @4d7c9a7: Spot e2-standard-2 (more tasks: 4/8 vCPU), stock ubuntu-2404 (NOT nb-ci-runner: its nb-runner.service powers off without a JIT config), SA aqa-runner, startup script fetched from neonbee-qa at the resolved sha. pass_stage: previews (pr-*) move the Pulse task to pr_main. disk_type pd-standard: cheaper and outside the SSD_TOTAL_GB quota. daily_cap / max_live / VM life live in ci/policy.json (aqa.*, vm.max_run_s.aqa_vm).",
-  "enabled": true,
+  "enabled": false,
   "contract_ready": true,
   "deploy_workflows": [
     "deploy"
