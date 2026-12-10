@@ -36,10 +36,13 @@ for i in $(seq 1 $SLOTS); do
   [ -f $d/.runner ] && continue
   mkdir -p $d && tar xzf /opt/runner-dist/r.tgz -C $d
   [ "$first" = 1 ] && { $d/bin/installdependencies.sh; first=0; }
-  printf 'RUNNER_TOOLSDIRECTORY=/opt/hostedtoolcache\nACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/nb-disk-guard.sh\n' >> $d/.env
+  # '>' not '>>': a re-run after a failed config.sh must not append the lines twice.
+  printf 'RUNNER_TOOLSDIRECTORY=/opt/hostedtoolcache\nACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/nb-disk-guard.sh\n' > $d/.env
   chown -R runner: $d
+  set +x   # never trace the registration token into a log
   sudo -u runner -H $d/config.sh --unattended --url https://github.com/Neonbee-ai --token "$RT" \
     --name "contabo-ci-$i" --labels "$LABELS" --runnergroup Default --work _work --replace
+  set -x
   (cd $d && ./svc.sh install runner && ./svc.sh start)
 done
 # firewall: ssh only
