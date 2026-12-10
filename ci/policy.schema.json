@@ -292,6 +292,15 @@
           }
         }
       }
+    },
+    "runs_on_guard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "_doc": { "type": "string" },
+        "mode": { "enum": ["off", "warn", "enforce"] }
+      }
     }
   }
 }
