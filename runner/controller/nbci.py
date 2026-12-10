@@ -1128,20 +1128,23 @@ def tick(gh, gcp, st, mode='scale'):
             c_v = dict(byname.get(v['cls'], byname[DEFAULT_CLS]), slots=v['slots'])
             pending[v['cls']] = pending.get(v['cls'], 0) + L.free_slots(v, c_v, rby, now, MAX_VM_S, JOB_MAX_S)
     waiting = [j for j in jobs if now - j['created'] >= 3]
+    # GCP is overflow only: a VM is bought for a job only after routing.overflow_wait_s with no idle contabo-ci-*
+    # runner left for its labels. The Moonhive org scaler has no external runners and keeps buying at once.
+    buy = waiting if SCALER else L.overflow_jobs(waiting, rs, now)
     live_by = {}
     for v in live:
         if v['status'] in L.LIVE: live_by[v['cls']] = live_by.get(v['cls'], 0) + 1
-    want = L.plan_packed(waiting, pending, classes, now, live_by_class=live_by)
+    want = L.plan_packed(buy, pending, classes, now, live_by_class=live_by)
     served = st.setdefault('served', {})
     for k in [k for k, t in served.items() if now - t > 2 * L.SERVE_WINDOW_S]:
         del served[k]
     live_cls = {L.base_class(v['cls'], byname) for v in live if v['status'] in L.LIVE}     # a legacy-s VM serves legacy jobs
-    stuck = L.stuck_jobs(waiting, served, live_cls, classes, now, STUCK_JOB_S)
+    stuck = L.stuck_jobs(buy, served, live_cls, classes, now, STUCK_JOB_S)
     if stuck:
         for jid in stuck: served.pop(str(jid), None)
         EVENTS['need_full_poll'] = True      # re-poll the queue next pass; the cleared marks let it re-buy a VM
         log('stuck jobs: served mark cleared, VM re-bought next pass', stuck)
-    want, serve_for = L.serve_plan(want, waiting, served, now, classes)     # per create: only its own class's jobs
+    want, serve_for = L.serve_plan(want, buy, served, now, classes)     # per create: only its own class's jobs
     if warm_on and warm.get('class') in byname:        # warm floor: bought without a queued job, so after cap_creates
         nw = L.warm_want(live, warm, now, MAX_VM_S, JOB_MAX_S + L.NO_JOB_STARTUP_S) - sum(1 for c in want if c['name'] == warm['class'])
         if nw > 0:
@@ -1231,8 +1234,7 @@ def tick(gh, gcp, st, mode='scale'):
         # aqa-* registrations only on a sweep pass (the full instance list); nbci-* every pass (our VMs suffice)
         stale = L.stale_runner(r, names) and (all_names is not None or not r['name'].startswith('aqa-')) and not SCALER
         if not HANDS_OFF and not stale:
-            stale = r['status'] == 'offline' and not r['busy'] and r['name'].startswith(STALE) and \
-                L.vm_of(r['name'], names) is None and not r['name'].startswith('nbci-ctl-')
+            stale = L.legacy_stale(r, names, STALE)
         if stale:
             log('deregister offline runner', r['name'])
             if not DRY:
@@ -1248,7 +1250,7 @@ def tick(gh, gcp, st, mode='scale'):
         if new: day['fallback'] += 1
         alert(('GCP cannot start VMs (%s): jobs wait (fallback runner: %s)' % (failing, fb.get('runner') or 'none'))
               if new else 'GCP started a VM again (fallback runner: %s)' % (fb.get('runner') or 'none'))
-    if fb.get('runner') and fb['runner'] in rby:
+    if fb.get('runner') and fb['runner'] in rby and not L.external_runner(fb['runner']):
         set_fallback(gh, rby[fb['runner']], st['fallback'], fb['labels'])
     # alerts: long queue, bypass
     late = []

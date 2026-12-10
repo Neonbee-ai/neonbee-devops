@@ -674,6 +674,44 @@ def free_slots(vm, c, runners, now, max_s, job_max_s):
 
 
 ROUTE_SPILL_S = P.get('routing.route_spill_s')
+OVERFLOW_WAIT_S = P.get('routing.overflow_wait_s')
+EXTERNAL_PREFIXES = tuple(P.get('routing.external_runner_prefixes'))
+
+
+def external_runner(name, prefixes=EXTERNAL_PREFIXES):
+    """A persistent runner the controller does not own (contabo-ci-*: no VM, no JIT). Never deregistered, relabelled
+    or swept; only counted as capacity by overflow_jobs."""
+    return bool(name) and bool(prefixes) and name.startswith(tuple(prefixes))
+
+
+def runner_labels(r):
+    return lower(l['name'] if isinstance(l, dict) else l for l in r.get('labels', []))
+
+
+def overflow_jobs(waiting, runners, now, wait_s=OVERFLOW_WAIT_S, prefixes=EXTERNAL_PREFIXES):
+    """GCP is overflow only (2026-12-10): the waiting jobs a VM may be bought for. A job qualifies once it has waited
+    >= wait_s AND no online, idle external runner carrying all its labels is left for it; each idle external runner
+    absorbs one job (oldest first), so a burst beyond the external pool still overflows. runners: the org runner list
+    the pass already fetched (no extra API call). Order of `waiting` is kept."""
+    idle = [runner_labels(r) for r in runners if external_runner(r.get('name'), prefixes)
+            and r.get('status') == 'online' and not r.get('busy')]
+    absorbed = set()
+    for j in sorted(waiting, key=lambda j: j.get('created', now)):
+        if now - j.get('created', now) < wait_s:
+            continue
+        want = lower(j['labels'])
+        k = next((i for i, labs in enumerate(idle) if want <= labs), None)
+        if k is not None:
+            idle.pop(k); absorbed.add(id(j))
+    return [j for j in waiting if now - j.get('created', now) >= wait_s and id(j) not in absorbed]
+
+
+def legacy_stale(r, live_vm_names, stale_prefixes):
+    """HANDS_OFF=0 sweep: an offline, idle registration with a legacy prefix whose VM is gone. Never the controller's
+    nb-ctl runners and never an external runner (contabo-ci-* matches the legacy 'contabo' prefix but is persistent)."""
+    n = r['name']
+    return r.get('status') == 'offline' and not r.get('busy') and n.startswith(tuple(stale_prefixes)) and \
+        vm_of(n, live_vm_names) is None and not n.startswith('nbci-ctl-') and not external_runner(n)
 
 
 def aqa_max_live(cfg_max, ci_waiting):
@@ -844,6 +882,8 @@ def deregister_runners(gh, org, runners, log=lambda *a: None):
     Other errors are logged and do not block the delete (the registration goes stale on its own)."""
     ok = True
     for r in runners:
+        if external_runner(r.get('name')):
+            continue            # persistent contabo-ci-*: not ours, never deregistered
         try:
             gh('orgs/%s/actions/runners/%s' % (org, r['id']), 'DELETE')
         except RuntimeError as e:
@@ -875,7 +915,8 @@ def images_to_delete(imgs):
 def stale_runner(r, live_vm_names, now_unused=None):
     """An offline, idle nbci-*/aqa-* registration whose VM is gone. The controller's own nb-ctl runners never."""
     n = r['name']
-    if r.get('busy') or r.get('status') != 'offline' or n.startswith('nbci-ctl-') or not n.startswith(('nbci-', 'aqa-')):
+    if r.get('busy') or r.get('status') != 'offline' or n.startswith('nbci-ctl-') or not n.startswith(('nbci-', 'aqa-')) \
+            or external_runner(n):
         return False
     return vm_of(n, live_vm_names) is None
 

@@ -44,10 +44,12 @@
     "routing": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["serve_window_s", "route_spill_s", "stuck_job_s"],
+      "required": ["serve_window_s", "route_spill_s", "stuck_job_s", "overflow_wait_s", "external_runner_prefixes"],
       "properties": {
         "serve_window_s": { "type": "integer", "minimum": 60 },
         "route_spill_s": { "type": "integer", "minimum": 0 },
+        "overflow_wait_s": { "type": "integer", "minimum": 0 },
+        "external_runner_prefixes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "stuck_job_s": { "type": "integer", "minimum": 300 }
       }
     },

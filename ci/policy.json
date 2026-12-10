@@ -27,12 +27,14 @@
   "routing": {
     "serve_window_s": 900,
     "route_spill_s": 90,
+    "overflow_wait_s": 120,
+    "external_runner_prefixes": ["contabo-ci-"],
     "stuck_job_s": 1200
   },
   "budget": {
-    "_doc": "ONE daily budget for the whole platform (user decision 2026-12-02): every controller process (main + org-scaler) adds its spend to the same shared ledger (runner/controller/nbci_ledger.py) and gates on the total. No role has its own share. daily_vm_min = 0 = no VM-minutes cap (user decision 2026-12-07: limit removed; was 600, 300): at the cap no gate/AQA VM starts until 00:00 UTC; deploy VMs are exempt.",
+    "_doc": "ONE daily budget for the whole platform (user decision 2026-12-02): every controller process (main + org-scaler) adds its spend to the same shared ledger (runner/controller/nbci_ledger.py) and gates on the total. No role has its own share. daily_vm_min = hard cap on VM-minutes per UTC day (600; user decision 2026-12-10, GCP is overflow-only behind the always-on contabo-ci-* runners; was 0 = off 2026-12-07, before that 600, 300): at the cap no gate/small/large/untrusted/legacy VM and no AQA VM starts until 00:00 UTC; deploy and legacy-prod VMs (priority 0, standard) are exempt (nbci_logic.minutes_room).",
     "daily_usd": 4,
-    "daily_vm_min": 0
+    "daily_vm_min": 600
   },
   "guard": {
     "max_vms": 8,
