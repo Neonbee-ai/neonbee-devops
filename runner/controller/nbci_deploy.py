@@ -181,10 +181,16 @@ def fresh(seen, pl, now, window_s):
     return True
 
 
-def handle_pushes(gh, pushes, policy, seen, now, dry, log):
+def last_key(repo, branch):
+    return '%s@%s' % (repo, branch)
+
+
+def handle_pushes(gh, pushes, policy, seen, now, dry, log, last=None):
     """Dispatch the central deploy for each pilot push. Never raises (a failed dispatch must not stall the controller;
-    the old per-repo workflow still deploys). Returns the plans acted on."""
+    the old per-repo workflow still deploys). Returns the plans acted on. `last` (controller state deploy_last) records
+    the sha dispatched per repo@branch so the push catch-up never dispatches it a second time."""
     done = []
+    last = {} if last is None else last
     for p in pushes:
         pl = plan(p, policy)
         if not pl or not fresh(seen, pl, now, _deploy(policy)['dedupe_s']):
@@ -200,8 +206,60 @@ def handle_pushes(gh, pushes, policy, seen, now, dry, log):
                 log('central deploy dispatch failed', pl, e)
                 seen.pop('%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), None)   # a retry may dispatch it again
                 continue
+        last[last_key(pl['repo'], pl['branch'])] = pl['sha']
         done.append(pl)
     return done
+
+
+# ── push catch-up ───────────────────────────────────────────────────────────────────────────────────
+# The webhook is the only trigger for a push (push is not redelivered: old pushes would raise false BYPASS alerts).
+# 2026-12-10 the receiver was down 06:17-17:09 UTC and a merge to so360-accounting-be develop was never deployed. The
+# catch-up compares each live repo@branch head with the last sha dispatched and dispatches a missed head once.
+
+def catchup_targets(policy):
+    """(repo, branch) pairs a push would deploy LIVE. Dry-run pairs are not reconciled (a missed dry run deploys nothing)."""
+    d = _deploy(policy)
+    return [(r, b) for r in d['central_pilot'] for b in d['central_branches'] if effective_mode(policy, r, b) == 'live']
+
+
+def catchup_action(last_sha, head):
+    """'baseline' (first sight: record the head, never dispatch), 'none' (head already dispatched) or 'dispatch'."""
+    if not last_sha:
+        return 'baseline'
+    return 'none' if last_sha == head else 'dispatch'
+
+
+def head_sha(gh, org, repo, branch):
+    """Branch head sha: one API call. Raises on an API error or an unexpected answer."""
+    sha = ((gh('repos/%s/%s/git/ref/heads/%s' % (org, repo, branch)) or {}).get('object') or {}).get('sha') or ''
+    if not RE_SHA.match(sha):
+        raise ValueError('no head sha for %s@%s' % (repo, branch))
+    return sha
+
+
+def catchup(gh, policy, org, last, seen, now, dry, log):
+    """Reconcile every live repo@branch head against `last`; dispatch a missed head through handle_pushes (same plan,
+    same `seen` dedupe as a webhook push). Never raises per repo: one API error does not stop the others.
+    Returns the plans dispatched for missed pushes (each one is a push the webhook lost)."""
+    missed = []
+    for repo, branch in catchup_targets(policy):
+        k = last_key(repo, branch)
+        try:
+            head = head_sha(gh, org, repo, branch)
+        except Exception as e:
+            log('push catch-up: head lookup failed', k, str(e)[:200])
+            continue
+        act = catchup_action(last.get(k), head)
+        if act == 'baseline':
+            last[k] = head
+            log('push catch-up: baseline', k, head[:7])
+        elif act == 'dispatch':
+            missed += handle_pushes(gh, [{'_repo': repo, 'ref': 'refs/heads/' + branch, 'after': head}], policy, seen, now, dry, log, last)
+    return missed
+
+
+def missed_text(pl):
+    return 'missed push deployed by catch-up: %s %s %s (webhook lost; central deploy dispatched now)' % (pl['repo'], pl['branch'], pl['sha'][:7])
 
 
 # ── artifact layout ─────────────────────────────────────────────────────────────────────────────────

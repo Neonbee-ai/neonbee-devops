@@ -1267,9 +1267,10 @@ def tick(gh, gcp, st, mode='scale'):
             ', spend capped' if spend == 'capped' else (', VM-minutes cap' if not vm_room else '')), key='queue', window_s=3600)
     if not SCALER:          # Phase 5: pilot repos' develop/main pushes -> repository_dispatch nb-deploy (pilot list = canary)
         try:
-            D.handle_pushes(gh, pushes, P.POLICY, st.setdefault('deploy_seen', {}), now, DRY, log)
+            D.handle_pushes(gh, pushes, P.POLICY, st.setdefault('deploy_seen', {}), now, DRY, log, st.setdefault('deploy_last', {}))
         except Exception as e:      # central deploy must never stall the controller cycle
             log('central deploy hook failed', e)
+        _safe(push_catchup, gh, st, now)
         try:                        # Phase 6: pilot repos' PR events -> repository_dispatch nb-gate (pilot list = canary)
             GT.handle_prs(gh, prs, P.POLICY, st.setdefault('gate_seen', {}), now, DRY, log, st.setdefault('gate_pending', {}))
             GT.sweep(gh, st['gate_pending'], P.POLICY, now, DRY, log, alert)
@@ -1438,6 +1439,24 @@ def request_dns(gh, ip):
     gh(path, 'PUT', body); log('dns update requested', NBCI_HOST, '->', ip)
 
 
+CATCHUP_S = P.get('deploy.catchup_s', POL)
+
+
+def push_catchup(gh, st, now):
+    """Push catch-up: after a start, when the receiver comes back and every deploy.catchup_s, dispatch any live
+    repo@branch head the webhook never delivered (one API call per live repo@branch; skipped while the rate limit is low)."""
+    if SCALER or gh.low() or not (EVENTS.pop('catchup_now', False) or every(st, 'push_catchup', CATCHUP_S, now)):
+        return []
+    missed = D.catchup(gh, P.POLICY, ORG, st.setdefault('deploy_last', {}), st.setdefault('deploy_seen', {}), now, DRY, log)
+    for pl in missed:
+        notify(st, D.missed_text(pl), key='missed-push:%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), window_s=86400)
+    return missed
+
+
+def start_text(ref, dry, hook_up):
+    return 'controller restarted (ref %s, DRY_RUN=%d, webhook receiver %s)' % (ref, dry, 'up' if hook_up else 'DOWN')
+
+
 def redeliver(gh, st):
     """Redeliver the GitHub App's failed webhook deliveries of the last 24 h (once per delivery GUID)."""
     h = {'Authorization': 'Bearer ' + gh.jwt(), 'Accept': 'application/vnd.github+json'}
@@ -1542,12 +1561,14 @@ def main():
     except Exception as e:
         log('webhook receiver off (polling only):', e)
     EVENTS['redeliver_now'] = True       # deliveries that failed while we were down (the full poll covers jobs; this covers runs/PRs)
-    notify_systemd('READY=1'); notify(st, 'controller restarted (ref %s, DRY_RUN=%d)' % (_ref(), DRY), key='started', window_s=60)
+    EVENTS['catchup_now'] = True         # pushes sent while we were down are never redelivered: reconcile branch heads
+    notify_systemd('READY=1'); notify(st, start_text(_ref(), DRY, HOOK['up']), key='started', window_s=60)
     while True:
         t = time.time()
         try:
             if not SCALER and not HOOK['up'] and start_hook(gh, gcp, st, t):
                 EVENTS['redeliver_now'] = True       # replay what failed while the receiver was down
+                EVENTS['catchup_now'] = True         # and deploy pushes it lost (push is not redelivered)
                 notify(st, 'webhook receiver up after %d failed start(s)' % HOOK['fails'], key='hook_up', window_s=60)
         except Exception as e: log('hook retry error', str(e)[:300])
         try: tick(gh, gcp, st)

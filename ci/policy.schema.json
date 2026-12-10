@@ -131,7 +131,7 @@
     },
     "deploy": {
       "type": "object", "additionalProperties": false,
-      "required": ["mode", "event_type", "actor_login", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "central_planned", "live_repos", "dedupe_s", "cf_purge", "swagger", "services"],
+      "required": ["mode", "event_type", "actor_login", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "central_planned", "live_repos", "dedupe_s", "catchup_s", "cf_purge", "swagger", "services"],
       "properties": {
         "_doc": { "type": "string" },
         "mode": { "enum": ["dry-run", "live"] },
@@ -147,6 +147,7 @@
         "central_planned": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
         "live_repos": { "type": "array", "items": { "type": "string" } },
         "dedupe_s": { "type": "integer", "minimum": 0 },
+        "catchup_s": { "type": "integer", "minimum": 60, "description": "Push catch-up safety interval (s): live repo@branch heads not yet dispatched are deployed once. Also runs at start and when the webhook receiver comes back up." },
         "cf_purge": { "type": "object", "additionalProperties": false, "required": ["zone_secret", "token_secret"],
                       "properties": { "zone_secret": { "type": "string" }, "token_secret": { "type": "string" } } },
         "swagger": { "type": "object", "additionalProperties": false, "required": ["repo", "branch", "dir", "token_secret", "fetch_s", "ssh_connect_s", "paths"],
