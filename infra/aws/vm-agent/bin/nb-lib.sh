@@ -13,7 +13,7 @@ NB_ROOT=${NB_ROOT:-/opt/neonbee}
 NB_STATE=${NB_STATE:-/var/lib/nb-agent}
 NB_LOG_DIR=${NB_LOG_DIR:-/var/log/nb-agent}
 NB_USER=${NB_USER:-neonbee}
-NB_KEEP_RELEASES=${NB_KEEP_RELEASES:-3}
+NB_KEEP_RELEASES=${NB_KEEP_RELEASES:-2}
 export PM2_HOME=${PM2_HOME:-$NB_ROOT/.pm2}
 
 # shellcheck disable=SC1090
