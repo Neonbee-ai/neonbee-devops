@@ -185,6 +185,20 @@ def last_key(repo, branch):
     return '%s@%s' % (repo, branch)
 
 
+def stale_push(gh, org, pl, push, last_sha):
+    """True when a webhook push must NOT be deployed because a newer head of its repo@branch was already dispatched
+    (a late or out-of-order delivery, e.g. after the catch-up deployed the head). No API call when nothing was
+    dispatched yet, the sha is the one dispatched, the push builds on it (`before` == last) or the push is a branch head
+    read by the catch-up (`_head`). Otherwise ONE compare call last...sha: 'behind'/'identical' (sha is an ancestor of
+    what is live) -> stale; 'ahead' or 'diverged' (force-push / rewritten history) -> deploy. Raises on an API error."""
+    if not last_sha or last_sha == pl['sha'] or push.get('before') == last_sha or push.get('_head'):
+        return False
+    st = (gh('repos/%s/%s/compare/%s...%s?per_page=1' % (org, pl['repo'], last_sha, pl['sha'])) or {}).get('status')
+    if st not in ('ahead', 'behind', 'identical', 'diverged'):
+        raise ValueError('compare status %r' % (st,))
+    return st in ('behind', 'identical')
+
+
 def handle_pushes(gh, pushes, policy, seen, now, dry, log, last=None):
     """Dispatch the central deploy for each pilot push. Never raises (a failed dispatch must not stall the controller;
     the old per-repo workflow still deploys). Returns the plans acted on. `last` (controller state deploy_last) records
@@ -194,6 +208,17 @@ def handle_pushes(gh, pushes, policy, seen, now, dry, log, last=None):
     for p in pushes:
         pl = plan(p, policy)
         if not pl or not fresh(seen, pl, now, _deploy(policy)['dedupe_s']):
+            continue
+        k = last_key(pl['repo'], pl['branch'])
+        try:
+            if stale_push(gh, _deploy(policy)['devops_repo'].split('/')[0], pl, p, last.get(k)):
+                log('central deploy skipped: older than the head already dispatched', pl, last[k][:7])
+                continue
+        except Exception as e:
+            # fail safe = no deploy: a skipped head is dispatched by the next push catch-up (head != last), while a
+            # wrongly deployed older sha would roll back live code until the dedupe window expires
+            log('central deploy skipped: ancestry check failed, catch-up will deploy the head', pl, str(e)[:200])
+            seen.pop('%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), None)
             continue
         path, body = dispatch_request(pl, policy)
         if dry:
@@ -206,7 +231,7 @@ def handle_pushes(gh, pushes, policy, seen, now, dry, log, last=None):
                 log('central deploy dispatch failed', pl, e)
                 seen.pop('%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), None)   # a retry may dispatch it again
                 continue
-        last[last_key(pl['repo'], pl['branch'])] = pl['sha']
+        last[k] = pl['sha']
         done.append(pl)
     return done
 
@@ -254,7 +279,7 @@ def catchup(gh, policy, org, last, seen, now, dry, log):
             last[k] = head
             log('push catch-up: baseline', k, head[:7])
         elif act == 'dispatch':
-            missed += handle_pushes(gh, [{'_repo': repo, 'ref': 'refs/heads/' + branch, 'after': head}], policy, seen, now, dry, log, last)
+            missed += handle_pushes(gh, [{'_repo': repo, 'ref': 'refs/heads/' + branch, 'after': head, '_head': True}], policy, seen, now, dry, log, last)
     return missed
 
 
