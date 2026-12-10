@@ -20,6 +20,7 @@ BATCH2 = ('so360-sign-be', 'so360-insight-be', 'so360-platform-help-be', 'so360-
 BATCH5 = ('so360-chat-be', 'so360-chat-fe', 'so360-accounting-fe', 'so360-client-portal-pwa')   # batch 5: passed the full central dry-run on develop 2026-12-05, live on Dev only
 BATCH6 = ('so360-connect-fe', 'so360-crm-fe', 'so360-dailystore-admin-fe', 'so360-documents-be')   # batch 6: passed the full central dry-run on develop 2026-12-05, live on Dev only
 BATCH7 = ('so360-accounting-be', 'so360-contentforge-be', 'so360-documents-fe', 'so360-flow-be', 'so360-flow-fe', 'so360-folio-be', 'so360-folio-fe', 'so360-forms-fe')   # batch 7: passed the full central dry-run on develop 2026-12-05, live on Dev only
+BATCH8 = ('so360-projects-fe', 'so360-maintenance-fe', 'so360-manufacturing-fe', 'so360-support-fe', 'so360-sign-fe')   # batch 8 (Phase 4 batch 1, 2026-12-10): batch-4 dry-run pilots, vite MFEs, values match the old develop callers; live on Dev only
 RETIRED = ('so360-mobility-be', 'so360-mobility-pwa')   # Mobility module retired 2026-12-05: removed from central deploy completely
 LIVE = tuple(POLICY['deploy']['live_repos'])  # read from policy (no hard-coded count): the only repos live on Dev (develop); everything else, and every repo on main/qa, stays dry-run
 # The remaining deployable repos added to central_planned (dry-run only) -> the kind their old caller maps onto
@@ -266,7 +267,8 @@ class Rollout(unittest.TestCase):
                 'so360-platform-help-fe', 'so360-insight-fe', 'so360-signal-fe', 'so360-timesheet-fe',
                 'so360-chat-be', 'so360-chat-fe', 'so360-accounting-fe', 'so360-client-portal-pwa',
                 'so360-connect-fe', 'so360-crm-fe', 'so360-dailystore-admin-fe', 'so360-documents-be',
-                'so360-accounting-be', 'so360-contentforge-be', 'so360-documents-fe', 'so360-flow-be', 'so360-flow-fe', 'so360-folio-be', 'so360-folio-fe', 'so360-forms-fe'}
+                'so360-accounting-be', 'so360-contentforge-be', 'so360-documents-fe', 'so360-flow-be', 'so360-flow-fe', 'so360-folio-be', 'so360-folio-fe', 'so360-forms-fe',
+                'so360-projects-fe', 'so360-maintenance-fe', 'so360-manufacturing-fe', 'so360-support-fe', 'so360-sign-fe'}
         # when every pilot and every planned repo is evaluated on develop, main and qa
         got = {(r, b) for r in self.ALL_REPOS for b in ('develop', 'main', 'qa') if D.effective_mode(POLICY, r, b) == 'live'}
         # then exactly these repos are live, only on develop
@@ -1236,6 +1238,7 @@ BATCH4_DRY_RUN = (
     'so360-marketing-fe', 'so360-neura-be', 'so360-neura-fe', 'so360-people-connect-be', 'so360-people-connect-fe',
     'so360-projects-be', 'so360-projects-fe', 'so360-sign-fe', 'so360-sign-public-fe', 'so360-signal-be', 'so360-sso-fe',
     'so360-subscription-be', 'so360-support-be', 'so360-support-fe', 'so360-timesheet-be')
+BATCH4_STILL_DRY = tuple(r for r in BATCH4_DRY_RUN if r not in BATCH8)   # batch 8 went live on Dev; the other 15 stay dry-run
 
 
 class DryRunPilotBatch4(unittest.TestCase):
@@ -1251,25 +1254,25 @@ class DryRunPilotBatch4(unittest.TestCase):
             self.assertIn(r, self.D_['services'], r)
 
     def test_given_the_twenty_when_a_push_lands_on_develop_then_it_is_dispatchable_as_dry_run(self):
-        for r in BATCH4_DRY_RUN:
+        for r in BATCH4_STILL_DRY:
             p = D.plan(push(repo=r, ref='refs/heads/develop'), POLICY)
             self.assertIsNotNone(p, r)
             self.assertEqual(p['mode'], 'dry-run', r)
             self.assertEqual(D.resolve(r, 'develop', POLICY)['mode'], 'dry-run', r)
 
     def test_given_the_twenty_when_effective_mode_is_asked_then_dry_run_on_develop_main_and_qa(self):
-        for r in BATCH4_DRY_RUN:
+        for r in BATCH4_STILL_DRY:
             for b in ('develop', 'main', 'qa'):
                 self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
 
     def test_given_the_twenty_then_none_is_live_and_none_has_its_old_deploy_disabled(self):
-        for r in BATCH4_DRY_RUN:
+        for r in BATCH4_STILL_DRY:
             self.assertNotIn(r, self.D_['live_repos'], r)
             self.assertFalse(D.old_deploy_disabled(POLICY, r), r)
 
     def test_given_the_live_set_then_it_is_unchanged_by_batch_four(self):
         self.assertEqual(sorted(self.D_['live_repos']), sorted(LIVE))
-        self.assertFalse(set(BATCH4_DRY_RUN) & set(LIVE))
+        self.assertFalse(set(BATCH4_STILL_DRY) & set(LIVE))
 
 
 class LiveOnDevBatch5(unittest.TestCase):
@@ -1365,3 +1368,40 @@ class LiveOnDevBatch7(unittest.TestCase):
             for b in ('main', 'qa'):
                 p = D.plan(push(repo=r, ref='refs/heads/' + b), POLICY)
                 self.assertTrue(p is None or p['mode'] == 'dry-run', (r, b))
+
+
+class LiveOnDevBatch8(unittest.TestCase):
+    """Batch 8 (Phase 4 batch 1: projects-fe, maintenance-fe, manufacturing-fe, support-fe, sign-fe): live on Dev (develop) only through the central deploy."""
+    D_ = POLICY['deploy']
+
+    def test_given_batch_eight_when_policy_is_read_then_each_is_a_live_pilot_with_its_old_deploy_disabled(self):
+        # given the shipped policy; when reading batch 8; then each is a pilot, in live_repos, with old_deploy_disabled true
+        for r in BATCH8:
+            self.assertIn(r, self.D_['central_pilot'], r)
+            self.assertIn(r, self.D_['live_repos'], r)
+            self.assertIs(self.D_['services'][r]['old_deploy_disabled'], True, r)
+            self.assertTrue(D.old_deploy_disabled(POLICY, r), r)
+
+    def test_given_batch_eight_when_effective_mode_is_asked_then_live_on_develop_and_dry_run_on_qa_and_main(self):
+        # given batch 8; when the effective mode is asked; then live on develop only
+        for r in BATCH8:
+            self.assertEqual(D.effective_mode(POLICY, r, 'develop'), 'live', r)
+            for b in ('qa', 'main'):
+                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
+
+    def test_given_a_push_to_develop_main_or_qa_then_batch_eight_plans_live_only_on_develop(self):
+        # given a push; when planned; then live on develop, dry-run (or none) on main and qa
+        for r in BATCH8:
+            self.assertEqual(D.plan(push(repo=r, ref='refs/heads/develop'), POLICY)['mode'], 'live', r)
+            for b in ('main', 'qa'):
+                p = D.plan(push(repo=r, ref='refs/heads/' + b), POLICY)
+                self.assertTrue(p is None or p['mode'] == 'dry-run', (r, b))
+
+    def test_given_batch_eight_then_each_is_a_vite_mfe_with_the_dev_cdn_root_its_old_caller_used(self):
+        # given batch 8; then the develop nginx root and base URL are the ones the old per-repo deploy.yml carried
+        for r, d in (('so360-projects-fe', 'projects'), ('so360-maintenance-fe', 'maintenance'), ('so360-manufacturing-fe', 'manufacturing'),
+                     ('so360-support-fe', 'support'), ('so360-sign-fe', 'sign')):
+            s = self.D_['services'][r]
+            self.assertEqual(s['kind'], 'vite-mfe', r)
+            self.assertEqual(s['develop']['nginx_root'], '/var/www/dev-cdn.skyoffice360.com/html/' + d, r)
+            self.assertIn('VITE_BASE_URL=https://dev-cdn.skyoffice360.com/%s/' % d, s['develop']['vite_env'], r)
