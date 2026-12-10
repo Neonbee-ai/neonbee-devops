@@ -51,7 +51,9 @@
     "mem_sample_s": 600,
     "report_hour_utc": 3,
     "aqa_reconcile_s": 600,
-    "aqa_lookback_s": 7200
+    "aqa_lookback_s": 7200,
+    "hook_retry_min_s": 15,
+    "hook_retry_max_s": 300
   },
   "aqa": {
     "daily_cap": 40,
