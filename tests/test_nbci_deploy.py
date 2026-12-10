@@ -22,6 +22,7 @@ BATCH6 = ('so360-connect-fe', 'so360-crm-fe', 'so360-dailystore-admin-fe', 'so36
 BATCH7 = ('so360-accounting-be', 'so360-contentforge-be', 'so360-documents-fe', 'so360-flow-be', 'so360-flow-fe', 'so360-folio-be', 'so360-folio-fe', 'so360-forms-fe')   # batch 7: passed the full central dry-run on develop 2026-12-05, live on Dev only
 BATCH8 = ('so360-projects-fe', 'so360-maintenance-fe', 'so360-manufacturing-fe', 'so360-support-fe', 'so360-sign-fe')   # batch 8 (Phase 4 batch 1, 2026-12-10): batch-4 dry-run pilots, vite MFEs, values match the old develop callers; live on Dev only
 BATCH9 = ('so360-fulfillment-fe', 'so360-inbox-fe', 'so360-inventory-fe', 'so360-neura-fe', 'so360-people-connect-fe')   # batch 9 (Phase 4 batch 2, 2026-12-11): batch-4 dry-run pilots, vite MFEs, values match the old develop callers; live on Dev only
+BATCH10 = ('so360-marketing-fe', 'so360-sign-public-fe', 'so360-timesheet-be', 'so360-people-connect-be')   # batch 10 (Phase 4 batch 3, 2026-12-11): batch-4 dry-run pilots, 2 vite FEs + 2 single-instance backends, values match the old develop callers; live on Dev only
 RETIRED = ('so360-mobility-be', 'so360-mobility-pwa')   # Mobility module retired 2026-12-05: removed from central deploy completely
 LIVE = tuple(POLICY['deploy']['live_repos'])  # read from policy (no hard-coded count): the only repos live on Dev (develop); everything else, and every repo on main/qa, stays dry-run
 # The remaining deployable repos added to central_planned (dry-run only) -> the kind their old caller maps onto
@@ -224,7 +225,7 @@ class Rollout(unittest.TestCase):
         self.assertTrue(set(LIVE) <= set(pilot))   # the live pilots are still pilots (batch 3 adds dry-run pilots after them)
         for big in ('so360-core', 'so360-shell-fe', 'so360-storefront-api', 'so360-storefront-web-fe', 'so360-crm-be', 'so360-inbox-be', 'so360-connect-be'):   # neura-be is a dry-run pilot since batch 4
             self.assertNotIn(big, pilot)
-        self.assertEqual(sorted(s for s in LIVE if self.D_['services'][s]['kind'] == 'backend' and s != BE), sorted(['so360-sign-be', 'so360-insight-be', 'so360-platform-help-be', 'so360-chat-be', 'so360-documents-be', 'so360-accounting-be', 'so360-contentforge-be', 'so360-flow-be', 'so360-folio-be']))
+        self.assertEqual(sorted(s for s in LIVE if self.D_['services'][s]['kind'] == 'backend' and s != BE), sorted(['so360-sign-be', 'so360-insight-be', 'so360-platform-help-be', 'so360-chat-be', 'so360-documents-be', 'so360-accounting-be', 'so360-contentforge-be', 'so360-flow-be', 'so360-folio-be', 'so360-timesheet-be', 'so360-people-connect-be']))
 
     def test_given_the_planned_list_then_it_is_disjoint_from_batch_one_and_covers_the_rest_of_the_services(self):
         d = self.D_
@@ -270,7 +271,8 @@ class Rollout(unittest.TestCase):
                 'so360-connect-fe', 'so360-crm-fe', 'so360-dailystore-admin-fe', 'so360-documents-be',
                 'so360-accounting-be', 'so360-contentforge-be', 'so360-documents-fe', 'so360-flow-be', 'so360-flow-fe', 'so360-folio-be', 'so360-folio-fe', 'so360-forms-fe',
                 'so360-projects-fe', 'so360-maintenance-fe', 'so360-manufacturing-fe', 'so360-support-fe', 'so360-sign-fe',
-                'so360-fulfillment-fe', 'so360-inbox-fe', 'so360-inventory-fe', 'so360-neura-fe', 'so360-people-connect-fe'}
+                'so360-fulfillment-fe', 'so360-inbox-fe', 'so360-inventory-fe', 'so360-neura-fe', 'so360-people-connect-fe',
+                'so360-marketing-fe', 'so360-sign-public-fe', 'so360-timesheet-be', 'so360-people-connect-be'}
         # when every pilot and every planned repo is evaluated on develop, main and qa
         got = {(r, b) for r in self.ALL_REPOS for b in ('develop', 'main', 'qa') if D.effective_mode(POLICY, r, b) == 'live'}
         # then exactly these repos are live, only on develop
@@ -1240,7 +1242,7 @@ BATCH4_DRY_RUN = (
     'so360-marketing-fe', 'so360-neura-be', 'so360-neura-fe', 'so360-people-connect-be', 'so360-people-connect-fe',
     'so360-projects-be', 'so360-projects-fe', 'so360-sign-fe', 'so360-sign-public-fe', 'so360-signal-be', 'so360-sso-fe',
     'so360-subscription-be', 'so360-support-be', 'so360-support-fe', 'so360-timesheet-be')
-BATCH4_STILL_DRY = tuple(r for r in BATCH4_DRY_RUN if r not in BATCH8 + BATCH9)   # batches 8 and 9 went live on Dev; the other 10 stay dry-run
+BATCH4_STILL_DRY = tuple(r for r in BATCH4_DRY_RUN if r not in BATCH8 + BATCH9 + BATCH10)   # batches 8-10 went live on Dev; the other 6 stay dry-run
 
 
 class DryRunPilotBatch4(unittest.TestCase):
@@ -1450,3 +1452,59 @@ class LiveOnDevBatch9(unittest.TestCase):
             self.assertIn('VITE_BASE_URL=https://dev-cdn.skyoffice360.com/%s/' % d, s['develop']['vite_env'], r)
             for line in env:
                 self.assertIn(line, s['develop']['vite_env'].split('\n'), (r, line))
+
+
+class LiveOnDevBatch10(unittest.TestCase):
+    """Batch 10 (Phase 4 batch 3: marketing-fe, sign-public-fe, timesheet-be, people-connect-be): live on Dev (develop) only through the central deploy."""
+    D_ = POLICY['deploy']
+
+    def test_given_batch_ten_when_policy_is_read_then_each_is_a_live_pilot_with_its_old_deploy_disabled(self):
+        # given the shipped policy; when reading batch 10; then each is a pilot, in live_repos, with old_deploy_disabled true
+        for r in BATCH10:
+            self.assertIn(r, self.D_['central_pilot'], r)
+            self.assertIn(r, self.D_['live_repos'], r)
+            self.assertIs(self.D_['services'][r]['old_deploy_disabled'], True, r)
+            self.assertTrue(D.old_deploy_disabled(POLICY, r), r)
+
+    def test_given_batch_ten_when_effective_mode_is_asked_then_live_on_develop_and_dry_run_on_qa_and_main(self):
+        # given batch 10; when the effective mode is asked; then live on develop only
+        for r in BATCH10:
+            self.assertEqual(D.effective_mode(POLICY, r, 'develop'), 'live', r)
+            for b in ('qa', 'main'):
+                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
+
+    def test_given_a_push_to_develop_main_or_qa_then_batch_ten_plans_live_only_on_develop(self):
+        # given a push; when planned; then live on develop, dry-run (or none) on main and qa
+        for r in BATCH10:
+            self.assertEqual(D.plan(push(repo=r, ref='refs/heads/develop'), POLICY)['mode'], 'live', r)
+            for b in ('main', 'qa'):
+                p = D.plan(push(repo=r, ref='refs/heads/' + b), POLICY)
+                self.assertTrue(p is None or p['mode'] == 'dry-run', (r, b))
+
+    def test_given_the_two_frontends_then_root_base_url_and_env_are_the_ones_their_old_caller_used(self):
+        # given marketing-fe (MFE, real @so360 packages) and sign-public-fe (standalone /s/ app, no @so360 packages)
+        for r, root, base, shell, env in (
+                ('so360-marketing-fe', '/var/www/dev-cdn.skyoffice360.com/html/marketing', 'https://dev-cdn.skyoffice360.com/marketing/', True,
+                 ('VITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core', 'VITE_MARKETING_API_URL=https://dev-api.skyoffice360.com/marketing')),
+                ('so360-sign-public-fe', '/var/www/dev-cdn.skyoffice360.com/html/s', 'https://dev-cdn.skyoffice360.com/s/', False,
+                 ('VITE_SO360_SIGN_API=https://dev-api.skyoffice360.com/sign',))):
+            s = self.D_['services'][r]
+            self.assertEqual(s['kind'], 'vite-mfe', r)
+            self.assertIs(bool(s.get('needs_shell_packages')), shell, r)
+            self.assertEqual(s['develop']['nginx_root'], root, r)
+            lines = s['develop']['vite_env'].split('\n')
+            self.assertIn('VITE_BASE_URL=' + base, lines, r)
+            for line in env:
+                self.assertIn(line, lines, (r, line))
+
+    def test_given_the_two_backends_then_dir_port_pm2_and_health_are_the_ones_their_old_caller_used(self):
+        # given timesheet-be and people-connect-be; then the develop values equal the old neonbee-deploy-backend inputs (single pm2 instance)
+        for r, port in (('so360-timesheet-be', 6012), ('so360-people-connect-be', 6015)):
+            s = self.D_['services'][r]
+            self.assertEqual(s['kind'], 'backend', r)
+            self.assertEqual(s['service_dir'], '/github/neonbee/' + r, r)
+            self.assertEqual(s['health_path'], '/health', r)
+            self.assertEqual(s['develop']['port'], port, r)
+            self.assertEqual(s['develop']['pm2_instances'], 1, r)
+            self.assertEqual(s['develop']['pm2_max_memory'], '400M', r)
+            self.assertNotIn('pm2_name', s['develop'], r)
