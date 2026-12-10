@@ -204,7 +204,13 @@ def queued_jobs(gh, recent=None):
         if r['archived'] or ((not r['pushed_at'] or ts(r['pushed_at']) < since) and r['name'] not in hot):
             continue
         for run in active_runs(gh, r['full_name']):
-            for j in gh('repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100' % (r['full_name'], run['id']), cache=True)['jobs']:
+            try:
+                jobs = gh('repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100' % (r['full_name'], run['id']), cache=True)['jobs']
+            except Exception as e:
+                if ' 404 ' not in str(e):
+                    raise
+                continue        # the run was deleted after it was listed: gone, it has no jobs to track (guard error 2026-12-10)
+            for j in jobs:
                 if j['status'] == 'queued' and j['labels']:
                     out[j['id']] = {'id': j['id'], 'repo': r['name'], 'name': j['name'], 'labels': j['labels'],
                                     'created': ts(j['created_at'])}
@@ -1302,7 +1308,7 @@ def tick(gh, gcp, st, mode='scale'):
                 log('preemption retry', f['repo'], f['name'], f['run'], L.vm_name_of(f['runner']))
                 rel_state['retried'][str(f['run'])] = now
                 if not DRY:
-                    _safe(gh, 'repos/%s/%s/actions/runs/%s/rerun-failed-jobs' % (ORG, f['repo'], f['run']), 'POST', {})
+                    _safe(rerun_failed, gh, st, f['repo'], f['run'], 'preemption')
     # flaky-infra retry for any failed job on an nb-ci runner (push runs too), once per run
     for f in ([] if SCALER else failed):
         try:
@@ -1316,7 +1322,7 @@ def tick(gh, gcp, st, mode='scale'):
                 log('infra retry', f['repo'], f['name'], f['run'])
                 rel_state['retried'][str(f['run'])] = now
                 if not DRY:
-                    gh('repos/%s/%s/actions/runs/%s/rerun-failed-jobs' % (ORG, f['repo'], f['run']), 'POST', {})
+                    rerun_failed(gh, st, f['repo'], f['run'], 'infra')
                 continue
             # a real (or repeated) failure -> Pulse: comment + 'fixing' + one bug per task+check, on every task of the PR/commit
             if f['name'] in PULSE_SKIP_CHECKS or f['conclusion'] != 'failure':
@@ -1393,6 +1399,22 @@ def report(st, alert, today):
           'fallback activations %d, bypass pushes %d' % (days[-1], d['usd'], month, vh, d['jobs'],
                                                          L.percentile(d['waits'], 50), L.percentile(d['waits'], 95),
                                                          d['create_fail'], d['fallback'], d['bypass']))
+
+
+def rerun_failed(gh, st, repo, run, why):
+    """Re-run the failed jobs of one run (the caller marks the run in release.retried first, so it is asked once).
+    A 403 means the GitHub App lacks Actions: write on the repo (2026-12-10 neonbee-devops): ONE notice per run says
+    the retry was not requested and which permission is missing; returns False. Any other error raises."""
+    try:
+        gh('repos/%s/%s/actions/runs/%s/rerun-failed-jobs' % (ORG, repo, run), 'POST', {})
+        return True
+    except Exception as e:
+        if ' 403 ' not in str(e):
+            raise
+        notify(st, '%s retry NOT requested: %s run %s (403: the GitHub App lacks the Actions: write permission on %s). '
+               'Re-run the failed jobs by hand; grant Actions: write to stop this' % (why, repo, run, repo),
+               key='rerun-403:%s:%s' % (repo, run), window_s=7 * 86400)
+        return False
 
 
 def _safe(fn, *a):

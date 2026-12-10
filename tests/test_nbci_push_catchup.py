@@ -85,7 +85,7 @@ class Reconcile(unittest.TestCase):
 
     def test_given_the_webhook_already_dispatched_the_head_when_reconciled_then_it_is_not_dispatched_again(self):
         gh, last, seen = FakeGh({BE: NEW, FE: OLD}), {BE + '@develop': OLD, FE + '@develop': OLD}, {}
-        D.handle_pushes(gh, [{'_repo': BE, 'ref': 'refs/heads/develop', 'after': NEW}], pol(), seen, NOW, False, lambda *a: None, last)
+        D.handle_pushes(gh, [{'_repo': BE, 'ref': 'refs/heads/develop', 'before': OLD, 'after': NEW}], pol(), seen, NOW, False, lambda *a: None, last)
         missed, _, _ = run(gh, last, seen)
         self.assertEqual((missed, len(gh.posts)), ([], 1))
 
@@ -148,6 +148,136 @@ class Action(unittest.TestCase):
         last = {}
         D.handle_pushes(FakeGh({}), [{'_repo': BE, 'ref': 'refs/heads/develop', 'after': NEW}], pol(), {}, NOW, True, lambda *a: None, last)
         self.assertEqual(last, {BE + '@develop': NEW})
+
+
+class CompareGh(FakeGh):
+    """FakeGh plus the compare API: `status` is the answer for last...sha (or an Exception to raise)."""
+    def __init__(self, status, heads=None):
+        super().__init__(heads or {})
+        self.status = status
+
+    def __call__(self, path, method='GET', body=None):
+        if '/compare/' in path:
+            self.gets.append(path)
+            if isinstance(self.status, Exception):
+                raise self.status
+            return {'status': self.status, 'commits': []}
+        return super().__call__(path, method, body)
+
+
+def push(sha, before):
+    return {'_repo': BE, 'ref': 'refs/heads/develop', 'before': before, 'after': sha}
+
+
+class LateOlderPush(unittest.TestCase):
+    """Review F2: the catch-up deployed head NEW, then a delayed webhook for an OLDER sha arrives. It must not roll
+    live code back nor move deploy_last backwards; the normal path costs no extra API call."""
+
+    def go(self, gh, p, last):
+        logs = []
+        done = D.handle_pushes(gh, [p], pol(), {}, NOW, False, lambda *a: logs.append(a), last)
+        return done, logs
+
+    def test_given_the_catchup_deployed_the_head_when_a_late_webhook_for_an_older_sha_arrives_then_it_is_not_dispatched(self):
+        gh, last = CompareGh('behind'), {BE + '@develop': NEW}
+        done, logs = self.go(gh, push(OLD, OTHER), last)
+        self.assertEqual(done, [])
+        self.assertEqual(gh.posts, [])
+        self.assertEqual(last, {BE + '@develop': NEW})
+        self.assertEqual(gh.gets, ['repos/Neonbee-ai/%s/compare/%s...%s?per_page=1' % (BE, NEW, OLD)])
+        self.assertIn('older than the head already dispatched', logs[0][0])
+
+    def test_given_a_normal_push_on_top_of_the_last_dispatched_sha_then_it_is_dispatched_with_no_extra_api_call(self):
+        gh, last = CompareGh(RuntimeError('must not be called')), {BE + '@develop': OLD}
+        done, _ = self.go(gh, push(NEW, OLD), last)
+        self.assertEqual([d['sha'] for d in done], [NEW])
+        self.assertEqual(gh.gets, [])
+        self.assertEqual(len(gh.posts), 1)
+        self.assertEqual(last, {BE + '@develop': NEW})
+
+    def test_given_a_newer_push_whose_parent_was_missed_when_compared_ahead_then_it_is_dispatched(self):
+        gh, last = CompareGh('ahead'), {BE + '@develop': OLD}
+        done, _ = self.go(gh, push(NEW, OTHER), last)
+        self.assertEqual([d['sha'] for d in done], [NEW])
+        self.assertEqual(last, {BE + '@develop': NEW})
+
+    def test_given_a_force_push_that_rewrote_history_when_compared_diverged_then_it_is_dispatched(self):
+        gh, last = CompareGh('diverged'), {BE + '@develop': OLD}
+        done, _ = self.go(gh, push(NEW, OTHER), last)
+        self.assertEqual([d['sha'] for d in done], [NEW])
+        self.assertEqual(len(gh.posts), 1)
+        self.assertEqual(last, {BE + '@develop': NEW})
+
+    def test_given_the_compare_call_fails_then_nothing_is_dispatched_and_the_catchup_can_still_deploy_the_head(self):
+        gh, last, seen = CompareGh(RuntimeError('GET compare -> 502')), {BE + '@develop': OLD}, {}
+        done = D.handle_pushes(gh, [push(NEW, OTHER)], pol(), seen, NOW, False, lambda *a: None, last)
+        self.assertEqual(done, [])
+        self.assertEqual(gh.posts, [])
+        self.assertEqual(last, {BE + '@develop': OLD})
+        self.assertNotIn('%s@develop@%s' % (BE, NEW), seen)       # not burnt: the catch-up may dispatch it
+        gh2 = FakeGh({BE: NEW, FE: OLD})
+        missed, _, _ = run(gh2, {BE + '@develop': OLD, FE + '@develop': OLD}, seen)
+        self.assertEqual([m['sha'] for m in missed], [NEW])
+
+    def test_given_an_unknown_compare_answer_then_it_fails_safe_and_nothing_is_dispatched(self):
+        gh, last = CompareGh(None), {BE + '@develop': OLD}
+        done, _ = self.go(gh, push(NEW, OTHER), last)
+        self.assertEqual(done, [])
+        self.assertEqual(last, {BE + '@develop': OLD})
+
+    def test_given_the_catchup_dispatches_a_branch_head_then_no_compare_call_is_made(self):
+        gh = CompareGh(RuntimeError('must not be called'), heads={BE: NEW, FE: OLD})
+        missed, _, _ = run(gh, {BE + '@develop': OLD, FE + '@develop': OLD})
+        self.assertEqual([m['sha'] for m in missed], [NEW])
+        self.assertFalse([g for g in gh.gets if '/compare/' in g])
+
+
+class RerunForbidden(unittest.TestCase):
+    """Journal 2026-12-10 18:13:45Z: rerun-failed-jobs -> 403 'Resource not accessible by integration' (the App lacks
+    Actions: write on neonbee-devops). The failure is reported once per run and the run is not asked again."""
+    E403 = RuntimeError('POST https://api.github.com/repos/Neonbee-ai/neonbee-devops/actions/runs/77/rerun-failed-jobs -> 403 '
+                        '{"message":"Resource not accessible by integration"}')
+
+    def setUp(self):
+        self.tm = mock.patch.object(nbci, 'teams').start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_given_the_app_lacks_actions_write_when_a_rerun_is_refused_then_one_notice_names_the_run_and_permission(self):
+        st = {'alerted': {}}
+        gh = FakeGh({}, post_error=self.E403)
+        self.assertFalse(nbci.rerun_failed(gh, st, 'neonbee-devops', 77, 'preemption'))
+        self.assertFalse(nbci.rerun_failed(gh, st, 'neonbee-devops', 77, 'preemption'))
+        self.assertEqual(self.tm.call_count, 1)
+        text = self.tm.call_args[0][0]
+        for part in ('retry NOT requested', 'neonbee-devops', '77', 'Actions: write'):
+            self.assertIn(part, text)
+
+    def test_given_two_refused_runs_then_each_gets_its_own_notice(self):
+        st = {'alerted': {}}
+        gh = FakeGh({}, post_error=self.E403)
+        nbci.rerun_failed(gh, st, 'neonbee-devops', 77, 'preemption')
+        nbci.rerun_failed(gh, st, 'neonbee-devops', 78, 'preemption')
+        self.assertEqual(self.tm.call_count, 2)
+
+    def test_given_the_rerun_is_accepted_then_it_returns_true_and_sends_no_notice(self):
+        gh = FakeGh({})
+        self.assertTrue(nbci.rerun_failed(gh, {'alerted': {}}, 'so360-crm-be', 5, 'infra'))
+        self.assertEqual(gh.posts, [('repos/%s/so360-crm-be/actions/runs/5/rerun-failed-jobs' % nbci.ORG, {})])
+        self.tm.assert_not_called()
+
+    def test_given_another_error_then_it_is_raised_and_no_notice_is_sent(self):
+        gh = FakeGh({}, post_error=RuntimeError('POST ... -> 502 bad gateway'))
+        with self.assertRaises(RuntimeError):
+            nbci.rerun_failed(gh, {'alerted': {}}, 'so360-crm-be', 5, 'infra')
+        self.tm.assert_not_called()
+
+    def test_given_the_controller_source_then_both_retry_paths_mark_the_run_before_asking_and_use_the_helper(self):
+        src = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
+        self.assertNotIn("actions/runs/%s/rerun-failed-jobs' % (ORG, f['repo']", src)
+        i = src.index("_safe(rerun_failed, gh, st, f['repo'], f['run'], 'preemption')")
+        self.assertLess(src.rindex("rel_state['retried'][str(f['run'])] = now", 0, i), i)
+        j = src.index("rerun_failed(gh, st, f['repo'], f['run'], 'infra')")
+        self.assertLess(src.rindex("rel_state['retried'][str(f['run'])] = now", 0, j), j)
 
 
 class ControllerWiring(unittest.TestCase):
