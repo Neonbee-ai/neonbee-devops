@@ -1545,9 +1545,11 @@ def main():
     notify_systemd('READY=1'); notify(st, 'controller restarted (ref %s, DRY_RUN=%d)' % (_ref(), DRY), key='started', window_s=60)
     while True:
         t = time.time()
-        if not SCALER and not HOOK['up'] and start_hook(gh, gcp, st, t):
-            EVENTS['redeliver_now'] = True       # replay what failed while the receiver was down
-            notify(st, 'webhook receiver up after %d failed start(s)' % HOOK['fails'], key='hook_up', window_s=60)
+        try:
+            if not SCALER and not HOOK['up'] and start_hook(gh, gcp, st, t):
+                EVENTS['redeliver_now'] = True       # replay what failed while the receiver was down
+                notify(st, 'webhook receiver up after %d failed start(s)' % HOOK['fails'], key='hook_up', window_s=60)
+        except Exception as e: log('hook retry error', str(e)[:300])
         try: tick(gh, gcp, st)
         except Exception as e: log('tick error', str(e)[:300])
         tok = st.pop('_pulse_token', None); save_state(st); st['_pulse_token'] = tok
