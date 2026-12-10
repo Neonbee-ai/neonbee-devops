@@ -1,0 +1,8 @@
+[Unit]
+Description=nb-ci drift detector (interval = ci/policy.json drift.interval_min, rendered by bootstrap.sh)
+[Timer]
+OnBootSec=@DRIFT_INTERVAL_MIN@min
+OnUnitInactiveSec=@DRIFT_INTERVAL_MIN@min
+AccuracySec=30s
+[Install]
+WantedBy=timers.target

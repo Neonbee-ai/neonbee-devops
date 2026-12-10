@@ -91,6 +91,7 @@ on:
 jobs:
   rollback:
     runs-on: [self-hosted, runner-vm]
+    timeout-minutes: 30   # ci/policy.json timeouts_min.rollback
     # Guard: require explicit confirmation word
     if: ${{ github.event.inputs.confirm == 'ROLLBACK' }}
 
@@ -533,9 +534,13 @@ jobs:
   # NOTIFY_WEBHOOK_URL is unset; never fails the workflow.
   notify:
     name: Notify Teams
+    # Never gates anything: a failed or lost notify must not turn the run red or skip the caller's
+    # deploy-aws job (2026-11-26: accounting-fe + folio-fe kept old CDN files).
+    continue-on-error: true
     needs: [rollback]
     if: always()
-    runs-on: [self-hosted, nb-route]
+    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    timeout-minutes: 5   # ci/policy.json timeouts_min.notify
     steps:
       - name: Post result to Teams
         env:

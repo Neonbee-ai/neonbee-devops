@@ -36,7 +36,8 @@ GATEWAY = [
     ("fulfillment", "fulfillment-prod", False), ("support", "support-prod", True),
     ("manufacturing", "manufacturing-prod", False), ("chat", "chat-prod", True),
     ("documents", "documents-prod", False), ("sign", "sign-prod", False),
-    ("folio", "folio-prod", False),
+    ("folio", "folio-prod", False), ("maintenance", "maintenance-prod", False),
+    ("connect", "connect-prod", False),
 ]
 
 CF_RANGES = """173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18
@@ -89,13 +90,14 @@ def redirect80(host, extra_names=""):
             "    location / { return 301 https://$host$request_uri; }\n}\n" % (host, extra_names, LB))
 
 
-def tls_server_head(host, cert, logname=None, extra_names=""):
+def tls_server_head(host, cert, logname=None, extra_names="", default=False):
     logname = logname or host
-    return ("server {\n    listen 443 ssl http2; listen [::]:443 ssl http2;\n    server_name %s%s;\n"
+    ds = " default_server" if default else ""
+    return ("server {\n    listen 443 ssl http2%s; listen [::]:443 ssl http2%s;\n    server_name %s%s;\n"
             "    ssl_certificate %s;\n    ssl_certificate_key %s;\n"
             "    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_ciphers HIGH:!aNULL:!MD5;\n"
             "    access_log /var/log/nginx/%s-access.log;\n    error_log /var/log/nginx/%s-error.log;\n%s"
-            % (host, extra_names, cert[0], cert[1], logname, logname, LB))
+            % (ds, ds, host, extra_names, cert[0], cert[1], logname, logname, LB))
 
 
 def http_conf(cat):
@@ -109,13 +111,19 @@ def http_conf(cat):
     return "".join(out)
 
 
+INTERNAL_BLOCKED = ("dailystore", "inbox", "forms")
+
+
 def api_conf(cat):
     out = [HEADER, redirect80("api.neonbee.app"), tls_server_head("api.neonbee.app", CF_CERT),
            "    client_max_body_size 50M;\n\n",
            "    location = / {\n        return 200 '{\"service\":\"NeonBee API Gateway\",\"version\":\"2.0\",\"environment\":\"aws\"}';\n"
            "        add_header Content-Type application/json;\n    }\n\n",
            "    location = /health {\n        return 200 '{\"status\":\"ok\",\"environment\":\"aws\"}';\n"
-           "        add_header Content-Type application/json;\n    }\n\n"]
+           "        add_header Content-Type application/json;\n    }\n\n",
+           # Server-to-server routes excluded from the module's global prefix (one-key provision/deprovision)
+           # are reached by Core on private upstreams only; never expose them on the public gateway.
+           "    location ~ ^/(%s)/internal/ {\n        return 404;\n    }\n\n" % "|".join(INTERNAL_BLOCKED)]
     for mod, svc, ws in GATEWAY:
         if svc not in cat:
             continue
@@ -231,6 +239,11 @@ def apex_conf(cat):
 # Apex (wildcard does not match it) + the CF-for-SaaS fallback origin, named explicitly so the
 # cf-cutover allow-list (server_name scan) can switch them. Phase 3, 2026-11-22.
 STORE_EXTRA = " neonbee.store customers-fallback.neonbee.store"
+# Tenant custom domains (CF for SaaS: shop.example.com CNAME -> customers-fallback.neonbee.store)
+# reach the origin with Host = the custom domain. No server_name matches it, so the store TLS
+# block is the :443 default_server; storefront-web resolves the store by Host (resolve-store).
+# Without this the first :443 block (api.neonbee.app) answered (Pulse 2a384122). :80 keeps the
+# distro default_server (sites-enabled/default); CF reaches custom hosts over 443 (SSL Full).
 
 
 def store_conf(cat):
@@ -238,7 +251,8 @@ def store_conf(cat):
     return "".join([HEADER,
         "server {\n    listen 80; listen [::]:80;\n    server_name *.neonbee.store%s;\n%s"
         "    location / { return 301 https://$host$request_uri; }\n}\n" % (STORE_EXTRA, LB),
-        tls_server_head("*.neonbee.store", STORE_CERT, logname="neonbee-store", extra_names=STORE_EXTRA),
+        tls_server_head("*.neonbee.store", STORE_CERT, logname="neonbee-store", extra_names=STORE_EXTRA,
+                        default=True),
         "    location /nginx-health {\n        return 200 'ok';\n        add_header Content-Type text/plain;\n    }\n\n"
         "    # Same-origin API: https://<store>.neonbee.store/v1/storefront/... -> storefront API\n"
         "    location /v1/ {\n        proxy_pass http://127.0.0.1:%d;\n        proxy_http_version 1.1;\n"

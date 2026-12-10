@@ -24,7 +24,7 @@ on:
   workflow_call:
     inputs:
       test_max_workers:
-        description: 'Worker cap for jest/vitest in the unit, contract and integration steps (jest --maxWorkers; vitest --maxWorkers, plus --minWorkers=1 on vitest < 4). Number or percent; 0 disables the cap. Empty = jest 2, vitest 2 (so360-shell-fe 4).'
+        description: 'Worker cap for jest/vitest in the unit, contract and integration steps (jest --maxWorkers; vitest --maxWorkers, plus --minWorkers=1 on vitest < 4). Number or percent; 0 disables the cap. Empty = jest 2, vitest 2.'
         required: false
         type: string
         default: ''
@@ -73,9 +73,9 @@ env:
   # Runner = the script text (vitest wins), else package.json deps (wrapper
   # scripts such as `bash scripts/test.sh`). Nothing is printed when the
   # script already pins workers or runs in band, or when the cap is 0.
-  # Empty = jest 2, vitest 2 (so360-shell-fe 4). A vitest fork reached 3.6G RSS
+  # Empty = jest 2, vitest 2. A vitest fork reached 3.6G RSS
   # and earlyoom fired 28x/30min at 4; repos needing more pass test_max_workers.
-  TEST_MAX_WORKERS: ${{ inputs.test_max_workers || (github.repository == 'Neonbee-ai/so360-shell-fe' && '4') || '' }}
+  TEST_MAX_WORKERS: ${{ inputs.test_max_workers || '' }}
   # V8 heap ceilings (MB). Job-wide for build/tsc/lint; per worker for tests.
   # Repo/org variables override without a workflow change.
   NB_HEAP_MB: ${{ vars.NB_HEAP_MB || '3072' }}
@@ -114,68 +114,23 @@ jobs:
   # a label on both Contabo runner-vm and burst runners, so whichever is free first takes them.
   # gcp-burst.sh watch flips NB_BURST to off when org active jobs drop below the threshold.
   route:
-    runs-on: [self-hosted, nb-route]
-    timeout-minutes: 3
+    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    timeout-minutes: 5
     outputs:
-      runs_on: ${{ steps.r.outputs.runs_on }}
+      runs_on: ${{ steps.route.outputs.runs_on }}
+      # deploy jobs: standard (non-Spot) nb-ci VMs in auto mode, a preemption cannot leave a partial deploy
+      # deploy = one job on a fresh standard (non-Spot) VM, never a shared packed slot (class legacy-prod)
+      deploy_runs_on: ${{ vars.NB_CI_MODE == 'auto' && '["self-hosted","nb-deploy"]' || '["self-hosted","runner-vm","lane-dev"]' }}
     steps:
-      - id: r
-        env:
-          MODE: ${{ vars.NB_BURST }}
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-          ATTEMPT: ${{ github.run_attempt }}
-          EVENT: ${{ github.event_name }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          DISPATCH_TOKEN: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
-        run: |
-          # nb-batch (scripts/nb-batch.sh in SO360 V.2) sets NB_BURST=batch@<unix expiry>: past the expiry the batch is
-          # over (controller died or VM gone), so the value counts as off and jobs stay on Contabo.
-          case "${MODE:-}" in *@*) exp=${MODE#*@}; MODE=${MODE%%@*}; { [[ $exp =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$exp" ]; } || MODE=off ;; esac
-          lane='["self-hosted","runner-vm"]'; why="NB_BURST=${MODE:-off}"
-          # PR label burst / burst:s|m|l|xl (on this PR, or on the PR merged by this push) -> nb-pool: Contabo
-          # runner-vm and GCP burst runners both carry it, so each job takes the first free runner and never
-          # waits on the VM (Contabo is the fallback). Also asks neonbee-devops burst-on-label.yml for the VM.
-          re='^burst(:(s|m|l|xl))?$'; bsrc="PR label"
-          blabel=$(jq -r --arg re "$re" 'if type == "array" then ([.[] | strings | select(test($re))][0] // empty) else empty end' <<<"${PR_LABELS:-null}" 2>/dev/null) || blabel=
-          if [ -z "$blabel" ] && [ "$EVENT" = push ]; then
-            bsrc=$(curl -fsS -m 10 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" |
-              jq -r --arg re "$re" '[.[] | {n: .number, l: ([.labels[]?.name | select(test($re))][0])} | select(.l)][0] // empty | "\(.l) merged PR #\(.n)"' 2>/dev/null) || bsrc=
-            blabel=${bsrc%% *}
-          fi
-          if [ -n "$blabel" ]; then lane='["self-hosted","nb-pool"]'; why="burst label $blabel ($bsrc) - first free Contabo or GCP burst runner"
-            size=${blabel#burst}; size=${size#:}; size=${size:-auto}
-            if [ -n "$DISPATCH_TOKEN" ] && curl -fsS -m 10 -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H "Accept: application/vnd.github+json" \
-                "$GITHUB_API_URL/repos/Neonbee-ai/neonbee-devops/actions/workflows/burst-on-label.yml/dispatches" \
-                -d "$(jq -cn --arg s "$GITHUB_REPOSITORY $blabel" --arg z "$size" --arg r "$GITHUB_REPOSITORY" --arg h "$SHA" \
-                  '{ref: "main", inputs: {source: $s, size: $z, repo: $r, sha: $h}}')" >/dev/null 2>&1; then
-              why="$why; burst VM requested (size $size)"
-            fi
-          elif [ "${MODE:-off}" = batch ] && [ "$ATTEMPT" = 1 ]; then lane='["self-hosted","lane-burst"]'; why="NB_BURST=batch - first run on burst"
-          elif [ "${MODE:-off}" = batch ]; then lane='["self-hosted","nb-pool"]'; why="NB_BURST=batch - re-run $ATTEMPT on first free Contabo or burst runner"
-          elif [ "$ATTEMPT" != 1 ]; then why="re-run attempt $ATTEMPT"
-          elif [ "${MODE:-off}" != off ]; then
-            api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
-            auth=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
-            # Resolve the caller's workflow from this run itself: inside a reusable workflow github.workflow
-            # and github.workflow_ref describe the reusable file, not the caller repo's copy.
-            wid=$(curl -fsS -m 10 "${auth[@]}" "$api/runs/$GITHUB_RUN_ID" | jq -r '.workflow_id // empty' 2>/dev/null) || wid=
-            last=unknown
-            if [ -n "$wid" ]; then
-              b=$(jq -rn --arg b "$BRANCH" '$b|@uri')
-              last=$(curl -fsS -m 10 "${auth[@]}" "$api/workflows/$wid/runs?branch=$b&status=completed&per_page=3" |
-                jq -r --arg id "$GITHUB_RUN_ID" '[.workflow_runs[]|select((.id|tostring)!=$id)][0].conclusion // "none"' 2>/dev/null) || last=unknown
-            fi
-            case "$last" in
-              failure) why="previous run of this workflow on $BRANCH failed" ;;
-              unknown) why="run history unavailable - staying on Contabo" ;;
-              *)       lane='["self-hosted","lane-burst"]' ;;
-            esac
-          fi
-          echo "runs_on=$lane" >> "$GITHUB_OUTPUT"
-          echo "lane: $lane ($why)" >> "$GITHUB_STEP_SUMMARY"
+      # lane + prior-pass reuse: one shared copy in .github/actions/nb-route (was copied into 6 workflows)
+      - id: route
+        uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main
+        with:
+          ci_mode: ${{ vars.NB_CI_MODE }}
+          burst: ${{ vars.NB_BURST }}
+          token: ${{ github.token }}
+          dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
+
 
   gate:
     timeout-minutes: 20
@@ -184,7 +139,7 @@ jobs:
     # non-cancelling group so an in-flight deploy is never cut off.
     concurrency:
       group: nb-${{ github.workflow }}-${{ inputs.service_name }}-${{ github.ref }}-gate
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # superseded PR runs free their slot; develop/main queue
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     steps:
       - uses: actions/checkout@v4.3.1
@@ -391,7 +346,7 @@ jobs:
     # non-cancelling group so an in-flight deploy is never cut off.
     concurrency:
       group: nb-${{ github.workflow }}-${{ inputs.service_name }}-${{ github.ref }}-security
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # superseded PR runs free their slot; develop/main queue
     steps:
       - uses: actions/checkout@v4.3.1
         with:
@@ -478,7 +433,7 @@ jobs:
     needs: [route, gate, security]
     # Linux only: the Mac Mini gate runners also carry `contabo` (they run the
     # gate), but this job builds + rsyncs to the VMs and assumes a Linux host.
-    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    runs-on: ${{ fromJSON(needs.route.outputs.deploy_runs_on) }}
     concurrency:
       group: neonbee-deploy-${{ inputs.service_name }}-${{ github.ref_name }}
       cancel-in-progress: false
@@ -873,9 +828,12 @@ jobs:
   notify:
     timeout-minutes: 5
     name: Notify Teams
+    # Never gates anything: a failed or lost notify must not turn the run red or skip the caller's
+    # deploy-aws job (2026-11-26: accounting-fe + folio-fe kept old CDN files).
+    continue-on-error: true
     needs: [gate, security, build-deploy]
     if: always()
-    runs-on: [self-hosted, nb-route]
+    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
     steps:
       - name: Post pipeline result to Teams
         env:

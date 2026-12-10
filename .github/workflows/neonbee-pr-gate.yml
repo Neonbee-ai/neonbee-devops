@@ -25,7 +25,7 @@ on:
   workflow_call:
     inputs:
       test_max_workers:
-        description: 'Worker cap for jest/vitest in the unit, contract and integration steps (jest --maxWorkers; vitest --maxWorkers, plus --minWorkers=1 on vitest < 4). Number or percent; 0 disables the cap. Empty = jest 2, vitest 2 (so360-shell-fe 4).'
+        description: 'Worker cap for jest/vitest in the unit, contract and integration steps (jest --maxWorkers; vitest --maxWorkers, plus --minWorkers=1 on vitest < 4). Number or percent; 0 disables the cap. Empty = jest 2, vitest 2.'
         required: false
         type: string
         default: ''
@@ -62,6 +62,7 @@ on:
         default: false
     secrets:
       NB_BURST_DISPATCH_TOKEN:      { required: false }  # neonbee-devops actions:write; burst-label VM request
+      NB_PULSE_TOKEN:               { required: false }  # Pulse MCP token: the Pulse-trailer step checks ids exist
       # All optional: a fork PR receives no secrets, and a gate that fails on
       # provenance rather than on the code trains people to ignore it. The
       # integration tier warns and skips when its environment is absent.
@@ -104,9 +105,9 @@ env:
   # Runner = the script text (vitest wins), else package.json deps (wrapper
   # scripts such as `bash scripts/test.sh`). Nothing is printed when the
   # script already pins workers or runs in band, or when the cap is 0.
-  # Empty = jest 2, vitest 2 (so360-shell-fe 4). A vitest fork reached 3.6G RSS
+  # Empty = jest 2, vitest 2. A vitest fork reached 3.6G RSS
   # and earlyoom fired 28x/30min at 4; repos needing more pass test_max_workers.
-  TEST_MAX_WORKERS: ${{ inputs.test_max_workers || (github.repository == 'Neonbee-ai/so360-shell-fe' && '4') || '' }}
+  TEST_MAX_WORKERS: ${{ inputs.test_max_workers || '' }}
   # V8 heap ceilings (MB). Job-wide for build/tsc/lint; per worker for tests.
   # Repo/org variables override without a workflow change.
   NB_HEAP_MB: ${{ vars.NB_HEAP_MB || '3072' }}
@@ -144,130 +145,101 @@ jobs:
   # a label on both Contabo runner-vm and burst runners, so whichever is free first takes them.
   # gcp-burst.sh watch flips NB_BURST to off when org active jobs drop below the threshold.
   route:
-    runs-on: [self-hosted, nb-route]
+    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
     timeout-minutes: 5
     outputs:
-      runs_on: ${{ steps.r.outputs.runs_on }}
+      runs_on: ${{ steps.route.outputs.runs_on }}
       # 'true' only when this exact tree already passed gate + security (and, for
-      # backend, contract + integration) in a develop push run. See step 'prior'.
-      prior_pass: ${{ steps.prior.outputs.prior_pass || 'false' }}
+      # backend, contract + integration) in a develop push run. See .github/actions/nb-route (reuse: gate).
+      prior_pass: ${{ steps.route.outputs.prior_pass }}
     steps:
-      # ── Gate reuse on develop -> main promotion ─────────────────────────
-      # Main's tree is usually byte-identical to a develop commit whose push
-      # run already passed the same unit/contract/integration tiers. Reuse that
-      # result instead of re-running them. Fails closed: any API or jq error,
-      # a missing job, or a job that is not 'success' leaves prior_pass=false.
-      # A develop run still in progress is not waited for (no reuse).
-      # Kill switch: repo/org variable NB_GATE_REUSE=off. Re-runs never reuse.
-      - id: prior
-        if: >-
-          github.run_attempt == 1 && vars.NB_GATE_REUSE != 'off'
-          && ((github.event_name == 'push' && github.ref == 'refs/heads/main')
-          || (github.event_name == 'pull_request' && github.base_ref == 'main'))
+      # ── Pulse trailer (zero-agent release: the merge train and the Pulse 'released' update read it) ──
+      - name: Every commit has a Pulse trailer
+        if: github.event_name == 'pull_request' && vars.NB_PULSE_TRAILER != 'off' && vars.NB_CI_MODE == 'auto' && !endsWith(github.event.pull_request.user.login, '[bot]')
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          KIND: ${{ inputs.deploy_type }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PULSE_MCP_URL: ${{ vars.PULSE_MCP_URL }}
+          PULSE_TOKEN: ${{ secrets.NB_PULSE_TOKEN }}
         run: |
-          set +e
-          out=false; why="no completed develop push run with a passing gate for this tree"
-          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
-          auth=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
-          get() { curl -fsS -m 10 "${auth[@]}" "$api/$1"; }
-          need='["gate","security"]'
-          [ "$KIND" = backend ] && need='["gate","security","API Contract Tests","Integration Tests"]'
-          c=$(get "commits/$SHA"); tree=$(jq -r '.commit.tree.sha // empty' <<<"$c" 2>/dev/null)
-          if [ -z "$tree" ]; then why="commit lookup failed"; else
-            # Candidates: this commit, its parents (merge commit / PR merge ref) and the PR head.
-            cands=$( { jq -r '.sha, .parents[].sha' <<<"$c" 2>/dev/null; [ -n "$PR_HEAD" ] && echo "$PR_HEAD"; } | awk 'NF && !x[$0]++')
-            for s in $cands; do
-              if [ "$s" != "$SHA" ]; then
-                t=$(get "commits/$s" | jq -r '.commit.tree.sha // empty' 2>/dev/null)
-                [ -n "$t" ] && [ "$t" = "$tree" ] || continue
-              fi
-              ids=$(get "actions/runs?head_sha=$s&branch=develop&event=push&status=completed&per_page=20" | jq -r '.workflow_runs[].id' 2>/dev/null)
-              for id in $ids; do
-                # Called-job names read "<caller job> / <job>"; every needed job must exist and be 'success'.
-                ok=$(get "actions/runs/$id/jobs?filter=latest&per_page=100" | jq -r --argjson need "$need" '
-                  [.jobs[] | {n: (.name | sub("^.* / "; "")), c: .conclusion}] as $j
-                  | [$need[] as $x | [$j[] | select(.n == $x)] | (length > 0 and all(.c == "success"))] | all' 2>/dev/null)
-                if [ "$ok" = true ]; then out=true; why="develop run $id passed $(jq -r 'join(", ")' <<<"$need") on $s (tree $tree)"; break 2; fi
-              done
-            done
-          fi
-          echo "prior_pass=$out" >> "$GITHUB_OUTPUT"
-          echo "gate reuse: $out ($why)" >> "$GITHUB_STEP_SUMMARY"
-      - id: r
-        env:
-          MODE: ${{ vars.NB_BURST }}
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-          ATTEMPT: ${{ github.run_attempt }}
-          EVENT: ${{ github.event_name }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          DISPATCH_TOKEN: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
-        run: |
-          # nb-batch (scripts/nb-batch.sh in SO360 V.2) sets NB_BURST=batch@<unix expiry>: past the expiry the batch is
-          # over (controller died or VM gone), so the value counts as off and jobs stay on Contabo.
-          case "${MODE:-}" in *@*) exp=${MODE#*@}; MODE=${MODE%%@*}; { [[ $exp =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$exp" ]; } || MODE=off ;; esac
-          lane='["self-hosted","runner-vm"]'; why="NB_BURST=${MODE:-off}"
-          # PR label burst / burst:s|m|l|xl (on this PR, or on the PR merged by this push) -> nb-pool: Contabo
-          # runner-vm and GCP burst runners both carry it, so each job takes the first free runner and never
-          # waits on the VM (Contabo is the fallback). Also asks neonbee-devops burst-on-label.yml for the VM.
-          re='^burst(:(s|m|l|xl))?$'; bsrc="PR label"
-          blabel=$(jq -r --arg re "$re" 'if type == "array" then ([.[] | strings | select(test($re))][0] // empty) else empty end' <<<"${PR_LABELS:-null}" 2>/dev/null) || blabel=
-          if [ -z "$blabel" ] && [ "$EVENT" = push ]; then
-            bsrc=$(curl -fsS -m 10 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" |
-              jq -r --arg re "$re" '[.[] | {n: .number, l: ([.labels[]?.name | select(test($re))][0])} | select(.l)][0] // empty | "\(.l) merged PR #\(.n)"' 2>/dev/null) || bsrc=
-            blabel=${bsrc%% *}
-          fi
-          if [ -n "$blabel" ]; then lane='["self-hosted","nb-pool"]'; why="burst label $blabel ($bsrc) - first free Contabo or GCP burst runner"
-            size=${blabel#burst}; size=${size#:}; size=${size:-auto}
-            if [ -n "$DISPATCH_TOKEN" ] && curl -fsS -m 10 -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H "Accept: application/vnd.github+json" \
-                "$GITHUB_API_URL/repos/Neonbee-ai/neonbee-devops/actions/workflows/burst-on-label.yml/dispatches" \
-                -d "$(jq -cn --arg s "$GITHUB_REPOSITORY $blabel" --arg z "$size" --arg r "$GITHUB_REPOSITORY" --arg h "$SHA" \
-                  '{ref: "main", inputs: {source: $s, size: $z, repo: $r, sha: $h}}')" >/dev/null 2>&1; then
-              why="$why; burst VM requested (size $size)"
-            fi
-          elif [ "${MODE:-off}" = batch ] && [ "$ATTEMPT" = 1 ]; then lane='["self-hosted","lane-burst"]'; why="NB_BURST=batch - first run on burst"
-          elif [ "${MODE:-off}" = batch ]; then lane='["self-hosted","nb-pool"]'; why="NB_BURST=batch - re-run $ATTEMPT on first free Contabo or burst runner"
-          elif [ "$ATTEMPT" != 1 ]; then why="re-run attempt $ATTEMPT"
-          elif [ "${MODE:-off}" != off ]; then
-            api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
-            auth=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
-            # Resolve the caller's workflow from this run itself: inside a reusable workflow github.workflow
-            # and github.workflow_ref describe the reusable file, not the caller repo's copy.
-            wid=$(curl -fsS -m 10 "${auth[@]}" "$api/runs/$GITHUB_RUN_ID" | jq -r '.workflow_id // empty' 2>/dev/null) || wid=
-            last=unknown
-            if [ -n "$wid" ]; then
-              b=$(jq -rn --arg b "$BRANCH" '$b|@uri')
-              last=$(curl -fsS -m 10 "${auth[@]}" "$api/workflows/$wid/runs?branch=$b&status=completed&per_page=3" |
-                jq -r --arg id "$GITHUB_RUN_ID" '[.workflow_runs[]|select((.id|tostring)!=$id)][0].conclusion // "none"' 2>/dev/null) || last=unknown
-            fi
-            case "$last" in
-              failure) why="previous run of this workflow on $BRANCH failed" ;;
-              unknown) why="run history unavailable - staying on Contabo" ;;
-              *)       lane='["self-hosted","lane-burst"]' ;;
-            esac
-          fi
-          echo "runs_on=$lane" >> "$GITHUB_OUTPUT"
-          echo "lane: $lane ($why)" >> "$GITHUB_STEP_SUMMARY"
+          # compare (contents:read) not pulls/N/commits: callers' default token has no pull-requests scope (403)
+          gh api --paginate "repos/$REPO/compare/$BASE...$HEAD?per_page=100" --jq '.commits[] | {sha: .sha, msg: .commit.message}' > "$RUNNER_TEMP/pr-commits.jsonl"
+          python3 - "$RUNNER_TEMP/pr-commits.jsonl" <<'PY'
+          import json, os, re, sys, urllib.request
+          TRAILER_RE = re.compile(r'^Pulse:[ \t]*(none|[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)[ \t]*$', re.I)
+          EXEMPT = ('Merge ', 'Revert "', 'fixup! ', 'squash! ', 'amend! ')
+          def trailer(msg):
+              text = '\n'.join(l for l in msg.splitlines() if not l.startswith('#')).strip()
+              paras = [p for p in re.split(r'\n[ \t]*\n', text) if p.strip()]
+              for line in (paras[-1].splitlines() if len(paras) > 1 else []):
+                  m = TRAILER_RE.match(line.strip())
+                  if m: return m.group(1).lower()
+          commits = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+          bad, ids = [], set()
+          for c in commits:
+              t = trailer(c['msg'])
+              if t is None and not c['msg'].lstrip().startswith(EXEMPT): bad.append(c)
+              elif t and t != 'none': ids.add(t)
+          for c in bad:
+              print('::error::commit %s has no "Pulse: <id>" trailer (use "Pulse: none" for chore/docs/ci): %s' % (c['sha'][:9], c['msg'].splitlines()[0][:80]))
+          url, tok, sid, missing = os.environ.get('PULSE_MCP_URL'), os.environ.get('PULSE_TOKEN'), None, []
+          def rpc(method, params):
+              global sid
+              h = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Authorization': 'Bearer ' + tok}
+              if sid: h['Mcp-Session-Id'] = sid
+              body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}).encode()
+              with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=h, method='POST'), timeout=20) as f:
+                  sid = f.headers.get('Mcp-Session-Id') or sid
+                  for line in f.read().decode().splitlines():
+                      line = line[5:].strip() if line.startswith('data:') else line.strip()
+                      if line.startswith('{'): return json.loads(line)
+              return {}
+          if ids and url and tok:
+              try:
+                  rpc('initialize', {'protocolVersion': '2025-03-26', 'capabilities': {}, 'clientInfo': {'name': 'nb-pr-gate', 'version': '1'}})
+                  for i in sorted(ids):
+                      r = rpc('tools/call', {'name': 'get_task', 'arguments': {'task_id': i}})
+                      if 'error' in r or r.get('result', {}).get('isError'): missing.append(i)
+              except Exception as e:
+                  print('::warning::Pulse not reachable, task ids not verified: %s' % str(e)[:120]); missing = []
+          elif ids:
+              print('::warning::NB_PULSE_TOKEN / PULSE_MCP_URL not set: Pulse ids not verified')
+          for i in missing:
+              print('::error::Pulse task %s does not exist (or is not visible to the CI token)' % i)
+          sys.exit(1 if bad or missing else 0)
+          PY
+      # lane + prior-pass reuse: one shared copy in .github/actions/nb-route (was copied into 6 workflows)
+      - id: route
+        uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main
+        with:
+          ci_mode: ${{ vars.NB_CI_MODE }}
+          burst: ${{ vars.NB_BURST }}
+          token: ${{ github.token }}
+          dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
+          reuse: gate
+          reuse_when: ${{ (github.run_attempt == 1 && vars.NB_GATE_REUSE != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main'))) && 'true' || 'false' }}
+          kind: ${{ inputs.deploy_type }}
 
-  gate:
+
+  # UT: install, typecheck, unit tests, lint. Runs in parallel with `security`; `gate` needs both.
+  unit:
     needs: [route]
-    name: Gate
+    name: Unit tests
     # The runner VM only: the Mac Minis are reserved for autonomous QA and the
     # Dev VM never builds.
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    concurrency:
+      group: nb-prgate-${{ github.repository }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-unit
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # a new push to the PR supersedes; develop/main runs queue
     # shell-fe's unit suite (~610 files) needs ~26 min; 20 cancelled it mid-run.
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4.3.1
         with:
-          fetch-depth: 0
+          # depth 2 on PR runs with affected tests: HEAD is the PR merge commit, HEAD^1 the base tip it diffs against
+          fetch-depth: ${{ vars.NB_FULL_CLONE == '1' && 0 || (github.event_name == 'pull_request' && vars.NB_AFFECTED_TESTS == 'on' && 2) || 1 }}
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: ${{ inputs.node_version }}
@@ -288,6 +260,24 @@ jobs:
           npm config set //npm.pkg.github.com/:_authToken "${PAT_TOKEN}" --global
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      - name: Restore npm cache (GCS)
+        if: vars.NB_NPM_CACHE_BUCKET != '' && env.NB_NPM_CACHE_OBJ == ''
+        continue-on-error: true
+        env:
+          BUCKET: ${{ vars.NB_NPM_CACHE_BUCKET }}
+        run: |
+          # Private bucket, us-central1, 14-day lifecycle. The token file is written at boot by the runner VM
+          # (read-only service account on gate VMs, read-write on deploy VMs); no token = no cache, never an error.
+          [ -s /run/nb-gcs-token ] && [ -f package-lock.json ] || { echo "npm cache: no token or lockfile - skipped"; exit 0; }
+          key="$(sha256sum package-lock.json | cut -c1-32)-node$(node -p 'process.versions.node.split(".")[0]')"
+          obj="npm%2F${GITHUB_REPOSITORY//\//__}%2F$key.tgz"
+          echo "NB_NPM_CACHE_OBJ=$obj" >> "$GITHUB_ENV"
+          mkdir -p "$NPM_CONFIG_CACHE"
+          if curl -sfL -H "Authorization: Bearer $(cat /run/nb-gcs-token)" "https://storage.googleapis.com/storage/v1/b/$BUCKET/o/$obj?alt=media" | tar xz -C "$NPM_CONFIG_CACHE"; then
+            echo "NB_NPM_CACHE_HIT=1" >> "$GITHUB_ENV"; echo "npm cache: hit $key"
+          else
+            rm -rf "$NPM_CONFIG_CACHE"; mkdir -p "$NPM_CONFIG_CACHE"; echo "npm cache: miss $key"
+          fi
       - name: Install dependencies
         run: |
           # Warm slots keep node_modules between runs — purge before installing.
@@ -493,9 +483,51 @@ jobs:
             exit 1
           fi
 
-      - name: Run unit tests
-        # Skipped only when this tree already passed on develop (route 'prior').
+      - name: Choose test scope
+        # Affected-only (Pulse 73478df2, opt-in repo/org var NB_AFFECTED_TESTS=on): first attempt of a PR run whose
+        # diff touches no config / dependency / test-setup file runs only the tests related to the changed files
+        # (vitest --changed / jest --changedSince). Re-runs, pushes, and any doubt run the full suite. Reuse on the
+        # develop push treats an affected-only run as NOT a full pass unless NB_PR_REUSE=affected.
+        id: scope
         if: needs.route.outputs.prior_pass != 'true'
+        env:
+          AFFECTED: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && vars.NB_AFFECTED_TESTS == 'on' }}
+        run: |
+          mode=full; why="default"
+          TEST_BIN=$(node -e "const s=require('./package.json').scripts?.test||''; console.log(/vitest/.test(s)?'vitest':/jest/.test(s)?'jest':'')" 2>/dev/null || echo "")
+          if [ "$AFFECTED" != true ]; then why="not a first-attempt PR run with NB_AFFECTED_TESTS=on"
+          elif [ -z "$TEST_BIN" ]; then why="test script is neither vitest nor jest"
+          elif ! git rev-parse -q --verify HEAD^1 >/dev/null; then why="no base commit (HEAD^1) in the checkout"
+          else
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            n=$(printf '%s\n' "$changed" | grep -c . || true)
+            hit=$(printf '%s\n' "$changed" | grep -E '(^|/)(package(-lock)?\.json|\.npmrc|tsconfig[^/]*\.json|(vite|vitest|jest|babel|vitest\.workspace)[^/]*\.(c|m)?(js|ts|json)|setup[^/]*\.(t|j)sx?|\.babelrc)$|(^|/)(__mocks__|\.ci-stubs|test-utils|testing)/' | head -1)
+            if [ "$n" -eq 0 ]; then why="empty diff"
+            elif [ "$n" -gt 60 ]; then why="$n changed files"
+            elif [ -n "$hit" ]; then why="config/setup file changed: $hit"
+            else mode=affected; why="$n changed file(s), none of them config"; fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"; echo "bin=$TEST_BIN" >> "$GITHUB_OUTPUT"
+          echo "Unit test scope: $mode ($why)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run unit tests (affected only)
+        if: needs.route.outputs.prior_pass != 'true' && steps.scope.outputs.mode == 'affected'
+        env:
+          CI: 'true'
+        run: |
+          WORKER_FLAGS=$(node -e "$TEST_WORKER_FLAGS_JS" test 2>/dev/null || true); echo "Test worker cap (test): ${WORKER_FLAGS:-none}"
+          NB_NO=$(printf '%s' "${NODE_OPTIONS:-}" | sed -E 's/--max-old-space-size=[0-9]+//g')
+          export NODE_OPTIONS="$NB_NO --max-old-space-size=${NB_TEST_HEAP_MB:-2048}"
+          # coverage off: thresholds are measured on the full suite (develop push / nightly), not on a subset
+          if [ "${{ steps.scope.outputs.bin }}" = vitest ]; then
+            npm test -- --passWithNoTests --run --changed HEAD^1 --coverage.enabled=false $WORKER_FLAGS
+          else
+            npm test -- --passWithNoTests --forceExit --ci --changedSince=HEAD^1 --coverage=false $WORKER_FLAGS
+          fi
+
+      - name: Run unit tests
+        # Skipped when this tree already passed on develop (route 'prior') or the affected-only step ran.
+        if: needs.route.outputs.prior_pass != 'true' && steps.scope.outputs.mode != 'affected'
         env:
           CI: 'true'
         run: |
@@ -525,6 +557,228 @@ jobs:
       - name: Lint
         run: npm run lint --if-present
 
+
+  # Security: audit, licenses, secrets, SAST. Runs in parallel with `unit` (its own VM); `gate` needs both.
+  security:
+    needs: [route]
+    name: Security
+    # The runner VM only: the Mac Minis are reserved for autonomous QA and the
+    # Dev VM never builds.
+    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    concurrency:
+      group: nb-prgate-${{ github.repository }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-security
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # a new push to the PR supersedes; develop/main runs queue
+    # shell-fe's unit suite (~610 files) needs ~26 min; 20 cancelled it mid-run.
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: ${{ inputs.node_version }}
+      - name: Isolate npm cache per job
+        shell: bash
+        run: |
+          echo "NPM_CONFIG_CACHE=$RUNNER_TEMP/npm-cache" >> "$GITHUB_ENV"
+          # Job-wide V8 heap ceiling (build, tsc, lint) so one node process cannot
+          # take the host; a --max-old-space-size the caller already set wins.
+          : # heap cap comes from workflow-level env NODE_OPTIONS
+
+      - name: Configure private package registry
+        # Idempotent (npm config set, not an append) since this runs on a
+        # persistent self-hosted runner shared across jobs. Harmless when a
+        # repo has no @so360 scoped dependency.
+        run: |
+          npm config set @so360:registry https://npm.pkg.github.com --global
+          npm config set //npm.pkg.github.com/:_authToken "${PAT_TOKEN}" --global
+        env:
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      - name: Restore npm cache (GCS)
+        if: vars.NB_NPM_CACHE_BUCKET != '' && env.NB_NPM_CACHE_OBJ == ''
+        continue-on-error: true
+        env:
+          BUCKET: ${{ vars.NB_NPM_CACHE_BUCKET }}
+        run: |
+          # Private bucket, us-central1, 14-day lifecycle. The token file is written at boot by the runner VM
+          # (read-only service account on gate VMs, read-write on deploy VMs); no token = no cache, never an error.
+          [ -s /run/nb-gcs-token ] && [ -f package-lock.json ] || { echo "npm cache: no token or lockfile - skipped"; exit 0; }
+          key="$(sha256sum package-lock.json | cut -c1-32)-node$(node -p 'process.versions.node.split(".")[0]')"
+          obj="npm%2F${GITHUB_REPOSITORY//\//__}%2F$key.tgz"
+          echo "NB_NPM_CACHE_OBJ=$obj" >> "$GITHUB_ENV"
+          mkdir -p "$NPM_CONFIG_CACHE"
+          if curl -sfL -H "Authorization: Bearer $(cat /run/nb-gcs-token)" "https://storage.googleapis.com/storage/v1/b/$BUCKET/o/$obj?alt=media" | tar xz -C "$NPM_CONFIG_CACHE"; then
+            echo "NB_NPM_CACHE_HIT=1" >> "$GITHUB_ENV"; echo "npm cache: hit $key"
+          else
+            rm -rf "$NPM_CONFIG_CACHE"; mkdir -p "$NPM_CONFIG_CACHE"; echo "npm cache: miss $key"
+          fi
+      - name: Install dependencies
+        run: |
+          # Warm slots keep node_modules between runs — purge before installing.
+          rm -rf node_modules
+          # node_modules reuse: a tree keyed on sha256(package-lock + package.json +
+          # node/npm major + install flags + omit/include env) is stored per caller repo
+          # in a host-local store shared by every runner slot. Writes go to a temp file
+          # + atomic mv, so a reader only ever sees a complete archive; a restore is
+          # extracted to a staging dir, moved in only when tar exits 0, and must pass the
+          # same binary check as a fresh install — otherwise it is discarded and npm ci
+          # runs exactly as before. Repos with root install lifecycle scripts never use it.
+          nb_nm_dir="${NB_NM_CACHE_DIR:-$HOME/.cache/neonbee-nm-cache}/${GITHUB_REPOSITORY//\//__}"
+          nb_nm_bins_ok() {
+            local b
+            [ -f node_modules/.package-lock.json ] || return 1
+            for b in $(node -e "const s=require('./package.json').scripts||{};const o=new Set();for(const k of ['test','build']){const m=String(s[k]||'').match(/\b(vitest|jest|vite|next|nest|tsc)\b/);if(m)o.add(m[1])}console.log([...o].join(' '))" 2>/dev/null); do
+              [ -x "node_modules/.bin/$b" ] || return 1
+              "node_modules/.bin/$b" --version >/dev/null 2>&1 || return 1
+            done
+            return 0
+          }
+          nb_nm_key() {
+            [ -f package-lock.json ] || return 1
+            node -e "const s=require('./package.json').scripts||{};process.exit(['preinstall','install','postinstall','prepare'].some(k=>s[k])?1:0)" 2>/dev/null || return 1
+            NB_NM_FLAGS="$1" NB_NM_NPM="$(npm -v 2>/dev/null | cut -d. -f1)" node -e "const c=require('crypto'),fs=require('fs');const h=c.createHash('sha256');for(const f of ['package-lock.json','package.json','.npmrc'])if(fs.existsSync(f))h.update(f+'\0').update(fs.readFileSync(f));const env=Object.keys(process.env).filter(k=>/^(npm_config_(omit|include|production|only|legacy_peer_deps|ignore_scripts)|NODE_ENV)$/i.test(k)).sort().map(k=>k.toLowerCase()+'='+process.env[k]);h.update(['nm-v1',process.env.NB_NM_FLAGS,process.env.NB_NM_NPM,process.versions.node.split('.')[0],process.platform,process.arch,process.cwd().slice((process.env.GITHUB_WORKSPACE||'').length),...env].join('|'));console.log(h.digest('hex').slice(0,40))"
+          }
+          nb_nm_restore() {
+            local f stage=".nb-nm-restore.$$"
+            for f in "$nb_nm_dir/$1.tar.zst" "$nb_nm_dir/$1.tar.gz"; do
+              [ -f "$f" ] || continue
+              case "$f" in *.zst) command -v zstd >/dev/null 2>&1 || continue ;; esac
+              rm -rf "$stage" node_modules && mkdir -p "$stage" || return 1
+              if ( set -o pipefail; case "$f" in *.zst) zstd -dcq "$f" ;; *) gzip -dc "$f" ;; esac | tar -xf - -C "$stage" ) && [ -d "$stage/node_modules" ]; then
+                mv "$stage/node_modules" node_modules && rm -rf "$stage"
+                if nb_nm_bins_ok; then
+                  touch "$f" 2>/dev/null || true
+                  echo "node_modules restored from runner cache (${f##*/})"
+                  return 0
+                fi
+                echo "::warning::cached node_modules failed the binary check — discarding it and running npm ci"
+              else
+                echo "::warning::cached node_modules archive unreadable — discarding it and running npm ci"
+              fi
+              rm -f "$f"; rm -rf "$stage" node_modules
+            done
+            return 1
+          }
+          nb_nm_save() {
+            local ext tmp used root total old
+            nb_nm_bins_ok || { echo "node_modules cache: fresh tree failed the binary check — not saving"; return 0; }
+            used=$(df -P "$HOME" 2>/dev/null | awk 'NR==2{gsub("%","",$5);print $5}')
+            [ "${used:-100}" -lt "${NB_NM_MAX_DISK_PCT:-85}" ] || { echo "::notice::node_modules cache: disk ${used:-?}% used — not saving"; return 0; }
+            mkdir -p "$nb_nm_dir" || return 0
+            if command -v zstd >/dev/null 2>&1; then ext=zst; else ext=gz; fi
+            tmp="$nb_nm_dir/.$1.$$.$RANDOM.tmp"
+            if ( set -o pipefail; tar -cf - node_modules | if [ "$ext" = zst ]; then zstd -q -3 -T4 -c; else gzip -1 -c; fi > "$tmp" ); then
+              mv -f "$tmp" "$nb_nm_dir/$1.tar.$ext" && echo "node_modules saved to runner cache ($1.tar.$ext)"
+            else
+              rm -f "$tmp"; echo "::warning::node_modules cache save failed — ignored"
+            fi
+            # Bound the store: stale temps, >7 days, last 3 keys per repo, 10 GB total.
+            find "$nb_nm_dir" -maxdepth 1 -name '.*.tmp' -mmin +120 -delete 2>/dev/null || true
+            find "$nb_nm_dir" -maxdepth 1 -name '*.tar.*' -mtime +7 -delete 2>/dev/null || true
+            ls -1t "$nb_nm_dir"/*.tar.* 2>/dev/null | tail -n +4 | while IFS= read -r old; do rm -f "$old"; done
+            root="${nb_nm_dir%/*}"
+            total=$(du -sk "$root" 2>/dev/null | cut -f1)
+            while [ "${total:-0}" -gt 10485760 ]; do
+              old=$(ls -1tr "$root"/*/*.tar.* 2>/dev/null | head -1)
+              [ -n "$old" ] || break
+              rm -f "$old"; total=$(du -sk "$root" 2>/dev/null | cut -f1)
+            done
+            return 0
+          }
+          nb_nm_install() {
+            local key
+            key=$(nb_nm_key "$1") || key=""
+            if [ -n "$key" ] && nb_nm_restore "$key"; then return 0; fi
+            npm_ci_retry || return 1
+            if [ -n "$key" ]; then nb_nm_save "$key"; fi
+            return 0
+          }
+          npm_ci_retry() {
+            # The registry drops connections mid-tarball on this fleet:
+            # ECONNRESET killed core integration-tests, crm contract-tests and
+            # crm build-deploy on 2026-08-22 alone. NPM_CONFIG_FETCH_RETRIES
+            # only covers fetches npm itself classifies as retryable, and a
+            # socket reset during a tarball read is not always one of them.
+            # Purge inside the loop so every attempt installs from clean —
+            # warm slots keep node_modules between runs.
+            local attempt rc
+            for attempt in 1 2 3; do
+              rm -rf node_modules
+              npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund && return 0
+              rc=$?
+              if [ $attempt -lt 3 ]; then
+                echo "::warning::npm ci failed (exit $rc) on attempt $attempt — retrying after cache clean"
+                npm cache clean --force >/dev/null 2>&1 || true
+                sleep $((attempt * 15))
+              fi
+            done
+            echo "::error::npm ci failed on every attempt — dependencies are NOT installed. Not continuing with a partial tree."
+            return 1
+          }
+          nb_nm_install "--legacy-peer-deps"
+          # `npm ci` can exit 0 on a corrupted npm cache and still leave the
+          # test runner unusable: a missing binary exits 127, a half-installed
+          # one exits 1, and both read as "tests failed". Execute it to be sure.
+          TEST_BIN=$(node -e "const s=require('./package.json').scripts?.test||''; console.log(/vitest/.test(s)?'vitest':/jest/.test(s)?'jest':'')" 2>/dev/null || echo "")
+          runner_ok() {
+            [ -z "$TEST_BIN" ] && return 0
+            [ -x "node_modules/.bin/$TEST_BIN" ] || return 1
+            "node_modules/.bin/$TEST_BIN" --version >/dev/null 2>&1
+          }
+          if ! runner_ok; then
+            echo "::warning::$TEST_BIN cannot run after npm ci — purging npm cache and reinstalling clean"
+            npm cache clean --force
+            rm -rf node_modules
+            npm_ci_retry() {
+            # The registry drops connections mid-tarball on this fleet:
+            # ECONNRESET killed core integration-tests, crm contract-tests and
+            # crm build-deploy on 2026-08-22 alone. NPM_CONFIG_FETCH_RETRIES
+            # only covers fetches npm itself classifies as retryable, and a
+            # socket reset during a tarball read is not always one of them.
+            # Purge inside the loop so every attempt installs from clean —
+            # warm slots keep node_modules between runs.
+            local attempt rc
+            for attempt in 1 2 3; do
+              rm -rf node_modules
+              npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund && return 0
+              rc=$?
+              if [ $attempt -lt 3 ]; then
+                echo "::warning::npm ci failed (exit $rc) on attempt $attempt — retrying after cache clean"
+                npm cache clean --force >/dev/null 2>&1 || true
+                sleep $((attempt * 15))
+              fi
+            done
+            echo "::error::npm ci failed on every attempt — dependencies are NOT installed. Not continuing with a partial tree."
+            return 1
+          }
+          npm_ci_retry
+          fi
+          if ! runner_ok; then
+            echo "::error::$TEST_BIN still cannot run after a clean reinstall — this runner slot cannot run the gate"
+            exit 1
+          fi
+
+      - name: Inject ci-stubs for MFE repos
+        run: |
+          if [ -d ".ci-stubs/@so360" ]; then
+            mkdir -p node_modules/@so360
+            rm -rf node_modules/@so360/* && cp -r .ci-stubs/@so360/* node_modules/@so360/
+            echo "Injected @so360 ci-stubs for test phase"
+          fi
+
+      # Why this tier exists.
+      #
+      # jest and vitest TRANSPILE without type checking, so a type-only error
+      # passes every test and surfaces only in the deploy workflow's build
+      # step — after the merge. Three reached a deploy in one change wave:
+      # TS1117 (duplicate object key), TS2554 (wrong argument count) and
+      # TS1135 (malformed argument list). Each was invisible here and red
+      # there, which is the exact asymmetry test_when_a_pull_request_is_gated_
+      # then_it_still_runs_every_tier exists to prevent: a PR gate weaker than
+      # the deploy gate relocates the problem instead of solving it.
+      #
+      # This emits nothing, so it does not violate the no-build charter — it is
+      # verification, like the tests above it.
       - name: Security audit
         env:
           NB_EVENT: ${{ github.event_name }}
@@ -566,8 +820,21 @@ jobs:
           --excludePrivatePackages
 
       - name: Scan for secrets
+        env:
+          NB_EVENT: ${{ github.event_name }}
+          NB_PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           rm -rf dist/ coverage/ dist-ssr/
+          # PR events scan only the commits the PR adds (base..HEAD); pushes to develop/main and any
+          # PR whose base is unavailable keep the full-history scan.
+          GL_SCOPE=()
+          if { [ "$NB_EVENT" = pull_request ] || [ "$NB_EVENT" = pull_request_target ]; } && [ -n "$NB_PR_BASE" ] \
+             && git cat-file -e "$NB_PR_BASE^{commit}" 2>/dev/null; then
+            GL_SCOPE=(--log-opts "$NB_PR_BASE..HEAD")
+            echo "gitleaks: diff scan $NB_PR_BASE..HEAD"
+          else
+            echo "gitleaks: full-history scan"
+          fi
           GITLEAKS_VERSION="8.30.1"
           # gitleaks loads the full history into memory. With several repos
           # gating at once on a 3-slot Mac Mini it gets OOM-killed (SIGKILL,
@@ -580,7 +847,7 @@ jobs:
             local bin="$1" attempt=1 rc=0
             while [ $attempt -le 3 ]; do
               rc=0
-              "$bin" detect --source . --verbose || rc=$?
+              "$bin" detect --source . --verbose "${GL_SCOPE[@]}" || rc=$?
               [ $rc -eq 0 ] && return 0
               if [ $rc -eq 137 ] || [ $rc -eq 139 ]; then
                 echo "::warning::gitleaks killed (exit $rc) on attempt $attempt — runner memory pressure, retrying"
@@ -673,11 +940,31 @@ jobs:
           echo "::warning::SAST findings present — report-only, not failing the gate"
           exit 0
 
+  # Aggregator: keeps the required check name "Gate" stable for branch protection and downstream needs.
+  # Both parallel jobs must pass (UT || security); a skipped or cancelled one fails the gate.
+  gate:
+    needs: [route, unit, security]
+    name: Gate
+    if: always()
+    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Unit tests and security both passed
+        env:
+          UNIT: ${{ needs.unit.result }}
+          SECURITY: ${{ needs.security.result }}
+        run: |
+          echo "unit=$UNIT security=$SECURITY"
+          [ "$UNIT" = success ] && [ "$SECURITY" = success ] || { echo "::error::UT and security must both pass (unit=$UNIT security=$SECURITY)"; exit 1; }
+
   contract-tests:
     name: API Contract Tests
     if: inputs.deploy_type == 'backend' && needs.route.outputs.prior_pass != 'true'
     needs: [route, gate]
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    concurrency:
+      group: nb-prgate-${{ github.repository }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-contract-tests
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # a new push to the PR supersedes; develop/main runs queue
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4.3.1
@@ -700,6 +987,24 @@ jobs:
           npm config set //npm.pkg.github.com/:_authToken "${PAT_TOKEN}" --global
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      - name: Restore npm cache (GCS)
+        if: vars.NB_NPM_CACHE_BUCKET != '' && env.NB_NPM_CACHE_OBJ == ''
+        continue-on-error: true
+        env:
+          BUCKET: ${{ vars.NB_NPM_CACHE_BUCKET }}
+        run: |
+          # Private bucket, us-central1, 14-day lifecycle. The token file is written at boot by the runner VM
+          # (read-only service account on gate VMs, read-write on deploy VMs); no token = no cache, never an error.
+          [ -s /run/nb-gcs-token ] && [ -f package-lock.json ] || { echo "npm cache: no token or lockfile - skipped"; exit 0; }
+          key="$(sha256sum package-lock.json | cut -c1-32)-node$(node -p 'process.versions.node.split(".")[0]')"
+          obj="npm%2F${GITHUB_REPOSITORY//\//__}%2F$key.tgz"
+          echo "NB_NPM_CACHE_OBJ=$obj" >> "$GITHUB_ENV"
+          mkdir -p "$NPM_CONFIG_CACHE"
+          if curl -sfL -H "Authorization: Bearer $(cat /run/nb-gcs-token)" "https://storage.googleapis.com/storage/v1/b/$BUCKET/o/$obj?alt=media" | tar xz -C "$NPM_CONFIG_CACHE"; then
+            echo "NB_NPM_CACHE_HIT=1" >> "$GITHUB_ENV"; echo "npm cache: hit $key"
+          else
+            rm -rf "$NPM_CONFIG_CACHE"; mkdir -p "$NPM_CONFIG_CACHE"; echo "npm cache: miss $key"
+          fi
       - name: Install dependencies
         run: |
           rm -rf node_modules
@@ -859,6 +1164,9 @@ jobs:
     if: inputs.deploy_type == 'backend' && needs.route.outputs.prior_pass != 'true'
     needs: [route, gate]
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    concurrency:
+      group: nb-prgate-${{ github.repository }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-integration-tests
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # a new push to the PR supersedes; develop/main runs queue
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4.3.1
@@ -881,6 +1189,24 @@ jobs:
           npm config set //npm.pkg.github.com/:_authToken "${PAT_TOKEN}" --global
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      - name: Restore npm cache (GCS)
+        if: vars.NB_NPM_CACHE_BUCKET != '' && env.NB_NPM_CACHE_OBJ == ''
+        continue-on-error: true
+        env:
+          BUCKET: ${{ vars.NB_NPM_CACHE_BUCKET }}
+        run: |
+          # Private bucket, us-central1, 14-day lifecycle. The token file is written at boot by the runner VM
+          # (read-only service account on gate VMs, read-write on deploy VMs); no token = no cache, never an error.
+          [ -s /run/nb-gcs-token ] && [ -f package-lock.json ] || { echo "npm cache: no token or lockfile - skipped"; exit 0; }
+          key="$(sha256sum package-lock.json | cut -c1-32)-node$(node -p 'process.versions.node.split(".")[0]')"
+          obj="npm%2F${GITHUB_REPOSITORY//\//__}%2F$key.tgz"
+          echo "NB_NPM_CACHE_OBJ=$obj" >> "$GITHUB_ENV"
+          mkdir -p "$NPM_CONFIG_CACHE"
+          if curl -sfL -H "Authorization: Bearer $(cat /run/nb-gcs-token)" "https://storage.googleapis.com/storage/v1/b/$BUCKET/o/$obj?alt=media" | tar xz -C "$NPM_CONFIG_CACHE"; then
+            echo "NB_NPM_CACHE_HIT=1" >> "$GITHUB_ENV"; echo "npm cache: hit $key"
+          else
+            rm -rf "$NPM_CONFIG_CACHE"; mkdir -p "$NPM_CONFIG_CACHE"; echo "npm cache: miss $key"
+          fi
       - name: Install dependencies
         run: |
           rm -rf node_modules

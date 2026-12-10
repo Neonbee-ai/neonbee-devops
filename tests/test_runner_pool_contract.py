@@ -16,11 +16,28 @@ WORKFLOWS = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")
 EVERY_RUNNER = {"cleanup-runner-workspace.yml"}
 RUNNER_VM = "[self-hosted, runner-vm]"
 ROUTER = "[self-hosted, nb-route]"
+# route/notify: nb-ctl (controller-local runners) for NB_CI_MODE=auto repos, nb-route otherwise
+ROUTER_AUTO = "${{ vars.NB_CI_MODE == 'auto' && fromJSON('[\"self-hosted\",\"nb-ctl\"]') || fromJSON('[\"self-hosted\",\"nb-route\"]') }}"
+# Light devops checks: the controller's nb-ctl runners under NB_CI_MODE=auto, else the runner VM.
+RUNNER_VM_AUTO = "${{ vars.NB_CI_MODE == 'auto' && fromJSON('[\"self-hosted\",\"nb-ctl\"]') || fromJSON('[\"self-hosted\",\"runner-vm\"]') }}"
 ROUTED = "${{ fromJSON(needs.route.outputs.runs_on) }}"
 # Reusable deploy workflows: the caller's route job picks the lane and passes it in as runs_on.
 FROM_CALLER = "${{ fromJSON(inputs.runs_on) }}"
+# deploy jobs: non-Spot nb-deploy lane from the route job (NB_CI_MODE=auto), else the routed lane
+DEPLOY = "${{ fromJSON(needs.route.outputs.deploy_runs_on) }}"
+# central deploy.yml pins GCP nb-ci labels (never nb-pool/Contabo/runner-vm)
+CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-auto]", "[self-hosted, nb-deploy]", "[self-hosted, nb-untrusted]",
+                  "[self-hosted, nb-auto, nb-size-s]")     # small class: deploy.yml fetch/security (Pulse b4a3b772)
 # nb-pool: label on Contabo runner-vm + burst runners, used only for NB_BURST=batch re-runs (either lane).
-LANES = {'["self-hosted","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]'}
+LANES = {'["self-hosted","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]', '["self-hosted","nb-auto"]'}
+
+
+def route_text(path):
+    """Workflow text plus the shared route action it calls (the lane script lives in .github/actions/nb-route)."""
+    text = open(path).read()
+    if '.github/actions/nb-route@' in text:
+        text += open(os.path.join(ROOT, '.github', 'actions', 'nb-route', 'action.yml')).read()
+    return text
 
 
 def runs_on(path):
@@ -36,7 +53,8 @@ class GivenTheOrgWorkflows(unittest.TestCase):
                 continue
             for target in runs_on(path):
                 with self.subTest(workflow=name):
-                    self.assertIn(target.strip(), (RUNNER_VM, ROUTER, ROUTED, FROM_CALLER))
+                    self.assertIn(target.strip(), (RUNNER_VM, RUNNER_VM_AUTO, ROUTER, ROUTER_AUTO, ROUTED, FROM_CALLER, DEPLOY)
+                                  + (CENTRAL_PINNED if name in ('deploy.yml', 'gate.yml') else ()))
 
     def test_when_a_job_is_routed_then_its_workflow_has_a_route_job_on_the_router(self):
         for path in WORKFLOWS:
@@ -44,7 +62,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
-                self.assertRegex(text, r"\n  route:\n(?:    .*\n)*?    runs-on: \[self-hosted, nb-route\]")
+                self.assertRegex(text, r"\n  route:\n(?:    .*\n)*?    runs-on: .*nb-route")
 
     def test_when_a_job_is_routed_then_it_needs_the_route_job_directly(self):
         for path in WORKFLOWS:
@@ -56,7 +74,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_when_the_router_picks_a_lane_then_it_is_the_runner_vm_or_burst(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
@@ -64,7 +82,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_given_a_rerun_or_a_failed_previous_run_then_the_router_keeps_contabo(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
@@ -74,7 +92,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_given_nb_burst_batch_then_first_runs_go_to_burst_and_reruns_to_the_shared_pool(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
@@ -85,7 +103,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_given_the_run_history_cannot_be_read_then_the_router_keeps_contabo(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
@@ -93,7 +111,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
 
     def test_when_the_router_reads_run_history_then_it_resolves_the_caller_workflow_from_this_run(self):
         for path in WORKFLOWS:
-            text = open(path).read()
+            text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):

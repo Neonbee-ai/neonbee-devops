@@ -47,6 +47,25 @@ class NginxSitesTest(unittest.TestCase):
                           FILES["00-nb-http.conf"])
         self.assertEqual(len(re.findall(r"^    location /\w+/ \{", api, re.M)), len(gen_sites.GATEWAY))
 
+    def test_given_maintenance_backend_when_generated_then_api_gateway_routes_maintenance_to_8058(self):
+        api = FILES["api.neonbee.app.conf"]
+        self.assertIn("location /maintenance/ {", api)
+        self.assertIn("proxy_pass http://nb_maintenance_prod;", api)
+        self.assertIn("upstream nb_maintenance_prod { server 127.0.0.1:8058;", FILES["00-nb-http.conf"])
+
+    def test_given_connect_backend_when_generated_then_api_gateway_routes_connect_to_8048(self):
+        # Pulse 5e5077a6: /connect/* fell through to the default 404 (preflight had no ACAO).
+        api = FILES["api.neonbee.app.conf"]
+        self.assertIn("location /connect/ {", api)
+        self.assertIn("proxy_pass http://nb_connect_prod;", api)
+        self.assertIn("upstream nb_connect_prod { server 127.0.0.1:8048;", FILES["00-nb-http.conf"])
+
+    def test_given_internal_module_routes_when_generated_then_gateway_returns_404_before_module_prefix(self):
+        api = FILES["api.neonbee.app.conf"]
+        block = "location ~ ^/(dailystore|inbox|forms)/internal/ {\n        return 404;"
+        self.assertIn(block, api)
+        self.assertLess(api.index(block), api.index("location /dailystore/ {"))
+
     def test_given_mobility_not_in_catalog_when_generated_then_no_mobility_route(self):
         self.assertNotIn("/mobility/", FILES["api.neonbee.app.conf"])
 
@@ -151,6 +170,16 @@ class NginxSitesTest(unittest.TestCase):
         self.assertIn("server_name *.neonbee.store neonbee.store customers-fallback.neonbee.store;", store)
         self.assertIn("proxy_pass http://127.0.0.1:%d;" % CAT["storefront-web-prod"]["port"], store)
         self.assertIn("location /v1/ {\n        proxy_pass http://127.0.0.1:%d;" % CAT["storefront-api-prod"]["port"], store)
+
+    def test_given_tenant_custom_domain_when_no_server_name_matches_then_store_is_the_443_default(self):
+        # Given a CF-for-SaaS custom host (shop.cacooon.com) with no explicit server_name
+        # When nginx picks the :443 server  Then the store block is the only default_server
+        store = FILES["neonbee-store.conf"]
+        self.assertIn("listen 443 ssl http2 default_server; listen [::]:443 ssl http2 default_server;", store)
+        others = [f for f, b in FILES.items() if f != "neonbee-store.conf" and "default_server" in b]
+        self.assertEqual(others, [])
+        # And :80 stays non-default (the distro default site owns :80 default_server)
+        self.assertIn("listen 80; listen [::]:80;\n    server_name *.neonbee.store", store)
 
     def test_given_sign_public_when_generated_then_s_prefix_maps_to_dist_and_root_redirects(self):
         sign = FILES["sign.neonbee.app.conf"]

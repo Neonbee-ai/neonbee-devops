@@ -1,0 +1,294 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "neonbee-devops ci/policy.json",
+  "description": "Every key is closed (additionalProperties false): a new knob is a schema change reviewed with the policy. No warm pool, no night train.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "owner", "vm", "routing", "budget", "guard", "poll", "aqa", "roles", "timeouts_min", "retries", "deploy", "gate", "forbidden_labels", "drift"],
+  "properties": {
+    "_doc": { "type": "string" },
+    "version": { "const": 1 },
+    "owner": { "type": "string" },
+    "vm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spot", "standard_classes", "idle_delete_s", "idle_alert_extra_s", "no_job_grace_s", "startup_grace_s", "startup_grace_s_comment", "unregistered_extra_s", "boot", "image_max_age_d", "backstop_s", "job_max_s", "settle_s", "max_run_s"],
+      "properties": {
+        "_doc": { "type": "string" },
+        "spot": { "enum": ["burst_only"] },
+        "standard_classes": { "type": "array", "items": { "type": "string" } },
+        "idle_delete_s": { "type": "integer", "minimum": 60, "maximum": 180 },
+        "idle_alert_extra_s": { "type": "integer", "minimum": 0, "maximum": 600 },
+        "no_job_grace_s": { "type": "integer", "minimum": 60, "maximum": 300 },
+        "startup_grace_s": { "type": "integer", "minimum": 60, "maximum": 900 },
+        "startup_grace_s_comment": { "type": "string" },
+        "unregistered_extra_s": { "type": "integer", "minimum": 0, "maximum": 900 },
+        "boot": { "enum": ["startup", "image"] },
+        "image_max_age_d": { "type": "integer", "minimum": 1, "maximum": 30 },
+        "backstop_s": { "type": "integer", "minimum": 0, "maximum": 900 },
+        "job_max_s": { "type": "integer", "minimum": 600, "maximum": 5400 },
+        "settle_s": { "type": "integer", "minimum": 10, "maximum": 300 },
+        "max_run_s": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["job_vm", "packed_vm", "aqa_vm", "builder"],
+          "properties": {
+            "job_vm": { "type": "integer", "minimum": 600, "maximum": 5400 },
+            "packed_vm": { "type": "integer", "minimum": 600, "maximum": 14400 },
+            "aqa_vm": { "type": "integer", "minimum": 600, "maximum": 3600 },
+            "builder": { "type": "integer", "minimum": 600, "maximum": 3600 }
+          }
+        }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serve_window_s", "route_spill_s", "stuck_job_s", "overflow_wait_s", "external_runner_prefixes"],
+      "properties": {
+        "serve_window_s": { "type": "integer", "minimum": 60 },
+        "route_spill_s": { "type": "integer", "minimum": 0 },
+        "overflow_wait_s": { "type": "integer", "minimum": 0 },
+        "external_runner_prefixes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "stuck_job_s": { "type": "integer", "minimum": 300 }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["daily_usd", "daily_vm_min"],
+      "properties": {
+        "_doc": { "type": "string" },
+        "daily_usd": { "type": "number", "minimum": 0, "maximum": 4 },
+        "daily_vm_min": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "guard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_vms", "max_trips", "trip_window_s"],
+      "properties": {
+        "max_vms": { "type": "integer", "minimum": 1 },
+        "max_trips": { "type": "integer", "minimum": 1 },
+        "trip_window_s": { "type": "integer", "minimum": 60 }
+      }
+    },
+    "poll": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["poll_s", "reconcile_s", "reconcile_no_webhook_s", "poll_window_h", "health_max_s", "stale_event_s", "mem_sample_s", "report_hour_utc", "aqa_reconcile_s", "aqa_lookback_s"],
+      "properties": {
+        "poll_s": { "type": "integer", "minimum": 5 },
+        "reconcile_s": { "type": "integer", "minimum": 30 },
+        "reconcile_no_webhook_s": { "type": "integer", "minimum": 30 },
+        "poll_window_h": { "type": "number", "minimum": 0 },
+        "health_max_s": { "type": "integer", "minimum": 60 },
+        "stale_event_s": { "type": "integer", "minimum": 60 },
+        "mem_sample_s": { "type": "integer", "minimum": 60 },
+        "report_hour_utc": { "type": "integer", "minimum": 0, "maximum": 23 },
+        "aqa_reconcile_s": { "type": "integer", "minimum": 60 },
+        "aqa_lookback_s": { "type": "integer", "minimum": 600 }
+      }
+    },
+    "aqa": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["daily_cap", "per_target_daily_cap", "max_live", "requeue_backoff_min", "run_expiry_s", "fetch_timeout_s"],
+      "properties": {
+        "daily_cap": { "type": "integer", "minimum": 0 },
+        "per_target_daily_cap": { "type": "integer", "minimum": 1 },
+        "max_live": { "type": "integer", "minimum": 0 },
+        "requeue_backoff_min": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "maxItems": 5 },
+        "run_expiry_s": { "type": "integer", "minimum": 3600 },
+        "fetch_timeout_s": { "type": "integer", "minimum": 5, "maximum": 120 },
+        "gh_token": { "type": "object", "additionalProperties": false, "required": ["metadata_key", "permissions", "ttl_s"], "properties": { "metadata_key": { "type": "string" }, "permissions": { "type": "object" }, "ttl_s": { "type": "integer", "minimum": 60, "maximum": 3600 } } }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": { "type": "object" },
+      "properties": { "_doc": { "type": "string" } }
+    },
+    "timeouts_min": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 120 },
+      "required": ["route", "notify", "gate", "security", "build_deploy", "rollback"],
+      "properties": { "_doc": { "type": "string" } }
+    },
+    "retries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["npm_ci_attempts", "npm_ci_backoff_s", "gitleaks_backoff_s", "health_checks", "health_check_sleep_s"],
+      "properties": {
+        "npm_ci_attempts": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "npm_ci_backoff_s": { "type": "integer", "minimum": 0 },
+        "gitleaks_backoff_s": { "type": "integer", "minimum": 0 },
+        "health_checks": { "type": "integer", "minimum": 1 },
+        "health_check_sleep_s": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "deploy": {
+      "type": "object", "additionalProperties": false,
+      "required": ["mode", "event_type", "actor_login", "central_workflow", "devops_repo", "central_branches", "live_branches", "central_pilot", "central_planned", "live_repos", "dedupe_s", "cf_purge", "swagger", "services"],
+      "properties": {
+        "_doc": { "type": "string" },
+        "mode": { "enum": ["dry-run", "live"] },
+        "event_type": { "type": "string" },
+        "actor_login": { "type": "string" },
+        "central_workflow": { "type": "string" },
+        "devops_repo": { "type": "string" },
+        "central_branches": { "type": "array", "items": { "type": "string" } },
+        "live_branches": { "type": "array", "items": { "type": "string" } },
+        "ha_probe": { "type": "boolean", "description": "true = the main dry-run step ssh-probes and rsync --dry-runs the prod HA standby VM (may be serving prod: owner OK only); default false = plan only" },
+        "prod_probe": { "type": "boolean", "description": "true = on main (prod) the deploy job contacts the prod primary VM (ssh-keyscan, ssh probe, rsync --dry-run; owner OK only); default false = plan only, the prod VM secrets never reach a step" },
+        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 70 },
+        "central_planned": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
+        "live_repos": { "type": "array", "items": { "type": "string" } },
+        "dedupe_s": { "type": "integer", "minimum": 0 },
+        "cf_purge": { "type": "object", "additionalProperties": false, "required": ["zone_secret", "token_secret"],
+                      "properties": { "zone_secret": { "type": "string" }, "token_secret": { "type": "string" } } },
+        "swagger": { "type": "object", "additionalProperties": false, "required": ["repo", "branch", "dir", "token_secret", "fetch_s", "ssh_connect_s", "paths"],
+                     "properties": { "repo": { "type": "string" }, "branch": { "type": "string" }, "dir": { "type": "string" },
+                                     "token_secret": { "type": "string" }, "fetch_s": { "type": "integer", "minimum": 1 }, "ssh_connect_s": { "type": "integer", "minimum": 1 }, "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 } } },
+        "services": { "type": "object", "description": "env_secret_map {ENV_VAR: SOURCE_SECRET} (service or per branch): write ENV_VAR from repo secret SOURCE_SECRET (a per-service value)",
+          "additionalProperties": { "type": "object", "properties": {
+            "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } },
+            "ha_standby": { "type": "boolean", "description": "false = no prod HA standby target on main (default: mirrored when the primary is PROD_SERVER_IP)" },
+            "develop": { "type": "object", "properties": { "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
+            "qa": { "type": "object", "properties": { "live_allow": { "type": "boolean", "description": "owner allow for a live qa deploy of this repo (default off); also needs the branch in live_branches and the code guard NEVER_LIVE lifted" }, "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } },
+            "main": { "type": "object", "properties": { "live_allow": { "type": "boolean", "description": "owner allow for a live main deploy of this repo (default off); also needs the branch in live_branches and the code guard NEVER_LIVE lifted" }, "env_secret_map": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } } } } } } }
+      }
+    },
+    "gate": {
+      "type": "object", "additionalProperties": false,
+      "required": ["event_type", "central_workflow", "check_name", "run_name_prefix", "run_branch", "actor_login", "comment_marker", "actions", "base_branches", "central_pilot", "redispatch_after_s", "pending_ttl_s", "max_pages", "untrusted_label", "dedupe_s"],
+      "properties": {
+        "_doc": { "type": "string" },
+        "event_type": { "type": "string" },
+        "central_workflow": { "type": "string" },
+        "check_name": { "type": "string" },
+        "run_name_prefix": { "type": "string" },
+        "run_branch": { "type": "string" },
+        "actor_login": { "type": "string" },
+        "comment_marker": { "type": "string" },
+        "pending_ttl_s": { "type": "integer", "minimum": 1 },
+        "max_pages": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "actions": { "type": "array", "items": { "type": "string" } },
+        "base_branches": { "type": "array", "items": { "type": "string" } },
+        "central_pilot": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+        "redispatch_after_s": { "type": "integer", "minimum": 1 },
+        "untrusted_label": { "type": "string" },
+        "dedupe_s": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "forbidden_labels": { "type": "array", "items": { "type": "string" } },
+    "drift": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interval_min",
+        "alert_dedupe_s",
+        "code_settle_s",
+        "state_file",
+        "src_dir",
+        "unit_dir",
+        "unit_prefix",
+        "controller",
+        "cron_allow",
+        "cron_d_allow",
+        "env_files",
+        "env_knob_names",
+        "metadata_allow",
+        "green_events",
+        "off_values"
+      ],
+      "properties": {
+        "_doc": {
+          "type": "string"
+        },
+        "interval_min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "alert_dedupe_s": {
+          "type": "integer",
+          "minimum": 60
+        },
+        "code_settle_s": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state_file": {
+          "type": "string"
+        },
+        "src_dir": {
+          "type": "string"
+        },
+        "unit_dir": {
+          "type": "string"
+        },
+        "unit_prefix": {
+          "type": "string"
+        },
+        "controller": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "zone"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            }
+          }
+        },
+        "cron_allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cron_d_allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env_knob_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "green_events": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["push", "pull_request"] }
+        },
+        "metadata_allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "off_values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

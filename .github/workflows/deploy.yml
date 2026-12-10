@@ -1,0 +1,697 @@
+# =============================================================================
+# Neonbee - Phase 5 central deploy (canary)
+# =============================================================================
+# Triggered by the nbci GitHub App controller (runner/controller/nbci_deploy.py) with a repository_dispatch (event_type nb-deploy,
+# client_payload repo/branch/sha) on a push to develop/main of a repo listed in ci/policy.json deploy.central_pilot. The App
+# needs only contents:write for that. repository_dispatch runs this file from the DEFAULT branch (main), so the canary is the
+# policy pilot list, not a ref. workflow_dispatch stays for manual runs with the same inputs.
+# Module repos carry NO CI files for this path. Per-repo values (ports, nginx roots, env) live in policy.json deploy.services.
+#
+# Pipeline (fixed): fetch -> install -> unit tests || security (both pass or STOP) -> build -> artifact -> rsync dist -> VM.
+# Secrets never meet repo code: only route/fetch hold the app key (they run none), build/unit/security hold nothing, deploy holds the SSH key and runs none.
+# No build/install on the VM, no Docker, no raw source. Backend artifact ships PRODUCTION node_modules (rule 0).
+# Dry-run (default): everything up to `rsync --dry-run`; live needs policy mode=live + repo in live_repos + live branch.
+# Per-repo values the old callers carried: extra_env + extra_env_secrets (names, mapped one by one as NBS_<NAME>; never the whole secrets context) -> service .env,
+# pm2_instances/pm2_max_memory, cf_purge_urls (prod frontends), publish_swagger (prod backends), qa/staging ports and roots.
+# qa (staging) and main (prod) are DRY-RUN only (nbci_deploy.NEVER_LIVE + per-repo per-branch live_allow, default off); qa only via
+# manual workflow_dispatch (not in central_branches). main also plans the prod HA standby (secret name, dir, excludes; ssh/rsync
+# --dry-run to it only when policy deploy.ha_probe is true) and the S3 release copy (key + sha256 only, no upload).
+# main contacts NO prod VM by default: the SSH agent / Target VM / SSH probe / rsync (and live-only) steps are skipped and
+# a plan (secret names, dirs, excludes; never an address) is printed, unless policy deploy.prod_probe is true (owner OK).
+# The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
+# =============================================================================
+name: central-deploy
+
+on:
+  repository_dispatch:
+    types: [nb-deploy]
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Target repo name (must be in policy deploy.central_pilot)'
+        required: true
+        type: string
+      sha:
+        description: 'Commit to deploy'
+        required: true
+        type: string
+      branch:
+        description: 'develop, qa or main (qa and main are dry-run only)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-deploy-${{ (github.event.client_payload.repo || inputs.repo) }}-${{ (github.event.client_payload.branch || inputs.branch) }}
+  cancel-in-progress: false
+
+env:
+  IN_REPO: ${{ (github.event.client_payload.repo || inputs.repo) }}
+  IN_BRANCH: ${{ (github.event.client_payload.branch || inputs.branch) }}
+  IN_SHA: ${{ (github.event.client_payload.sha || inputs.sha) }}
+
+jobs:
+  route:
+    runs-on: [self-hosted, nb-ctl]
+    timeout-minutes: 5
+    outputs:
+      cfg: ${{ steps.r.outputs.cfg }}
+      kind: ${{ steps.r.outputs.kind }}
+      mode: ${{ steps.r.outputs.mode }}
+      current: ${{ steps.tip.outputs.current }}
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { persist-credentials: false }
+      - name: A repository_dispatch deploy must be triggered by the nbci App (manual workflow_dispatch is owner-only)
+        if: ${{ github.event_name == 'repository_dispatch' }}
+        env:
+          TRIGGER: ${{ github.triggering_actor }}
+        run: python3 runner/controller/nbci_deploy.py check-actor "$TRIGGER"
+      - name: Validate dispatch inputs (before anything uses them)
+        run: python3 runner/controller/nbci_deploy.py validate "$IN_REPO" "$IN_BRANCH" "$IN_SHA"
+      - id: r
+        name: Resolve per-repo config from ci/policy.json
+        run: |
+          cfg=$(python3 runner/controller/nbci_deploy.py resolve "$IN_REPO" "$IN_BRANCH")
+          echo "cfg=$cfg" >> "$GITHUB_OUTPUT"
+          echo "kind=$(CFG="$cfg" python3 runner/controller/nbci_deploy.py get kind)" >> "$GITHUB_OUTPUT"
+          echo "mode=$(CFG="$cfg" python3 runner/controller/nbci_deploy.py get mode)" >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.IN_REPO }}
+          permission-contents: read
+      - id: tip
+        name: Skip when a newer commit already landed (never deploy an older sha over a newer one)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          head=$(gh api "repos/$OWNER/$IN_REPO/commits/$IN_BRANCH" --jq .sha)
+          if [ "$head" = "$IN_SHA" ]; then echo "current=true" >> "$GITHUB_OUTPUT"; else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::superseded: $IN_BRANCH is at $head, not $IN_SHA; skipping"
+          fi
+
+  fetch:
+    needs: [route]
+    if: needs.route.outputs.current == 'true'
+    # Small class (2 vCPU Spot): runs no repo code and no npm, ~10 s; an 8-vCPU gate VM made it queue behind quota (Pulse b4a3b772).
+    runs-on: [self-hosted, nb-auto, nb-size-s]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # The ONLY job besides route that holds the app key. It executes NO repo code: it checks the sources out with a
+    # read-only repo-scoped token and archives them. unit/security/build below download the archive and hold no secret.
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { path: devops, persist-credentials: false }
+      - uses: actions/create-github-app-token@v1.11.0
+        id: app
+        with:
+          app-id: ${{ vars.NBCI_APP_ID }}
+          private-key: ${{ secrets.NBCI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.IN_REPO == 'so360-shell-fe' && 'so360-shell-fe' || format('{0},so360-shell-fe', env.IN_REPO) }}
+          permission-contents: read
+      - uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ env.IN_REPO }}
+          ref: ${{ env.IN_SHA }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          fetch-depth: 0
+          path: app
+      - name: Shared @so360 packages (sibling so360-shell-fe for file:../so360-shell-fe deps)
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        uses: actions/checkout@v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/so360-shell-fe
+          ref: develop
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          sparse-checkout: packages
+          path: so360-shell-fe
+      - name: Next.js build env (nextjs kinds only; public values only - server secrets stay in the VM-owned .env)
+        # Written HERE (fetch runs no repo code) so build keeps zero secrets. Only the two public Supabase values (they are
+        # inlined into the browser bundle anyway) + policy next_env; the old nextjs workflow baked the same into .env.local.
+        if: ${{ startsWith(needs.route.outputs.kind, 'nextjs') }}
+        env:
+          CFG: ${{ needs.route.outputs.cfg }}
+          NB_PUB_NEXT_PUBLIC_SUPABASE_URL: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_URL_DEV || secrets.SUPABASE_URL) || secrets.SUPABASE_URL }}
+          NB_PUB_NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_ANON_KEY_DEV || secrets.SUPABASE_ANON_KEY) || secrets.SUPABASE_ANON_KEY }}
+        run: python3 devops/runner/controller/nbci_deploy_kinds.py next-env > app/.env.local
+      - name: Vite build env (vite-mfe / vite-shell; public browser values only - develop/qa dev, main prod)
+        # Written HERE (fetch runs no repo code) so build keeps zero secrets. Same values the old vite-mfe (develop/qa) and
+        # prod builds added: Supabase URL + anon key (dev falls back to prod), and on main the VAPID public key + Firebase
+        # web config. All are inlined into the browser bundle anyway; server secrets never go into a frontend build.
+        if: ${{ needs.route.outputs.kind == 'vite-mfe' || needs.route.outputs.kind == 'vite-shell' }}
+        env:
+          NB_PUB_VITE_SUPABASE_URL: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_URL_DEV || secrets.SUPABASE_URL) || secrets.SUPABASE_URL }}
+          NB_PUB_VITE_SUPABASE_ANON_KEY: ${{ (env.IN_BRANCH == 'develop' || env.IN_BRANCH == 'qa') && (secrets.SUPABASE_ANON_KEY_DEV || secrets.SUPABASE_ANON_KEY) || secrets.SUPABASE_ANON_KEY }}
+          NB_PUB_VITE_VAPID_PUBLIC_KEY: ${{ env.IN_BRANCH == 'main' && secrets.VITE_VAPID_PUBLIC_KEY || '' }}
+          NB_PUB_VITE_FIREBASE_API_KEY: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_API_KEY || '' }}
+          NB_PUB_VITE_FIREBASE_AUTH_DOMAIN: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_AUTH_DOMAIN || '' }}
+          NB_PUB_VITE_FIREBASE_PROJECT_ID: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_PROJECT_ID || '' }}
+          NB_PUB_VITE_FIREBASE_STORAGE_BUCKET: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_STORAGE_BUCKET || '' }}
+          NB_PUB_VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || '' }}
+          NB_PUB_VITE_FIREBASE_APP_ID: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_APP_ID || '' }}
+          NB_PUB_VITE_FIREBASE_VAPID_KEY: ${{ env.IN_BRANCH == 'main' && secrets.VITE_FIREBASE_VAPID_KEY || '' }}
+        run: python3 devops/runner/controller/nbci_deploy_kinds.py vite-public-env > app/.nb-vite-public.env
+      - name: Archive the sources (no repo code runs here)
+        run: tar -czf src.tgz devops app $(test -d so360-shell-fe && echo so360-shell-fe)
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: src-${{ github.run_id }}
+          path: src.tgz
+          retention-days: 1
+
+  unit:
+    needs: [route, fetch]
+    if: needs.route.outputs.current == 'true'
+    runs-on: [self-hosted, nb-auto]
+    timeout-minutes: 35
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: src-${{ github.run_id }}
+      - name: Extract the sources (shell also served at ../so360-shell-fe for nested-repo paths)
+        run: |
+          tar -xzf src.tgz
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" link-shell "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Build shared packages
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        run: |
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "so360-shell-fe/packages/$p" ] || continue
+            if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
+              echo "::warning::could not rebuild @so360/$p - using its committed dist"
+            fi
+          done
+      - name: Install and run unit tests
+        working-directory: app
+        env:
+          CFG: ${{ needs.route.outputs.cfg }}
+        run: |
+          att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
+          bo=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_backoff_s)
+          for i in $(seq 1 "$att"); do
+            rm -rf node_modules
+            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
+            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
+            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
+          done
+          npm test --if-present
+
+  security:
+    needs: [route, fetch]
+    if: needs.route.outputs.current == 'true'
+    # Small class (2 vCPU Spot): npm audit + gitleaks only, ~7 s; unit/build stay on the gate class (Pulse b4a3b772).
+    runs-on: [self-hosted, nb-auto, nb-size-s]
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: src-${{ github.run_id }}
+      - name: Extract the sources
+        run: tar -xzf src.tgz
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Dependency audit (critical, production deps) and secret scan
+        working-directory: app
+        run: |
+          npm audit --audit-level=critical --omit=dev
+          if command -v gitleaks >/dev/null 2>&1; then gitleaks detect --no-banner --redact; fi
+
+  build:
+    needs: [route, fetch, unit, security]
+    if: needs.route.outputs.current == 'true'
+    runs-on: [self-hosted, nb-auto]
+    timeout-minutes: 25
+    permissions: {}
+    env:
+      CFG: ${{ needs.route.outputs.cfg }}
+      KIND: ${{ needs.route.outputs.kind }}
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: src-${{ github.run_id }}
+      - name: Extract the sources (shell also served at ../so360-shell-fe for nested-repo paths)
+        run: |
+          tar -xzf src.tgz
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" link-shell "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Build shared packages
+        if: ${{ fromJSON(needs.route.outputs.cfg).needs_shell_packages == true }}
+        run: |
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "so360-shell-fe/packages/$p" ] || continue
+            if ! ( cd "so360-shell-fe/packages/$p" && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 && npm run build ); then
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
+              echo "::warning::could not rebuild @so360/$p - using its committed dist"
+            fi
+          done
+      - name: Install and build
+        if: ${{ env.KIND != 'vite-shell' }}
+        working-directory: app
+        run: |
+          att=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_attempts)
+          bo=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ci_backoff_s)
+          for i in $(seq 1 "$att"); do
+            rm -rf node_modules
+            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
+            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
+            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
+          done
+          if [ -d "$GITHUB_WORKSPACE/so360-shell-fe" ]; then      # plain node resolution needs the real packages in node_modules
+            mkdir -p node_modules/@so360
+            for p in shell-context design-system event-bus formatters cross-link theme; do
+              [ -d "$GITHUB_WORKSPACE/so360-shell-fe/packages/$p" ] && { rm -rf "node_modules/@so360/$p"; cp -r "$GITHUB_WORKSPACE/so360-shell-fe/packages/$p" "node_modules/@so360/$p"; }
+            done
+          fi
+          if [ "$KIND" = "vite-mfe" ]; then      # branch defaults < policy vite_env < public values written by fetch
+            ex=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py" vite-exports .nb-vite-public.env) || exit 1
+            eval "$ex"
+          fi
+          npm run build
+
+      - name: Install and build the Shell (vite-shell; in-repo @so360 packages, one vite build per target, staged per target)
+        if: ${{ env.KIND == 'vite-shell' }}
+        working-directory: app
+        run: |
+          D="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
+          att=$(python3 "$D" get ci_attempts); bo=$(python3 "$D" get ci_backoff_s)
+          for i in $(seq 1 "$att"); do
+            rm -rf node_modules
+            npm ci --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund && break
+            [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
+            npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
+          done
+          # the Shell OWNS @so360/*: build its packages/ in-repo (never a sibling checkout). design-system is fatal; any other
+          # package that cannot build keeps its committed dist (tsc may have half-written it), as the old workflows did.
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "packages/$p" ] || continue
+            if ! ( cd "packages/$p" && npm run build ); then
+              [ "$p" = design-system ] && { echo "::error::@so360/design-system build failed"; exit 1; }
+              echo "::warning::could not build @so360/$p - restoring its committed dist"
+              git checkout -- "packages/$p/dist" 2>/dev/null || true
+            fi
+          done
+          out="$GITHUB_WORKSPACE/artifact"; rm -rf "$out"; mkdir -p "$out"
+          for t in $(python3 "$K" targets); do
+            ex=$(python3 "$K" vite-exports .nb-vite-public.env "$t") || exit 1
+            rm -rf dist
+            ( eval "$ex" && npm run build ) || { echo "::error::Shell build for target $t failed"; exit 1; }
+            python3 "$K" stage-target "$t" . "$out"
+          done
+          python3 "$K" verify-targets "$out"
+          cd "$GITHUB_WORKSPACE" && du -sh artifact/* | tee -a "$GITHUB_STEP_SUMMARY" && tar -czf artifact.tgz artifact
+
+      - name: Stage the artifact (FE dist contents; BE dist + production node_modules)
+        if: ${{ env.KIND != 'vite-shell' }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" stage "$KIND" app artifact
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" verify "$KIND" artifact
+          du -sh artifact | tee -a "$GITHUB_STEP_SUMMARY"
+          tar -czf artifact.tgz artifact
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: dist-${{ github.run_id }}
+          path: artifact.tgz
+          retention-days: 1
+
+  deploy:
+    needs: [route, build]
+    if: needs.route.outputs.current == 'true'
+    runs-on: [self-hosted, nb-deploy]
+    timeout-minutes: 15
+    # Holds the deploy secrets (SSH key, server IPs). Runs NO repo code: it only ships the artifact built above.
+    env:
+      CFG: ${{ needs.route.outputs.cfg }}
+      MODE: ${{ needs.route.outputs.mode }}
+      KIND: ${{ needs.route.outputs.kind }}
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with: { path: devops, persist-credentials: false }
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: dist-${{ github.run_id }}
+      - name: Extract the artifact
+        run: tar -xzf artifact.tgz
+
+      - name: Live guard (qa/main are dry-run only - refuse before anything touches a VM)
+        run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" live-guard
+
+      - name: Prod VM plan (main, policy deploy.prod_probe false - no ssh / ssh-keyscan / rsync to the prod VM)
+        # the VM steps below are skipped on main unless deploy.prod_probe is true (owner OK): a skipped step never
+        # evaluates its env, so the prod VM address / SSH keys do not reach any step. develop/qa: this step is skipped.
+        if: ${{ env.IN_BRANCH == 'main' && fromJSON(needs.route.outputs.cfg).prod_probe != true }}
+        run: |
+          [ "$MODE" != "live" ] || { echo "::error::live on main needs VM contact (deploy.prod_probe true)"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" prod-vm-plan | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: SSH agent
+        if: ${{ (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        env:
+          SSH_KEY: ${{ secrets.CONTABO_SSH_KEY }}
+          SSH_KEY_DO: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
+        run: |
+          # same key set as the old reusable workflows (neonbee-deploy-backend / -vite-mfe): the VM
+          # accepts one of CONTABO_SSH_KEY / DIGITALOCEAN_SSH_KEY, so load both (the second is optional)
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          eval "$(ssh-agent -s)"
+          printf '%s\n' "$SSH_KEY" | ssh-add -
+          [ -z "$SSH_KEY_DO" ] || printf '%s\n' "$SSH_KEY_DO" | ssh-add - || echo "::warning::DIGITALOCEAN_SSH_KEY could not be loaded"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          ssh-add -l    # public fingerprints only: compare with the key the VM accepts
+
+      - name: SSH agent - per-service VM key (policy ssh_key_secret, e.g. STOREFRONT_PROD_SSH_KEY)
+        if: ${{ fromJSON(needs.route.outputs.cfg).ssh_key_secret != '' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        env:
+          # each allowed key mapped by name (nbci_deploy_kinds.SSH_KEY_SECRETS); never a dynamic secrets lookup
+          NBS_INTERNAL_TOOLS_SSH_KEY: ${{ secrets.INTERNAL_TOOLS_SSH_KEY }}
+          NBS_STOREFRONT_PROD_SSH_KEY: ${{ secrets.STOREFRONT_PROD_SSH_KEY }}
+        run: |
+          kn=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get ssh_key_secret)
+          kv=$(printenv "NBS_$kn" || true)
+          [ -n "$kv" ] || { echo "::error::secret $kn is not set on Neonbee-ai/neonbee-devops"; exit 1; }
+          printf '%s\n' "$kv" | ssh-add -
+          ssh-add -l
+
+      - name: Target VM (policy target_host_secret; default develop SERVER_IP, main PROD_SERVER_IP)
+        if: ${{ (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        env:
+          # each allowed host mapped by name (nbci_deploy_kinds.HOST_SECRETS); never a dynamic secrets lookup
+          NBS_SERVER_IP: ${{ secrets.SERVER_IP }}
+          NBS_PROD_SERVER_IP: ${{ secrets.PROD_SERVER_IP }}
+          NBS_INTERNAL_TOOLS_VM: ${{ secrets.INTERNAL_TOOLS_VM }}
+          NBS_STOREFRONT_PROD_IP: ${{ secrets.STOREFRONT_PROD_IP }}
+        run: |
+          hn=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get server_ip_secret)
+          hv=$(printenv "NBS_$hn" || true)
+          [ -n "$hv" ] || { echo "::error::secret $hn (target VM) is not set on Neonbee-ai/neonbee-devops"; exit 1; }
+          echo "SERVER_IP=$hv" >> "$GITHUB_ENV"    # masked in logs (secret value); later steps read $SERVER_IP
+
+      - name: SSH probe (fail early and say which secret scope to fix)
+        if: ${{ (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        run: |
+          # 2026-12-02: the old per-repo workflows ran with the CALLER repo's secrets (so360-help-fe has its own
+          # CONTABO_SSH_KEY / SERVER_IP / PROD_SERVER_IP); this repo only sees the older org-level ones -> publickey denied.
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -o BatchMode=yes "root@$SERVER_IP" true || {
+            echo "::error::SSH probe to the $IN_BRANCH VM failed: the SSH_KEY/SERVER_IP secrets visible to neonbee-devops (org-level) are not the ones the per-repo workflows used. Set repo secrets CONTABO_SSH_KEY, DIGITALOCEAN_SSH_KEY, SERVER_IP, PROD_SERVER_IP on Neonbee-ai/neonbee-devops."
+            exit 1; }
+
+      - name: Node ABI must match the VM (live backend only; native modules ship prebuilt)
+        if: ${{ needs.route.outputs.mode == 'live' && (needs.route.outputs.kind == 'backend' || needs.route.outputs.kind == 'nextjs') && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        run: |
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          r=$(node -p process.versions.modules)
+          v=$(ssh "root@$SERVER_IP" 'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"; node -p process.versions.modules')
+          echo "node ABI runner=$r vm=$v" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" abi-check "$r" "$v"
+
+      - name: rsync the artifact (--dry-run unless mode is live)
+        if: ${{ needs.route.outputs.kind != 'vite-shell' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        run: |
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
+          ex=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get excludes)
+          flag="--dry-run"; [ "$MODE" = "live" ] && flag=""
+          echo "mode=$MODE target=$tgt ($flag)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$MODE" = "live" ]; then
+            prevd=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get prev_dir)
+            # the snapshot is the rollback: if it cannot be taken, nothing is deployed
+            ssh "root@$SERVER_IP" "mkdir -p '$tgt' '$prevd' && rsync -a --delete '$tgt/' '$prevd/'" || { echo "::error::rollback snapshot failed - aborting before rsync"; exit 1; }
+          fi
+          rsync -az --delete $flag $ex --itemize-changes --stats artifact/ "root@$SERVER_IP:$tgt/" > rsync.out
+          { echo '### rsync'; echo '```'; grep '^\*deleting' rsync.out | head -50 || true; grep -E '^(Number of|Total)' rsync.out; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Write the service .env (backend; dry-run renders and lists key names only, live ships it to the VM)
+        if: ${{ needs.route.outputs.kind == 'backend' }}
+        env:
+          # explicit allow-list (never the whole secrets context): base .env sources + every service's extra_env_secrets, kept equal to
+          # nbci_deploy.needed_secrets(policy, 'env') by tests/test_nbci_deploy.py. Values never reach a run: line.
+          NBS_ACCOUNTING_BANK_ENC_KEY: ${{ secrets.ACCOUNTING_BANK_ENC_KEY }}
+          NBS_ACCOUNTING_INTERNAL_KEY: ${{ secrets.ACCOUNTING_INTERNAL_KEY }}
+          NBS_ACCOUNTING_INTERNAL_KEY_2: ${{ secrets.ACCOUNTING_INTERNAL_KEY_2 }}
+          NBS_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NBS_ANTHROPIC_API_KEY_DEV: ${{ secrets.ANTHROPIC_API_KEY_DEV }}
+          NBS_AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          NBS_AWS_ACCESS_KEY_ID_DEV: ${{ secrets.AWS_ACCESS_KEY_ID_DEV }}
+          NBS_AWS_REGION: ${{ secrets.AWS_REGION }}
+          NBS_AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          NBS_AWS_SECRET_ACCESS_KEY_DEV: ${{ secrets.AWS_SECRET_ACCESS_KEY_DEV }}
+          NBS_BUNNY_ACCESS_KEY: ${{ secrets.BUNNY_ACCESS_KEY }}
+          NBS_BUNNY_PREFIX: ${{ secrets.BUNNY_PREFIX }}
+          NBS_BUNNY_PULL_ZONE_URL: ${{ secrets.BUNNY_PULL_ZONE_URL }}
+          NBS_BUNNY_STORAGE_HOSTNAME: ${{ secrets.BUNNY_STORAGE_HOSTNAME }}
+          NBS_BUNNY_STORAGE_ZONE: ${{ secrets.BUNNY_STORAGE_ZONE }}
+          NBS_CAMPAIGN_WEBHOOK_SECRET: ${{ secrets.CAMPAIGN_WEBHOOK_SECRET }}
+          NBS_CF_R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          NBS_CF_R2_ACCOUNT_ID: ${{ secrets.CF_R2_ACCOUNT_ID }}
+          NBS_CF_R2_BUCKET: ${{ secrets.CF_R2_BUCKET }}
+          NBS_CF_R2_PREFIX: ${{ secrets.CF_R2_PREFIX }}
+          NBS_CF_R2_PUBLIC_URL: ${{ secrets.CF_R2_PUBLIC_URL }}
+          NBS_CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          NBS_CF_SAAS_API_TOKEN: ${{ secrets.CF_SAAS_API_TOKEN }}
+          NBS_CF_SAAS_FALLBACK_HOSTNAME: ${{ secrets.CF_SAAS_FALLBACK_HOSTNAME }}
+          NBS_CF_SAAS_ZONE_ID: ${{ secrets.CF_SAAS_ZONE_ID }}
+          NBS_CHANNEL_DELEGATION_SECRET: ${{ secrets.CHANNEL_DELEGATION_SECRET }}
+          NBS_CHANNEL_ENCRYPTION_KEY: ${{ secrets.CHANNEL_ENCRYPTION_KEY }}
+          NBS_CHAT_INTERNAL_KEY: ${{ secrets.CHAT_INTERNAL_KEY }}
+          NBS_COMPENSATION_ENCRYPTION_KEY: ${{ secrets.COMPENSATION_ENCRYPTION_KEY }}
+          NBS_CONNECT_AWS_ACCESS_KEY_ID: ${{ secrets.CONNECT_AWS_ACCESS_KEY_ID }}
+          NBS_CONNECT_AWS_SECRET_ACCESS_KEY: ${{ secrets.CONNECT_AWS_SECRET_ACCESS_KEY }}
+          NBS_CONNECT_ENCRYPTION_KEY: ${{ secrets.CONNECT_ENCRYPTION_KEY }}
+          NBS_CONNECT_INTERNAL_KEY: ${{ secrets.CONNECT_INTERNAL_KEY }}
+          NBS_CONNECT_INTERNAL_KEYS: ${{ secrets.CONNECT_INTERNAL_KEYS }}
+          NBS_CONTENTFORGE_INTEGRATION_KEY: ${{ secrets.CONTENTFORGE_INTEGRATION_KEY }}
+          NBS_CORE_INTERNAL_KEY: ${{ secrets.CORE_INTERNAL_KEY }}
+          NBS_CORE_PARTNER_INTERNAL_KEY: ${{ secrets.CORE_PARTNER_INTERNAL_KEY }}
+          NBS_CORS_ORIGINS_DEV: ${{ secrets.CORS_ORIGINS_DEV }}
+          NBS_CORS_ORIGINS_PROD: ${{ secrets.CORS_ORIGINS_PROD }}
+          NBS_CORS_ORIGINS_STAGING: ${{ secrets.CORS_ORIGINS_STAGING }}
+          NBS_CRM_SYNC_INTERNAL_KEY: ${{ secrets.CRM_SYNC_INTERNAL_KEY }}
+          NBS_DAILYSTORE_INTERNAL_KEY: ${{ secrets.DAILYSTORE_INTERNAL_KEY }}
+          NBS_DAILYSTORE_PUBLIC_URL: ${{ secrets.DAILYSTORE_PUBLIC_URL }}
+          NBS_DATAFORSEO_LOGIN: ${{ secrets.DATAFORSEO_LOGIN }}
+          NBS_DATAFORSEO_PASSWORD: ${{ secrets.DATAFORSEO_PASSWORD }}
+          NBS_DOCS_INTERNAL_SERVICE_KEY: ${{ secrets.DOCS_INTERNAL_SERVICE_KEY }}
+          NBS_EMAIL_INTERNAL_KEY: ${{ secrets.EMAIL_INTERNAL_KEY }}
+          NBS_ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+          NBS_FAILURE_TICKETS_GH_TOKEN: ${{ secrets.FAILURE_TICKETS_GH_TOKEN }}
+          NBS_FAILURE_TICKETS_PULSE_KEY: ${{ secrets.FAILURE_TICKETS_PULSE_KEY }}
+          NBS_FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          NBS_FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          NBS_FLOW_INTERNAL_KEY: ${{ secrets.FLOW_INTERNAL_KEY }}
+          NBS_FORMS_INTERNAL_KEY: ${{ secrets.FORMS_INTERNAL_KEY }}
+          NBS_FULFILLMENT_INTERNAL_KEY: ${{ secrets.FULFILLMENT_INTERNAL_KEY }}
+          NBS_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NBS_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          NBS_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          NBS_INBOX_SERVICE_KEY: ${{ secrets.INBOX_SERVICE_KEY }}
+          NBS_INTERNAL_SERVICE_KEY: ${{ secrets.INTERNAL_SERVICE_KEY }}
+          NBS_INVENTORY_INTERNAL_KEY: ${{ secrets.INVENTORY_INTERNAL_KEY }}
+          NBS_JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          NBS_JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          NBS_JWT_SECRET_STAGING: ${{ secrets.JWT_SECRET_STAGING }}
+          NBS_LUMEN_INTEGRATION_KEY: ${{ secrets.LUMEN_INTEGRATION_KEY }}
+          NBS_LUMEN_SITE_RENDER_KEY: ${{ secrets.LUMEN_SITE_RENDER_KEY }}
+          NBS_MAINTENANCE_INTERNAL_KEY: ${{ secrets.MAINTENANCE_INTERNAL_KEY }}
+          NBS_MANUFACTURING_INTERNAL_KEY: ${{ secrets.MANUFACTURING_INTERNAL_KEY }}
+          NBS_MARKETING_INTERNAL_KEY: ${{ secrets.MARKETING_INTERNAL_KEY }}
+          NBS_MARKETING_TRACKING_SECRET: ${{ secrets.MARKETING_TRACKING_SECRET }}
+          NBS_MCP_CONFIRM_TOKEN_SECRET: ${{ secrets.MCP_CONFIRM_TOKEN_SECRET }}
+          NBS_MCP_OAUTH_ENC_KEY: ${{ secrets.MCP_OAUTH_ENC_KEY }}
+          NBS_MOBILITY_INTERNAL_KEY: ${{ secrets.MOBILITY_INTERNAL_KEY }}
+          NBS_NEURA_GEMINI_API_KEY: ${{ secrets.NEURA_GEMINI_API_KEY }}
+          NBS_NEURA_INTERNAL_KEY: ${{ secrets.NEURA_INTERNAL_KEY }}
+          NBS_NEURA_INTERNAL_KEY_2: ${{ secrets.NEURA_INTERNAL_KEY_2 }}
+          NBS_NEURA_OPENAI_API_KEY: ${{ secrets.NEURA_OPENAI_API_KEY }}
+          NBS_NOTIFICATION_INTERNAL_KEY: ${{ secrets.NOTIFICATION_INTERNAL_KEY }}
+          NBS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          NBS_PARTNER_RESOLVE_INTERNAL_KEY: ${{ secrets.PARTNER_RESOLVE_INTERNAL_KEY }}
+          NBS_PAYROLL_ENCRYPTION_KEY: ${{ secrets.PAYROLL_ENCRYPTION_KEY }}
+          NBS_PEOPLE_INTERNAL_KEY: ${{ secrets.PEOPLE_INTERNAL_KEY }}
+          NBS_PEOPLE_INTERNAL_KEY_2: ${{ secrets.PEOPLE_INTERNAL_KEY_2 }}
+          NBS_PLATFORM_OPS_INTERNAL_KEY: ${{ secrets.PLATFORM_OPS_INTERNAL_KEY }}
+          NBS_PROJECTS_INTERNAL_KEY: ${{ secrets.PROJECTS_INTERNAL_KEY }}
+          NBS_REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
+          NBS_SLACK_CLIENT_ID: ${{ secrets.SLACK_CLIENT_ID }}
+          NBS_SLACK_CLIENT_SECRET: ${{ secrets.SLACK_CLIENT_SECRET }}
+          NBS_SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
+          NBS_STOREFRONT_INTERNAL_OPS_KEY: ${{ secrets.STOREFRONT_INTERNAL_OPS_KEY }}
+          NBS_STOREFRONT_JWT_SECRET: ${{ secrets.STOREFRONT_JWT_SECRET }}
+          NBS_STOREFRONT_JWT_SECRET_STAGING: ${{ secrets.STOREFRONT_JWT_SECRET_STAGING }}
+          NBS_SUBSCRIPTION_INTERNAL_KEY: ${{ secrets.SUBSCRIPTION_INTERNAL_KEY }}
+          NBS_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          NBS_SUPABASE_ANON_KEY_DEV: ${{ secrets.SUPABASE_ANON_KEY_DEV }}
+          NBS_SUPABASE_ANON_KEY_STAGING: ${{ secrets.SUPABASE_ANON_KEY_STAGING }}
+          NBS_SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NBS_SUPABASE_SERVICE_KEY_DEV: ${{ secrets.SUPABASE_SERVICE_KEY_DEV }}
+          NBS_SUPABASE_SERVICE_KEY_STAGING: ${{ secrets.SUPABASE_SERVICE_KEY_STAGING }}
+          NBS_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NBS_SUPABASE_URL_DEV: ${{ secrets.SUPABASE_URL_DEV }}
+          NBS_SUPABASE_URL_STAGING: ${{ secrets.SUPABASE_URL_STAGING }}
+          NBS_SUPPORT_INTERNAL_KEY: ${{ secrets.SUPPORT_INTERNAL_KEY }}
+          NBS_VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          NBS_VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          NBS_VENDOR_BANK_ENC_KEY: ${{ secrets.VENDOR_BANK_ENC_KEY }}
+        run: |
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          strict=""; [ "$MODE" = "live" ] && strict="--strict"
+          { echo '### service env'; echo '```'; $nb env-render "$RUNNER_TEMP/env.ci" $strict; echo '```'; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "${PIPESTATUS[0]}" = 0 ] || { rm -f "$RUNNER_TEMP/env.ci"; exit 1; }
+          if [ "$MODE" = "live" ]; then
+            ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+            tgt=$($nb get target_dir)
+            # CI keys win over the VM's existing .env (same merge as the old workflows); keys only the VM has are kept
+            ssh "root@$SERVER_IP" "cat '$tgt/.env' 2>/dev/null || true" > "$RUNNER_TEMP/env.cur"
+            $nb env-merge "$RUNNER_TEMP/env.ci" "$RUNNER_TEMP/env.cur" "$RUNNER_TEMP/env.new" || { rm -f "$RUNNER_TEMP"/env.*; exit 1; }
+            ssh "root@$SERVER_IP" "cd '$tgt' && umask 077 && cat > .env.new && mv .env.new .env" < "$RUNNER_TEMP/env.new" || { rm -f "$RUNNER_TEMP"/env.*; echo "::error::could not write the .env on the VM"; exit 1; }
+          fi
+          rm -f "$RUNNER_TEMP"/env.*
+
+      - name: Activate, verify new pid online, health-check, auto-restore on failure (live backend only)
+        if: ${{ needs.route.outputs.mode == 'live' && needs.route.outputs.kind == 'backend' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        run: |
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          pm2n=$($nb get pm2_name)
+          port=$($nb get port)
+          hp=$($nb get health_path)
+          n=$($nb get health_checks)
+          sl=$($nb get health_sleep_s)
+          tgt=$($nb get target_dir)
+          ex=$($nb get excludes)
+          inst=$($nb get pm2_instances)
+          mem=$($nb get pm2_max_memory)
+          NVM='export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh";'
+          prevd=$($nb get prev_dir)
+          # same as the old non-reload path: (re)start with the service's pm2 instance count and memory cap
+          start="cd '$tgt' && m=\$(find dist -name main.js | head -1) && PORT=$port pm2 start \"\$m\" --name '$pm2n' --cwd '$tgt' --instances $inst --max-memory-restart $mem --update-env"
+          restore() {
+            echo "::error::$1 - restoring $prevd"
+            ssh "root@$SERVER_IP" "rsync -a --delete $ex '$prevd/' '$tgt/' && $NVM (pm2 reload '$pm2n' --update-env || ($start))" || echo "::error::RESTORE FAILED"
+            exit 1
+          }
+          prev=$(ssh "root@$SERVER_IP" "$NVM pm2 jlist" | $nb pm2-pids "$pm2n") || restore "could not read the current pm2 pids"
+          plan=$(ssh "root@$SERVER_IP" "$NVM pm2 jlist" | $nb pm2-plan "$pm2n" "$inst") || restore "could not plan the pm2 activation"
+          echo "pm2 $pm2n: plan=$plan instances=$inst"
+          if [ "$plan" = reload ]; then
+            [ -n "$prev" ] || restore "no current pm2 pids for $pm2n"
+            ssh "root@$SERVER_IP" "$NVM pm2 reload '$pm2n' --update-env" || restore "pm2 reload failed"
+          else
+            ssh "root@$SERVER_IP" "$NVM pm2 delete '$pm2n' 2>/dev/null || true; $NVM $start && pm2 save" || restore "pm2 start failed"
+          fi
+          ok=0
+          for i in $(seq 1 "$n"); do
+            if ssh "root@$SERVER_IP" "$NVM pm2 jlist" | $nb pm2-reloaded "$pm2n" "$prev"; then ok=1; break; fi
+            sleep "$sl"
+          done
+          [ "$ok" = 1 ] || restore "pm2 did not come online on a new pid"
+          for i in $(seq 1 "$n"); do
+            ssh "root@$SERVER_IP" "curl -fsS http://127.0.0.1:$port$hp >/dev/null" && { echo "healthy"; exit 0; }
+            sleep "$sl"
+          done
+          restore "health check failed"
+
+      - name: Publish swagger snapshot to the Neura catalog repo (backend publish_swagger on main; soft, never fails the deploy)
+        if: ${{ needs.route.outputs.kind == 'backend' }}
+        continue-on-error: true
+        env:
+          NBS_PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" swagger-publish "root@$SERVER_IP"
+
+      - name: Prod HA standby + S3 release plan (main only; plan-only - no VM contact unless policy deploy.ha_probe is true)
+        if: ${{ env.IN_BRANCH == 'main' && needs.route.outputs.kind != 'vite-shell' }}
+        env:
+          NB_RELEASE_BUCKET: ${{ vars.NB_RELEASE_BUCKET }}
+        run: |
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          $nb live-guard || exit 1     # the live HA / S3 steps are not written: never reached while NEVER_LIVE holds main
+          { echo '### prod HA standby (plan)'
+            echo "ha target secret: $($nb get ha_host_secret) (empty = none) probe=$($nb get ha_probe)"
+            echo "target dir: $($nb get target_dir)"; echo "excludes: $($nb get excludes)"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          key=$($nb release-key "$IN_SHA")
+          tar -C artifact -czf "$RUNNER_TEMP/release.tgz" .
+          sum=$(sha256sum "$RUNNER_TEMP/release.tgz" | cut -d' ' -f1); size=$(stat -c %s "$RUNNER_TEMP/release.tgz")
+          rm -f "$RUNNER_TEMP/release.tgz"
+          { echo '### S3 release (dry-run, no upload)'; echo "would upload s3://${NB_RELEASE_BUCKET:-<var NB_RELEASE_BUCKET unset>}/$key (+ .sha256) size=$size sha256=$sum"; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Prod HA standby probe (main only, policy deploy.ha_probe true - owner OK; ssh probe + rsync --dry-run, no change)
+        # separate step so the HA VM address reaches a step ONLY when the flag is on (the HA VM may be serving prod)
+        if: ${{ env.IN_BRANCH == 'main' && needs.route.outputs.kind != 'vite-shell' && fromJSON(needs.route.outputs.cfg).ha_probe == true }}
+        env:
+          NBS_HA_VM_IP: ${{ secrets.HA_VM_IP }}
+        run: |
+          nb="python3 $GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          $nb live-guard || exit 1
+          $nb ha-probe-script > "$RUNNER_TEMP/ha-probe.sh"     # empty unless deploy.ha_probe is true
+          [ ! -s "$RUNNER_TEMP/ha-probe.sh" ] || bash "$RUNNER_TEMP/ha-probe.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/ha-probe.sh"
+
+      # ── Shell host (vite-shell, Pulse b4a3b772): runner/controller/nbci_deploy_kinds.py ───────────────────────
+      - name: Ship the Shell targets - rsync each (--dry-run unless live), then bundle check + nginx -t/reload, auto-restore on failure
+        if: ${{ needs.route.outputs.kind == 'vite-shell' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        run: |
+          K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          flag="--dry-run"; [ "$MODE" = "live" ] && flag=""
+          for t in $(python3 "$K" targets); do
+            tgt=$(python3 "$K" target-get "$t" nginx_root); prevd=$(python3 "$K" target-get "$t" prev_dir)
+            echo "mode=$MODE target $t=$tgt ($flag)" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$MODE" = "live" ]; then
+              # the snapshot is the rollback (outside the web root): if it cannot be taken, nothing is deployed
+              ssh "root@$SERVER_IP" "mkdir -p '$tgt' '$prevd' && rsync -a --delete '$tgt/' '$prevd/'" || { echo "::error::rollback snapshot failed for $t - aborting before rsync"; exit 1; }
+            fi
+            if ! rsync -az --delete $flag --itemize-changes --stats "artifact/$t/" "root@$SERVER_IP:$tgt/" > "rsync-$t.out"; then
+              echo "::error::rsync of $t failed"
+              [ "$MODE" = "live" ] && { ssh "root@$SERVER_IP" "rsync -a --delete '$prevd/' '$tgt/' && nginx -s reload" || echo "::error::RESTORE FAILED ($t)"; }
+              exit 1
+            fi
+            { echo "### rsync $t"; echo '```'; grep '^\*deleting' "rsync-$t.out" | head -50 || true; grep -E '^(Number of|Total)' "rsync-$t.out"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "$MODE" = "live" ] || continue
+            python3 "$K" shell-activate-script "$t" > "activate-$t.sh"
+            ssh "root@$SERVER_IP" bash -s < "activate-$t.sh" && continue
+            echo "::error::Shell target $t unhealthy after deploy - restoring $prevd"
+            ssh "root@$SERVER_IP" "rsync -a --delete '$prevd/' '$tgt/' && nginx -s reload" || echo "::error::RESTORE FAILED ($t)"
+            exit 1
+          done
+
+      - name: Purge the Cloudflare cache (frontend cf_purge_urls on main; soft, never fails the deploy)
+        if: ${{ needs.route.outputs.kind == 'vite-mfe' || needs.route.outputs.kind == 'vite-shell' }}
+        continue-on-error: true
+        env:
+          NBS_CF_SAAS_API_TOKEN: ${{ secrets.CF_SAAS_API_TOKEN }}
+          NBS_CF_SAAS_ZONE_ID: ${{ secrets.CF_SAAS_ZONE_ID }}
+        run: python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" cf-purge
+
+      # ── Next.js kinds (Pulse b4a3b772): runner/controller/nbci_deploy_kinds.py ───────────────────────────────
+      - name: Activate the Next.js app under pm2, health-check, auto-restore on failure (live nextjs kinds only)
+        if: ${{ needs.route.outputs.mode == 'live' && startsWith(needs.route.outputs.kind, 'nextjs') && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
+        run: |
+          D="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
+          K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
+          tgt=$(python3 "$D" get target_dir); prevd=$(python3 "$D" get prev_dir); ex=$(python3 "$D" get excludes)
+          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          python3 "$K" activate-script > activate.sh
+          ssh "root@$SERVER_IP" bash -s < activate.sh && exit 0
+          echo "::error::Next.js app unhealthy after deploy - restoring $prevd"
+          { ssh "root@$SERVER_IP" "rsync -a --delete $ex '$prevd/' '$tgt/'" && ssh "root@$SERVER_IP" bash -s < activate.sh; } || echo "::error::RESTORE FAILED"
+          exit 1

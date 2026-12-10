@@ -1,0 +1,229 @@
+{
+  "_doc": "THE canonical runner config (nb-ci controller, scripts/ci/mini-runner-labels.sh, tests). Isolation: auto repos (NB_CI_MODE=auto, repo variable overrides org) route to nb-auto / nb-deploy / nb-ctl, labels no legacy runner carries; legacy repos keep runner-vm / nb-route on today's runners, so neither side can take the other's jobs. One ephemeral VM per job, first class whose labels contain all of the job's labels. The fallback runner gets fallback_labels ADDED (its own labels untouched) only while GCP cannot start VMs. Mac Mini CI labels (ci_labels) are removed only after every repo is auto. 2026-11-27: Mac Minis removed from CI; legacy lanes are served by classes legacy/legacy-prod, nb-route by the controller's nb-ctl runners.",
+  "ci_labels": [
+    "runner-vm",
+    "nb-route",
+    "nb-pool",
+    "lane-burst",
+    "lane-dev",
+    "lane-prod",
+    "contabo",
+    "browsers"
+  ],
+  "classes": [
+    {
+      "name": "control",
+      "host": "controller",
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "nb-ctl",
+        "nb-route"
+      ],
+      "_doc": "route + notify jobs of auto repos (runs-on nb-ctl): the 2 runners on the always-on controller VM, no VM boot"
+    },
+    {
+      "name": "deploy",
+      "machine": "e2-standard-8",
+      "vcpu": 8,
+      "ram_gb": 32,
+      "slots": 4,
+      "spot": false,
+      "priority": 0,
+      "disk_gb": 40,
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "nb-deploy"
+      ],
+      "_doc": "build + rsync / S3 release: standard VM, a preemption can never leave a partial deploy",
+      "sa": "rw",
+      "small": {
+        "machine": "e2-standard-4",
+        "vcpu": 4,
+        "ram_gb": 16,
+        "slots": 2,
+        "disk_gb": 30,
+        "max_jobs": 2,
+        "max_vms": 2,
+        "_doc": "Right-sizing (2026-11-27, Pulse 652ffcd8): 1-2 unmet deploy jobs get this standard (non-Spot) e2-standard-4, 2 slots = the same 2 vCPU + 8 GB a slot as the big VM, at $0.143/h vs $0.280/h; 3+ unmet jobs (or 2 small VMs already live) buy the big VM. Measured peak 25 GB on a 4-slot big VM = ~6 GB a deploy job."
+      }
+    },
+    {
+      "name": "gate",
+      "machine": "c2d-highcpu-8",
+      "vcpu": 8,
+      "ram_gb": 16,
+      "spot": true,
+      "priority": 1,
+      "disk_gb": 40,
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "nb-auto"
+      ],
+      "sa": "ro",
+      "price": {
+        "core": 0.01415,
+        "ram": 0.001895
+      },
+      "_doc": "fastest 8-vCPU Spot type the quota allows (us-central1 quotas 2026-11-27: C3 24, N2D 16, C2D 100): c2d-highcpu-8 so 32 vCPU = 4 concurrent jobs; change machine/vcpu/ram_gb/price here only. sa=ro: read-only npm-cache bucket token"
+    },
+    {
+      "name": "untrusted",
+      "machine": "c2d-highcpu-8",
+      "vcpu": 8,
+      "ram_gb": 16,
+      "spot": true,
+      "priority": 1,
+      "disk_gb": 40,
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "nb-untrusted"
+      ],
+      "price": {
+        "core": 0.01415,
+        "ram": 0.001895
+      },
+      "_doc": "PR-code jobs (central gate.yml unit/security/build; policy gate.untrusted_label). ONE job per VM: a one-job JIT runner, the VM is deleted when it completes. Never packed (no slots), no service account (no cache bucket, no metadata credentials), no other lane label, never the fallback runner. Enforced by nbci_logic.untrusted_violations."
+    },
+    {
+      "name": "large",
+      "machine": "e2-standard-8",
+      "vcpu": 8,
+      "ram_gb": 32,
+      "spot": true,
+      "priority": 1,
+      "disk_gb": 40,
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "nb-auto",
+        "nb-size-l"
+      ]
+    },
+    {
+      "name": "small",
+      "machine": "e2-standard-2",
+      "vcpu": 2,
+      "ram_gb": 8,
+      "spot": true,
+      "priority": 1,
+      "disk_gb": 30,
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "nb-auto",
+        "nb-size-s"
+      ]
+    },
+    {
+      "name": "legacy",
+      "machine": "e2-standard-8",
+      "vcpu": 8,
+      "ram_gb": 32,
+      "spot": true,
+      "priority": 0,
+      "disk_gb": 100,
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "runner-vm",
+        "nb-pool",
+        "lane-burst",
+        "contabo",
+        "browsers",
+        "aqa-coord",
+        "nb-route"
+      ],
+      "_doc": "Legacy lanes (repos not on NB_CI_MODE=auto), packed (2026-11-27, Pulse 652ffcd8). nb-route: a free slot of a live packed VM also takes route/notify/Gate-summary jobs (curl/jq, the same secrets the slot's deploy jobs already get), so they never queue behind the 2 controller runners; class_for still maps a bare nb-route job to 'control', so it never buys a VM.8 one-job runner slots per e2-standard-8 Spot VM (was 4 per e2-standard-4 until 2026-11-27 09:00: external IPs, 8 per region, were the cap, not vCPU; same 1 vCPU + 4 GB per slot, half the IPs), each its own user/HOME/work dir/private /tmp, no sudo; the VM is reused while jobs flow and deleted after 3 min idle (hard lifetime 4 h). Measured: a job VM averaged 27% of 4 vCPU (p90 62%), so 4 jobs fill one VM; 3 VMs = 24 slots on 3 IPs inside 32 vCPU / 8 IPs less the controller, deploy VMs and the AQA reserve.",
+      "slots": 8,
+      "small": {
+        "machine": "e2-standard-2",
+        "vcpu": 2,
+        "ram_gb": 8,
+        "slots": 2,
+        "disk_gb": 40,
+        "max_jobs": 4,
+        "max_vms": 2,
+        "_doc": "Right-sizing (2026-11-27, Pulse 652ffcd8): up to 4 unmet legacy jobs (route/notify spill, lint, Security, tests) get e2-standard-2 Spot VMs, 2 slots = the same 1 vCPU + 4 GB a slot as the big VM (peak today 20 GB over 8 slots), at $0.048/h vs $0.177/h; at most 2 such VMs (2 IPs) live, 5+ unmet jobs buy the 8-slot big VM."
+      }
+    },
+    {
+      "name": "legacy-prod",
+      "machine": "e2-standard-8",
+      "vcpu": 8,
+      "ram_gb": 32,
+      "slots": 4,
+      "spot": false,
+      "priority": 0,
+      "disk_gb": 50,
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "runner-vm",
+        "nb-pool",
+        "lane-burst",
+        "contabo",
+        "browsers",
+        "aqa-coord",
+        "lane-prod",
+        "lane-dev"
+      ],
+      "_doc": "Legacy jobs that ask for lane-prod/lane-dev (deploy lanes): standard VM, never preempted mid-deploy. Packed 4 slots per VM since PR #202 (2026-11-27); 1-2 unmet jobs get the small variant below.",
+      "small": {
+        "machine": "e2-standard-4",
+        "vcpu": 4,
+        "ram_gb": 16,
+        "slots": 2,
+        "disk_gb": 30,
+        "max_jobs": 2,
+        "max_vms": 2,
+        "_doc": "Right-sizing (2026-11-27, Pulse 652ffcd8): 1-2 unmet deploy jobs get this standard (non-Spot) e2-standard-4, 2 slots = the same 2 vCPU + 8 GB a slot as the big VM, at $0.143/h vs $0.280/h; 3+ unmet jobs (or 2 small VMs already live) buy the big VM. Measured peak 25 GB on a 4-slot big VM = ~6 GB a deploy job."
+      }
+    }
+  ],
+  "prices_usd": {
+    "_doc": "GCP Cloud Billing Catalog, us-central1, read 2026-11-26 (services/6F81-5844-456A). Per hour unless noted.",
+    "region": "us-central1",
+    "spot_core": 0.01309,
+    "spot_ram_gb": 0.001754,
+    "std_core": 0.021812,
+    "std_ram_gb": 0.002924,
+    "ip_spot": 0.0025,
+    "ip_std": 0.005,
+    "pd_balanced_gb_month": 0.1,
+    "pd_standard_gb_month": 0.04,
+    "image_gb_month": 0.05
+  },
+  "fallback": {
+    "runner": null,
+    "labels": [
+      "nb-auto",
+      "nb-deploy",
+      "nb-ctl",
+      "nb-size-l",
+      "nb-size-s"
+    ],
+    "_doc": "No fallback runner: nb-ci never hands CI labels to a Mac Mini (user order 2026-11-27). GCP refusing VMs = jobs wait + Pulse alert."
+  },
+  "quota": {
+    "max_vcpu": 32,
+    "reserve_deploy_vcpu": 8,
+    "autoqa_vm_label": "autoqa",
+    "_doc": "One budget for CI + AutoQA: deploy > gate > AutoQA. Gate VMs leave reserve_deploy_vcpu free; AutoQA gets what is left (published as project metadata nb-autoqa-vcpu-allowance). reserve_aqa: CI scale-up (computed from live CPUS_ALL_REGIONS / CPUS / IN_USE_ADDRESSES / INSTANCES / SSD_TOTAL_GB usage) always leaves one AQA VM (2 vCPU e2-standard-2 + 1 external IP; AQA stays that size while CI waits) free, less what live aqa-* VMs already hold.",
+    "reserve_aqa": {
+      "vcpu": 0,
+      "ips": 0
+    }
+  }
+}

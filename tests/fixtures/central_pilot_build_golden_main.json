@@ -1,0 +1,871 @@
+{
+ "_doc": "Golden: resolve() of the 10 central pilots and the vite build env (`nbci_deploy.py exports`) of the 5 FE pilots, generated from main 41ef3d5 BEFORE the vite-shell / central build env change (Pulse b4a3b772). Never regenerate from new code. The resolved section was refreshed after #241 (e90dda95) for its only change: so360-help-fe and so360-maintenance-be carry old_deploy_disabled=true and are mode live on develop; vite_exports stays the 41ef3d5 baseline. Refreshed again after the batch-2 Dev go-live (ci/central-deploy-dev-live-batch2) for its only change: so360-sign-be, so360-insight-be, so360-platform-help-be, so360-platform-help-fe, so360-insight-fe, so360-signal-fe and so360-timesheet-fe carry old_deploy_disabled=true and are mode live on develop (main stays dry-run). Refreshed again after the mobility-be Dev go-live (ci/central-deploy-dev-live-mobility) for its only change: so360-mobility-be carries old_deploy_disabled=true and is mode live on develop (main stays dry-run).",
+ "resolved": {
+  "so360-help-fe": {
+   "develop": {
+    "branch": "develop",
+    "cf_purge_urls": "",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "live",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/contact-support",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-help-fe-develop-prev",
+    "repo": "so360-help-fe",
+    "server_ip_secret": "SERVER_IP",
+    "service_name": "help-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/dev-cdn.skyoffice360.com/html/contact-support",
+    "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/contact-support/\nVITE_CORE_API_URL=https://dev-api.skyoffice360.com/core"
+   },
+   "main": {
+    "branch": "main",
+    "cf_purge_urls": "https://cdn.neonbee.app/contact-support/assets/remoteEntry.js,https://cdn.neonbee.app/contact-support/index.html",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "dry-run",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/cdn.neonbee.app/html/contact-support",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-help-fe-main-prev",
+    "repo": "so360-help-fe",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_name": "help-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/cdn.neonbee.app/html/contact-support",
+    "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/contact-support/\nVITE_CORE_API_URL=https://api.neonbee.app/core\nVITE_ENVIRONMENT=cloud"
+   }
+  },
+  "so360-insight-be": {
+   "develop": {
+    "branch": "develop",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [
+     ".env*",
+     ".slot",
+     "dist-prev",
+     ".nb-ecosystem.*.json",
+     "ecosystem.config*",
+     "logs",
+     "uploads"
+    ],
+    "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nACCOUNTING_BE_URL=http://127.0.0.1:6008\nTIMESHEET_BE_URL=http://127.0.0.1:6012\nPEOPLE_BE_URL=http://127.0.0.1:6015\nINBOX_BE_URL=http://127.0.0.1:6017\nNEURA_BE_URL=http://127.0.0.1:6018\nFLOW_BE_URL=http://127.0.0.1:6021\nFORMS_BE_URL=http://127.0.0.1:6027\nSUPPORT_BE_URL=http://127.0.0.1:6033\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nSIGN_BE_URL=http://127.0.0.1:6038",
+    "extra_env_secrets": [
+     "BUNNY_ACCESS_KEY",
+     "BUNNY_PREFIX",
+     "BUNNY_PULL_ZONE_URL",
+     "BUNNY_STORAGE_HOSTNAME",
+     "BUNNY_STORAGE_ZONE",
+     "CF_R2_ACCESS_KEY_ID",
+     "CF_R2_ACCOUNT_ID",
+     "CF_R2_BUCKET",
+     "CF_R2_PREFIX",
+     "CF_R2_PUBLIC_URL",
+     "CF_R2_SECRET_ACCESS_KEY",
+     "CF_SAAS_API_TOKEN",
+     "CF_SAAS_FALLBACK_HOSTNAME",
+     "CF_SAAS_ZONE_ID",
+     "CORE_INTERNAL_KEY",
+     "EMAIL_INTERNAL_KEY",
+     "MOBILITY_INTERNAL_KEY",
+     "NEURA_INTERNAL_KEY",
+     "NOTIFICATION_INTERNAL_KEY",
+     "STOREFRONT_INTERNAL_OPS_KEY",
+     "SUBSCRIPTION_INTERNAL_KEY",
+     "VAPID_PRIVATE_KEY",
+     "VAPID_PUBLIC_KEY"
+    ],
+    "health_checks": 15,
+    "health_path": "/health",
+    "health_sleep_s": 2,
+    "kind": "backend",
+    "mode": "live",
+    "old_deploy_disabled": true,
+    "pm2_instances": 1,
+    "pm2_max_memory": "400M",
+    "pm2_name": "insight-be-dev",
+    "port": 6023,
+    "prev_dir": "/github/neonbee-dev/so360-insight-be-prev",
+    "publish_swagger": false,
+    "repo": "so360-insight-be",
+    "server_ip_secret": "SERVER_IP",
+    "service_dir": "/github/neonbee/so360-insight-be",
+    "service_name": "insight-be",
+    "ssh_key_secret": "",
+    "target_dir": "/github/neonbee-dev/so360-insight-be"
+   },
+   "main": {
+    "branch": "main",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [
+     ".env*",
+     ".slot",
+     "dist-prev",
+     ".nb-ecosystem.*.json",
+     "ecosystem.config*",
+     "logs",
+     "uploads"
+    ],
+    "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nACCOUNTING_BE_URL=http://127.0.0.1:8008\nTIMESHEET_BE_URL=http://127.0.0.1:8012\nPEOPLE_BE_URL=http://127.0.0.1:8015\nINBOX_BE_URL=http://127.0.0.1:8017\nNEURA_BE_URL=http://127.0.0.1:8018\nFLOW_BE_URL=http://127.0.0.1:8021\nFORMS_BE_URL=http://127.0.0.1:8027\nSUPPORT_BE_URL=http://127.0.0.1:8033\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nSIGN_BE_URL=http://127.0.0.1:8038\nFEATURE_ENTITLEMENT_MODE=ENFORCED",
+    "extra_env_secrets": [
+     "BUNNY_ACCESS_KEY",
+     "BUNNY_PREFIX",
+     "BUNNY_PULL_ZONE_URL",
+     "BUNNY_STORAGE_HOSTNAME",
+     "BUNNY_STORAGE_ZONE",
+     "CF_R2_ACCESS_KEY_ID",
+     "CF_R2_ACCOUNT_ID",
+     "CF_R2_BUCKET",
+     "CF_R2_PREFIX",
+     "CF_R2_PUBLIC_URL",
+     "CF_R2_SECRET_ACCESS_KEY",
+     "CF_SAAS_API_TOKEN",
+     "CF_SAAS_FALLBACK_HOSTNAME",
+     "CF_SAAS_ZONE_ID",
+     "CORE_INTERNAL_KEY",
+     "EMAIL_INTERNAL_KEY",
+     "MOBILITY_INTERNAL_KEY",
+     "NEURA_INTERNAL_KEY",
+     "NOTIFICATION_INTERNAL_KEY",
+     "STOREFRONT_INTERNAL_OPS_KEY",
+     "SUBSCRIPTION_INTERNAL_KEY",
+     "VAPID_PRIVATE_KEY",
+     "VAPID_PUBLIC_KEY"
+    ],
+    "health_checks": 15,
+    "health_path": "/health",
+    "health_sleep_s": 2,
+    "kind": "backend",
+    "mode": "dry-run",
+    "old_deploy_disabled": true,
+    "pm2_instances": 2,
+    "pm2_max_memory": "500M",
+    "pm2_name": "insight-prod",
+    "port": 8023,
+    "prev_dir": "/github/neonbee/so360-insight-be-prev",
+    "publish_swagger": false,
+    "repo": "so360-insight-be",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_dir": "/github/neonbee/so360-insight-be",
+    "service_name": "insight-be",
+    "ssh_key_secret": "",
+    "target_dir": "/github/neonbee/so360-insight-be"
+   }
+  },
+  "so360-insight-fe": {
+   "develop": {
+    "branch": "develop",
+    "cf_purge_urls": "",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "live",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/insight",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-insight-fe-develop-prev",
+    "repo": "so360-insight-fe",
+    "server_ip_secret": "SERVER_IP",
+    "service_name": "insight-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/dev-cdn.skyoffice360.com/html/insight",
+    "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/insight/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_INSIGHT_API=https://dev-api.skyoffice360.com/insight\nVITE_SO360_MANUFACTURING_API=https://dev-api.skyoffice360.com/manufacturing"
+   },
+   "main": {
+    "branch": "main",
+    "cf_purge_urls": "https://cdn.neonbee.app/insight/assets/remoteEntry.js,https://cdn.neonbee.app/insight/index.html",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "dry-run",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/cdn.neonbee.app/html/insight",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-insight-fe-main-prev",
+    "repo": "so360-insight-fe",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_name": "insight-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/cdn.neonbee.app/html/insight",
+    "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/insight/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_INSIGHT_API=https://api.neonbee.app/insight\nVITE_ENVIRONMENT=cloud"
+   }
+  },
+  "so360-maintenance-be": {
+   "develop": {
+    "branch": "develop",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [
+     ".env*",
+     ".slot",
+     "dist-prev",
+     ".nb-ecosystem.*.json",
+     "ecosystem.config*",
+     "logs",
+     "uploads"
+    ],
+    "extra_env": "CORE_BE_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nDOCUMENTS_BE_URL=http://127.0.0.1:6037\nCRM_BE_URL=http://127.0.0.1:6003\nPROJECTS_BE_URL=http://127.0.0.1:6010\nSUPPORT_BE_URL=http://127.0.0.1:6033\nPEOPLE_BE_URL=http://127.0.0.1:6015",
+    "extra_env_secrets": [
+     "BUNNY_ACCESS_KEY",
+     "BUNNY_PREFIX",
+     "BUNNY_PULL_ZONE_URL",
+     "BUNNY_STORAGE_HOSTNAME",
+     "BUNNY_STORAGE_ZONE",
+     "CF_R2_ACCESS_KEY_ID",
+     "CF_R2_ACCOUNT_ID",
+     "CF_R2_BUCKET",
+     "CF_R2_PREFIX",
+     "CF_R2_PUBLIC_URL",
+     "CF_R2_SECRET_ACCESS_KEY",
+     "CF_SAAS_API_TOKEN",
+     "CF_SAAS_FALLBACK_HOSTNAME",
+     "CF_SAAS_ZONE_ID",
+     "DOCS_INTERNAL_SERVICE_KEY",
+     "EMAIL_INTERNAL_KEY",
+     "MAINTENANCE_INTERNAL_KEY",
+     "MOBILITY_INTERNAL_KEY",
+     "NOTIFICATION_INTERNAL_KEY",
+     "STOREFRONT_INTERNAL_OPS_KEY",
+     "VAPID_PRIVATE_KEY",
+     "VAPID_PUBLIC_KEY"
+    ],
+    "health_checks": 15,
+    "health_path": "/health",
+    "health_sleep_s": 2,
+    "kind": "backend",
+    "mode": "live",
+    "old_deploy_disabled": true,
+    "pm2_instances": 1,
+    "pm2_max_memory": "400M",
+    "pm2_name": "maintenance-be-dev",
+    "port": 6058,
+    "prev_dir": "/github/neonbee-dev/so360-maintenance-be-prev",
+    "publish_swagger": false,
+    "repo": "so360-maintenance-be",
+    "server_ip_secret": "SERVER_IP",
+    "service_dir": "/github/neonbee/so360-maintenance-be",
+    "service_name": "maintenance-be",
+    "ssh_key_secret": "",
+    "target_dir": "/github/neonbee-dev/so360-maintenance-be"
+   },
+   "main": {
+    "branch": "main",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [
+     ".env*",
+     ".slot",
+     "dist-prev",
+     ".nb-ecosystem.*.json",
+     "ecosystem.config*",
+     "logs",
+     "uploads"
+    ],
+    "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nDOCUMENTS_BE_URL=http://127.0.0.1:8037\nCRM_BE_URL=http://127.0.0.1:8003\nPROJECTS_BE_URL=http://127.0.0.1:8010\nSUPPORT_BE_URL=http://127.0.0.1:8033\nPEOPLE_BE_URL=http://127.0.0.1:8015",
+    "extra_env_secrets": [
+     "BUNNY_ACCESS_KEY",
+     "BUNNY_PREFIX",
+     "BUNNY_PULL_ZONE_URL",
+     "BUNNY_STORAGE_HOSTNAME",
+     "BUNNY_STORAGE_ZONE",
+     "CF_R2_ACCESS_KEY_ID",
+     "CF_R2_ACCOUNT_ID",
+     "CF_R2_BUCKET",
+     "CF_R2_PREFIX",
+     "CF_R2_PUBLIC_URL",
+     "CF_R2_SECRET_ACCESS_KEY",
+     "CF_SAAS_API_TOKEN",
+     "CF_SAAS_FALLBACK_HOSTNAME",
+     "CF_SAAS_ZONE_ID",
+     "DOCS_INTERNAL_SERVICE_KEY",
+     "EMAIL_INTERNAL_KEY",
+     "MAINTENANCE_INTERNAL_KEY",
+     "MOBILITY_INTERNAL_KEY",
+     "NOTIFICATION_INTERNAL_KEY",
+     "STOREFRONT_INTERNAL_OPS_KEY",
+     "VAPID_PRIVATE_KEY",
+     "VAPID_PUBLIC_KEY"
+    ],
+    "health_checks": 15,
+    "health_path": "/health",
+    "health_sleep_s": 2,
+    "kind": "backend",
+    "mode": "dry-run",
+    "old_deploy_disabled": true,
+    "pm2_instances": 2,
+    "pm2_max_memory": "500M",
+    "pm2_name": "maintenance-prod",
+    "port": 8058,
+    "prev_dir": "/github/neonbee/so360-maintenance-be-prev",
+    "publish_swagger": true,
+    "repo": "so360-maintenance-be",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_dir": "/github/neonbee/so360-maintenance-be",
+    "service_name": "maintenance-be",
+    "ssh_key_secret": "",
+    "target_dir": "/github/neonbee/so360-maintenance-be"
+   }
+  },
+  "so360-platform-help-be": {
+   "develop": {
+    "branch": "develop",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [
+     ".env*",
+     ".slot",
+     "dist-prev",
+     ".nb-ecosystem.*.json",
+     "ecosystem.config*",
+     "logs",
+     "uploads"
+    ],
+    "extra_env": "CORE_API_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nNEURA_BE_URL=http://127.0.0.1:6018",
+    "extra_env_secrets": [
+     "BUNNY_ACCESS_KEY",
+     "BUNNY_PREFIX",
+     "BUNNY_PULL_ZONE_URL",
+     "BUNNY_STORAGE_HOSTNAME",
+     "BUNNY_STORAGE_ZONE",
+     "CF_R2_ACCESS_KEY_ID",
+     "CF_R2_ACCOUNT_ID",
+     "CF_R2_BUCKET",
+     "CF_R2_PREFIX",
+     "CF_R2_PUBLIC_URL",
+     "CF_R2_SECRET_ACCESS_KEY",
+     "CF_SAAS_API_TOKEN",
+     "CF_SAAS_FALLBACK_HOSTNAME",
+     "CF_SAAS_ZONE_ID",
+     "CORE_INTERNAL_KEY",
+     "EMAIL_INTERNAL_KEY",
+     "MOBILITY_INTERNAL_KEY",
+     "NEURA_INTERNAL_KEY",
+     "NOTIFICATION_INTERNAL_KEY",
+     "STOREFRONT_INTERNAL_OPS_KEY",
+     "SUBSCRIPTION_INTERNAL_KEY",
+     "VAPID_PRIVATE_KEY",
+     "VAPID_PUBLIC_KEY"
+    ],
+    "health_checks": 15,
+    "health_path": "/health",
+    "health_sleep_s": 2,
+    "kind": "backend",
+    "mode": "live",
+    "old_deploy_disabled": true,
+    "pm2_instances": 1,
+    "pm2_max_memory": "400M",
+    "pm2_name": "platform-help-be-dev",
+    "port": 6052,
+    "prev_dir": "/github/neonbee-dev/so360-platform-help-be-prev",
+    "publish_swagger": false,
+    "repo": "so360-platform-help-be",
+    "server_ip_secret": "SERVER_IP",
+    "service_dir": "/github/neonbee/so360-platform-help-be",
+    "service_name": "platform-help-be",
+    "ssh_key_secret": "",
+    "target_dir": "/github/neonbee-dev/so360-platform-help-be"
+   },
+   "main": {
+    "branch": "main",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [
+     ".env*",
+     ".slot",
+     "dist-prev",
+     ".nb-ecosystem.*.json",
+     "ecosystem.config*",
+     "logs",
+     "uploads"
+    ],
+    "extra_env": "CORE_API_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nNEURA_BE_URL=http://127.0.0.1:8018",
+    "extra_env_secrets": [
+     "BUNNY_ACCESS_KEY",
+     "BUNNY_PREFIX",
+     "BUNNY_PULL_ZONE_URL",
+     "BUNNY_STORAGE_HOSTNAME",
+     "BUNNY_STORAGE_ZONE",
+     "CF_R2_ACCESS_KEY_ID",
+     "CF_R2_ACCOUNT_ID",
+     "CF_R2_BUCKET",
+     "CF_R2_PREFIX",
+     "CF_R2_PUBLIC_URL",
+     "CF_R2_SECRET_ACCESS_KEY",
+     "CF_SAAS_API_TOKEN",
+     "CF_SAAS_FALLBACK_HOSTNAME",
+     "CF_SAAS_ZONE_ID",
+     "CORE_INTERNAL_KEY",
+     "EMAIL_INTERNAL_KEY",
+     "MOBILITY_INTERNAL_KEY",
+     "NEURA_INTERNAL_KEY",
+     "NOTIFICATION_INTERNAL_KEY",
+     "STOREFRONT_INTERNAL_OPS_KEY",
+     "SUBSCRIPTION_INTERNAL_KEY",
+     "VAPID_PRIVATE_KEY",
+     "VAPID_PUBLIC_KEY"
+    ],
+    "health_checks": 15,
+    "health_path": "/health",
+    "health_sleep_s": 2,
+    "kind": "backend",
+    "mode": "dry-run",
+    "old_deploy_disabled": true,
+    "pm2_instances": 1,
+    "pm2_max_memory": "500M",
+    "pm2_name": "platform-help-prod",
+    "port": 8052,
+    "prev_dir": "/github/neonbee/so360-platform-help-be-prev",
+    "publish_swagger": false,
+    "repo": "so360-platform-help-be",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_dir": "/github/neonbee/so360-platform-help-be",
+    "service_name": "platform-help-be",
+    "ssh_key_secret": "",
+    "target_dir": "/github/neonbee/so360-platform-help-be"
+   }
+  },
+  "so360-platform-help-fe": {
+   "develop": {
+    "branch": "develop",
+    "cf_purge_urls": "",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "live",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/platform-help",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-platform-help-fe-develop-prev",
+    "repo": "so360-platform-help-fe",
+    "server_ip_secret": "SERVER_IP",
+    "service_name": "platform-help-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/dev-cdn.skyoffice360.com/html/platform-help",
+    "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/platform-help/\nVITE_SO360_PLATFORM_HELP_API=https://dev-api.skyoffice360.com/platform-help"
+   },
+   "main": {
+    "branch": "main",
+    "cf_purge_urls": "https://cdn.neonbee.app/platform-help/assets/remoteEntry.js,https://cdn.neonbee.app/platform-help/index.html",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "dry-run",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/cdn.neonbee.app/html/platform-help",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-platform-help-fe-main-prev",
+    "repo": "so360-platform-help-fe",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_name": "platform-help-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/cdn.neonbee.app/html/platform-help",
+    "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/platform-help/\nVITE_SO360_PLATFORM_HELP_API=https://api.neonbee.app/platform-help\nVITE_ENVIRONMENT=cloud"
+   }
+  },
+  "so360-sign-be": {
+   "develop": {
+    "branch": "develop",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [
+     ".env*",
+     ".slot",
+     "dist-prev",
+     ".nb-ecosystem.*.json",
+     "ecosystem.config*",
+     "logs",
+     "uploads"
+    ],
+    "extra_env": "FEATURE_ENTITLEMENT_MODE=ENFORCED\nCORE_BE_URL=http://127.0.0.1:6000\nCORE_API_URL=http://127.0.0.1:6000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:6026\nINBOX_BE_URL=http://127.0.0.1:6017\nSHELL_APP_URL=https://dev-dashboard.skyoffice360.com",
+    "extra_env_secrets": [
+     "BUNNY_ACCESS_KEY",
+     "BUNNY_PREFIX",
+     "BUNNY_PULL_ZONE_URL",
+     "BUNNY_STORAGE_HOSTNAME",
+     "BUNNY_STORAGE_ZONE",
+     "CF_R2_ACCESS_KEY_ID",
+     "CF_R2_ACCOUNT_ID",
+     "CF_R2_BUCKET",
+     "CF_R2_PREFIX",
+     "CF_R2_PUBLIC_URL",
+     "CF_R2_SECRET_ACCESS_KEY",
+     "CF_SAAS_API_TOKEN",
+     "CF_SAAS_FALLBACK_HOSTNAME",
+     "CF_SAAS_ZONE_ID",
+     "EMAIL_INTERNAL_KEY",
+     "INBOX_SERVICE_KEY",
+     "MOBILITY_INTERNAL_KEY",
+     "NOTIFICATION_INTERNAL_KEY",
+     "STOREFRONT_INTERNAL_OPS_KEY",
+     "SUBSCRIPTION_INTERNAL_KEY",
+     "VAPID_PRIVATE_KEY",
+     "VAPID_PUBLIC_KEY"
+    ],
+    "health_checks": 15,
+    "health_path": "/v1/health",
+    "health_sleep_s": 2,
+    "kind": "backend",
+    "mode": "live",
+    "old_deploy_disabled": true,
+    "pm2_instances": 1,
+    "pm2_max_memory": "400M",
+    "pm2_name": "sign-be-dev",
+    "port": 6038,
+    "prev_dir": "/github/neonbee-dev/so360-sign-be-prev",
+    "publish_swagger": false,
+    "repo": "so360-sign-be",
+    "server_ip_secret": "SERVER_IP",
+    "service_dir": "/github/neonbee/so360-sign-be",
+    "service_name": "sign-be",
+    "ssh_key_secret": "",
+    "target_dir": "/github/neonbee-dev/so360-sign-be"
+   },
+   "main": {
+    "branch": "main",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [
+     ".env*",
+     ".slot",
+     "dist-prev",
+     ".nb-ecosystem.*.json",
+     "ecosystem.config*",
+     "logs",
+     "uploads"
+    ],
+    "extra_env": "NB_SCHEDULER_DB_LOCK=true\nCORE_BE_URL=http://127.0.0.1:8000\nCORE_API_URL=http://127.0.0.1:8000\nSUBSCRIPTION_BE_URL=http://127.0.0.1:8026\nINBOX_BE_URL=http://127.0.0.1:8017\nSHELL_APP_URL=https://dashboard.neonbee.app\nFEATURE_ENTITLEMENT_MODE=ENFORCED",
+    "extra_env_secrets": [
+     "BUNNY_ACCESS_KEY",
+     "BUNNY_PREFIX",
+     "BUNNY_PULL_ZONE_URL",
+     "BUNNY_STORAGE_HOSTNAME",
+     "BUNNY_STORAGE_ZONE",
+     "CF_R2_ACCESS_KEY_ID",
+     "CF_R2_ACCOUNT_ID",
+     "CF_R2_BUCKET",
+     "CF_R2_PREFIX",
+     "CF_R2_PUBLIC_URL",
+     "CF_R2_SECRET_ACCESS_KEY",
+     "CF_SAAS_API_TOKEN",
+     "CF_SAAS_FALLBACK_HOSTNAME",
+     "CF_SAAS_ZONE_ID",
+     "EMAIL_INTERNAL_KEY",
+     "INBOX_SERVICE_KEY",
+     "MOBILITY_INTERNAL_KEY",
+     "NOTIFICATION_INTERNAL_KEY",
+     "STOREFRONT_INTERNAL_OPS_KEY",
+     "SUBSCRIPTION_INTERNAL_KEY",
+     "VAPID_PRIVATE_KEY",
+     "VAPID_PUBLIC_KEY"
+    ],
+    "health_checks": 15,
+    "health_path": "/v1/health",
+    "health_sleep_s": 2,
+    "kind": "backend",
+    "mode": "dry-run",
+    "old_deploy_disabled": true,
+    "pm2_instances": 2,
+    "pm2_max_memory": "500M",
+    "pm2_name": "sign-prod",
+    "port": 8038,
+    "prev_dir": "/github/neonbee/so360-sign-be-prev",
+    "publish_swagger": false,
+    "repo": "so360-sign-be",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_dir": "/github/neonbee/so360-sign-be",
+    "service_name": "sign-be",
+    "ssh_key_secret": "",
+    "target_dir": "/github/neonbee/so360-sign-be"
+   }
+  },
+  "so360-signal-fe": {
+   "develop": {
+    "branch": "develop",
+    "cf_purge_urls": "",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "live",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/signal",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-signal-fe-develop-prev",
+    "repo": "so360-signal-fe",
+    "server_ip_secret": "SERVER_IP",
+    "service_name": "signal-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/dev-cdn.skyoffice360.com/html/signal",
+    "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/signal/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_SIGNAL_API=https://dev-api.skyoffice360.com/signal"
+   },
+   "main": {
+    "branch": "main",
+    "cf_purge_urls": "https://cdn.neonbee.app/signal/assets/remoteEntry.js,https://cdn.neonbee.app/signal/index.html",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "dry-run",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/cdn.neonbee.app/html/signal",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-signal-fe-main-prev",
+    "repo": "so360-signal-fe",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_name": "signal-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/cdn.neonbee.app/html/signal",
+    "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/signal/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_SIGNAL_API=https://api.neonbee.app/signal\nVITE_ENVIRONMENT=cloud"
+   }
+  },
+  "so360-timesheet-fe": {
+   "develop": {
+    "branch": "develop",
+    "cf_purge_urls": "",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "dev",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "live",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/timesheet",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-timesheet-fe-develop-prev",
+    "repo": "so360-timesheet-fe",
+    "server_ip_secret": "SERVER_IP",
+    "service_name": "timesheet-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/dev-cdn.skyoffice360.com/html/timesheet",
+    "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/timesheet/\nVITE_SO360_CORE_API=https://dev-api.skyoffice360.com/core\nVITE_SO360_TIMESHEET_API=https://dev-api.skyoffice360.com/timesheet"
+   },
+   "main": {
+    "branch": "main",
+    "cf_purge_urls": "https://cdn.neonbee.app/timesheet/assets/remoteEntry.js,https://cdn.neonbee.app/timesheet/index.html",
+    "ci_attempts": 3,
+    "ci_backoff_s": 15,
+    "env_target": "prod",
+    "excludes": [],
+    "health_checks": 15,
+    "health_sleep_s": 2,
+    "kind": "vite-mfe",
+    "mode": "dry-run",
+    "needs_shell_packages": true,
+    "nginx_root": "/var/www/cdn.neonbee.app/html/timesheet",
+    "old_deploy_disabled": true,
+    "prev_dir": "/var/lib/nbci-deploy/so360-timesheet-fe-main-prev",
+    "repo": "so360-timesheet-fe",
+    "server_ip_secret": "PROD_SERVER_IP",
+    "service_name": "timesheet-fe",
+    "ssh_key_secret": "",
+    "target_dir": "/var/www/cdn.neonbee.app/html/timesheet",
+    "vite_env": "VITE_BASE_URL=https://cdn.neonbee.app/timesheet/\nVITE_SO360_CORE_API=https://api.neonbee.app/core\nVITE_SO360_TIMESHEET_API=https://api.neonbee.app/timesheet\nVITE_ENVIRONMENT=cloud"
+   }
+  }
+ },
+ "vite_exports": {
+  "so360-help-fe": {
+   "develop": [
+    [
+     "VITE_BASE_URL",
+     "https://dev-cdn.skyoffice360.com/contact-support/"
+    ],
+    [
+     "VITE_CORE_API_URL",
+     "https://dev-api.skyoffice360.com/core"
+    ]
+   ],
+   "main": [
+    [
+     "VITE_BASE_URL",
+     "https://cdn.neonbee.app/contact-support/"
+    ],
+    [
+     "VITE_CORE_API_URL",
+     "https://api.neonbee.app/core"
+    ],
+    [
+     "VITE_ENVIRONMENT",
+     "cloud"
+    ]
+   ]
+  },
+  "so360-insight-fe": {
+   "develop": [
+    [
+     "VITE_BASE_URL",
+     "https://dev-cdn.skyoffice360.com/insight/"
+    ],
+    [
+     "VITE_SO360_CORE_API",
+     "https://dev-api.skyoffice360.com/core"
+    ],
+    [
+     "VITE_SO360_INSIGHT_API",
+     "https://dev-api.skyoffice360.com/insight"
+    ],
+    [
+     "VITE_SO360_MANUFACTURING_API",
+     "https://dev-api.skyoffice360.com/manufacturing"
+    ]
+   ],
+   "main": [
+    [
+     "VITE_BASE_URL",
+     "https://cdn.neonbee.app/insight/"
+    ],
+    [
+     "VITE_SO360_CORE_API",
+     "https://api.neonbee.app/core"
+    ],
+    [
+     "VITE_SO360_INSIGHT_API",
+     "https://api.neonbee.app/insight"
+    ],
+    [
+     "VITE_ENVIRONMENT",
+     "cloud"
+    ]
+   ]
+  },
+  "so360-platform-help-fe": {
+   "develop": [
+    [
+     "VITE_BASE_URL",
+     "https://dev-cdn.skyoffice360.com/platform-help/"
+    ],
+    [
+     "VITE_SO360_PLATFORM_HELP_API",
+     "https://dev-api.skyoffice360.com/platform-help"
+    ]
+   ],
+   "main": [
+    [
+     "VITE_BASE_URL",
+     "https://cdn.neonbee.app/platform-help/"
+    ],
+    [
+     "VITE_SO360_PLATFORM_HELP_API",
+     "https://api.neonbee.app/platform-help"
+    ],
+    [
+     "VITE_ENVIRONMENT",
+     "cloud"
+    ]
+   ]
+  },
+  "so360-signal-fe": {
+   "develop": [
+    [
+     "VITE_BASE_URL",
+     "https://dev-cdn.skyoffice360.com/signal/"
+    ],
+    [
+     "VITE_SO360_CORE_API",
+     "https://dev-api.skyoffice360.com/core"
+    ],
+    [
+     "VITE_SO360_SIGNAL_API",
+     "https://dev-api.skyoffice360.com/signal"
+    ]
+   ],
+   "main": [
+    [
+     "VITE_BASE_URL",
+     "https://cdn.neonbee.app/signal/"
+    ],
+    [
+     "VITE_SO360_CORE_API",
+     "https://api.neonbee.app/core"
+    ],
+    [
+     "VITE_SO360_SIGNAL_API",
+     "https://api.neonbee.app/signal"
+    ],
+    [
+     "VITE_ENVIRONMENT",
+     "cloud"
+    ]
+   ]
+  },
+  "so360-timesheet-fe": {
+   "develop": [
+    [
+     "VITE_BASE_URL",
+     "https://dev-cdn.skyoffice360.com/timesheet/"
+    ],
+    [
+     "VITE_SO360_CORE_API",
+     "https://dev-api.skyoffice360.com/core"
+    ],
+    [
+     "VITE_SO360_TIMESHEET_API",
+     "https://dev-api.skyoffice360.com/timesheet"
+    ]
+   ],
+   "main": [
+    [
+     "VITE_BASE_URL",
+     "https://cdn.neonbee.app/timesheet/"
+    ],
+    [
+     "VITE_SO360_CORE_API",
+     "https://api.neonbee.app/core"
+    ],
+    [
+     "VITE_SO360_TIMESHEET_API",
+     "https://api.neonbee.app/timesheet"
+    ],
+    [
+     "VITE_ENVIRONMENT",
+     "cloud"
+    ]
+   ]
+  }
+ }
+}

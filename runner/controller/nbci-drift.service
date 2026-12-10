@@ -1,0 +1,8 @@
+[Unit]
+Description=nb-ci drift detector (live controller vs git and ci/policy.json; auto-reverts code and nbci unit drift only)
+After=network-online.target
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/nbci.env
+ExecStart=/usr/bin/python3 /opt/nbci/src/runner/controller/nbci_drift.py
+Nice=10

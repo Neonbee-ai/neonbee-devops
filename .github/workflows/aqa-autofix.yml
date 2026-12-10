@@ -1,0 +1,235 @@
+# AQA auto-fix (Pulse c37bea05). Cloud only: nb-ci controller -> repository_dispatch `aqa-autofix` after a red
+# Dev replay, or workflow_dispatch with the same payload. Tiers (runner/autofix/tiers.py):
+#   human (P0/security/tenant/RBAC/migration, or 2 attempts used) -> Teams + Pulse comment, no agent
+#   infra + spec -> ONE kit PR to neonbee-qa (Sonnet, edits comb-beeline/e2e, aqa/, engine/secret-names.txt only)
+#   product -> ONE DRAFT PR per repo to develop, label aqa-autofix (Opus root cause + fix + BDD UTs); never auto-merged
+# Kill switch: repo variable AQA_AUTOFIX = off (default) | dry (plan + Pulse only) | on.
+# Caps: per agent run --max-budget-usd (product 6, kit 2), AQA_AUTOFIX_DAILY_USD (30) across runs, 2 attempts per case.
+name: aqa-autofix
+on:
+  repository_dispatch:
+    types: [aqa-autofix]
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: 'JSON {repo, sha, env, evidence, tasks[], cases[]} (cases = summary.json rows)'
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: aqa-autofix-${{ github.event.client_payload.repo || 'manual' }}
+  cancel-in-progress: false
+env:
+  CLAUDE_CODE_VERSION: 2.1.332
+  AQA_AUTOFIX: ${{ vars.AQA_AUTOFIX || 'off' }}
+  AQA_AUTOFIX_DAILY_USD: ${{ vars.AQA_AUTOFIX_DAILY_USD || '30' }}
+  AQA_AUTOFIX_PRODUCT_USD: '6'
+  AQA_AUTOFIX_KIT_USD: '2'
+jobs:
+  plan:
+    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","runner-vm"]') }}
+    timeout-minutes: 10
+    outputs:
+      product: ${{ steps.plan.outputs.product }}
+      kit: ${{ steps.plan.outputs.kit }}
+      human: ${{ steps.plan.outputs.human }}
+    steps:
+      - uses: actions/checkout@v4
+      # Exit 127 fix (runs 46872117881, 46868345915): the runner image keeps Node only in /opt/hostedtoolcache, not on PATH,
+      # so `npm i` of the Haiku step was 'command not found'. Every job that runs npm gets Node from setup-node.
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - name: Payload
+        env:
+          CP: ${{ toJSON(github.event.client_payload) }}
+          WP: ${{ inputs.payload }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/af"
+          if [ -n "$WP" ]; then printf '%s' "$WP" > "$RUNNER_TEMP/af/payload.json"; else printf '%s' "$CP" > "$RUNNER_TEMP/af/payload.json"; fi
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('repo'), d.get('sha','')[:8], d.get('env'), len(d.get('cases') or []), 'cases')" "$RUNNER_TEMP/af/payload.json"
+      - name: Classify + caps + switch
+        id: plan
+        env:
+          PULSE_TOKEN: ${{ secrets.PULSE_TOKEN }}
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 runner/autofix/autofix.py plan "$RUNNER_TEMP/af/payload.json" "$RUNNER_TEMP/af/plan.json" | tee "$RUNNER_TEMP/af/plan.txt"
+      - name: Haiku for rows no rule matched (unknown -> infra|spec|human, never product)
+        if: steps.plan.outputs.unknown == 'true' && env.AQA_AUTOFIX != 'off'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.AQA_AUTOFIX_ANTHROPIC_KEY }}
+        run: |
+          npm i -s --prefix "$RUNNER_TEMP/cc" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" >/dev/null
+          CLAUDE_BIN="$RUNNER_TEMP/cc/node_modules/.bin/claude" python3 runner/autofix/autofix.py haiku "$RUNNER_TEMP/af/plan.json" | tee -a "$RUNNER_TEMP/af/plan.txt"
+      - name: Plan to Pulse (source task)
+        if: env.AQA_AUTOFIX != 'off'
+        env:
+          PULSE_TOKEN: ${{ secrets.PULSE_TOKEN }}
+        run: |
+          src=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('tasks') or [''])[0][:8])" "$RUNNER_TEMP/af/payload.json")
+          [ -n "$src" ] && python3 runner/autofix/autofix.py pulse "$src" - "$(cat "$RUNNER_TEMP/af/plan.txt") (run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" || true
+      - uses: actions/upload-artifact@v4
+        with: { name: plan, path: '${{ runner.temp }}/af/', retention-days: 14 }
+
+  human:
+    needs: plan
+    if: needs.plan.outputs.human == 'true' && vars.AQA_AUTOFIX != 'off' && vars.AQA_AUTOFIX != ''
+    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","runner-vm"]') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: '${{ runner.temp }}/af' }
+      - name: Teams + Pulse comment on each bug (no agent)
+        env:
+          PULSE_TOKEN: ${{ secrets.PULSE_TOKEN }}
+          NBCI_TEAMS_WEBHOOK: ${{ secrets.NBCI_TEAMS_WEBHOOK }}
+        run: |
+          python3 - "$RUNNER_TEMP/af/plan.json" <<'PY'
+          import json, subprocess, sys
+          p = json.load(open(sys.argv[1])); A = 'runner/autofix/autofix.py'
+          for x in p['human']:
+              msg = 'AQA auto-fix: needs a human (%s). Case: %s. %s@%s. Evidence %s/result.json' % (x['why'], x['title'], p['repo'], p['sha'][:8], p['evidence'])
+              tgt = x.get('bug') or x.get('src')
+              if tgt: subprocess.run(['python3', A, 'pulse', tgt, '-', msg], check=False)
+          subprocess.run(['python3', A, 'teams', '%d AQA case(s) need a human on %s@%s: %s' % (len(p['human']), p['repo'], p['sha'][:8], '; '.join(x['title'][:60] for x in p['human'][:5]))], check=False)
+          PY
+
+  kit:
+    needs: plan
+    if: needs.plan.outputs.kit == 'true'
+    runs-on: [self-hosted, runner-vm]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: '${{ runner.temp }}/af' }
+      - uses: actions/checkout@v4
+        with: { repository: Neonbee-ai/neonbee-qa, token: '${{ secrets.PAT_TOKEN }}', path: qa, fetch-depth: 1 }
+      - name: Kit agent (Sonnet, kit files only)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.AQA_AUTOFIX_ANTHROPIC_KEY }}
+          RESULT_FILE: ${{ runner.temp }}/af/kit-result.md
+        working-directory: qa
+        run: |
+          npm i -s --prefix "$RUNNER_TEMP/cc" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" >/dev/null
+          python3 - "$RUNNER_TEMP/af/plan.json" > "$RUNNER_TEMP/af/kit-prompt.md" <<'PY'
+          import json, os, sys
+          p = json.load(open(sys.argv[1])); t = open('../runner/autofix/prompts/kit.md').read().replace('$RESULT_FILE', os.environ['RESULT_FILE'])
+          keep = ('title', 'tier', 'why', 'verdict', 'error', 'url', 'pageText', 'spec', 'src', 'reason')
+          print(t + json.dumps([{k: x.get(k) for k in keep if x.get(k)} for x in p['kit']], indent=1))
+          PY
+          "$RUNNER_TEMP/cc/node_modules/.bin/claude" -p "$(cat "$RUNNER_TEMP/af/kit-prompt.md")" --model sonnet \
+            --max-budget-usd "$AQA_AUTOFIX_KIT_USD" --output-format json --permission-mode acceptEdits \
+            --allowedTools "Read" "Grep" "Glob" "Edit(comb-beeline/e2e/**)" "Edit(aqa/**)" "Edit(engine/secret-names.txt)" "Write(comb-beeline/e2e/**)" "Write(aqa/**)" "Write(/$RESULT_FILE)" "Bash(node --test:*)" "Bash(git diff:*)" "Bash(git status:*)" \
+            --disallowedTools "Bash(git push:*)" "Bash(git commit:*)" "Bash(gh:*)" "Bash(curl:*)" "WebFetch" "WebSearch" \
+            > "$RUNNER_TEMP/af/kit-run.json" || true
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('kit agent cost_usd', d.get('total_cost_usd'), 'turns', d.get('num_turns'), 'subtype', d.get('subtype'), 'is_error', d.get('is_error')); print('result head:', str(d.get('result'))[:400])" "$RUNNER_TEMP/af/kit-run.json" || head -c 600 "$RUNNER_TEMP/af/kit-run.json" || true
+      - name: Guard + PR to neonbee-qa
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          PULSE_TOKEN: ${{ secrets.PULSE_TOKEN }}
+        working-directory: qa
+        run: |
+          bad=$(git status --porcelain | awk '{print $2}' | grep -v -E '^(comb-beeline/e2e/|aqa/|engine/secret-names.txt$)' || true)
+          if [ -n "$bad" ]; then echo "::error::kit agent touched files outside the kit: $bad"; exit 1; fi
+          if [ -z "$(git status --porcelain)" ]; then echo "no kit change"; head -60 "$RUNNER_TEMP/af/kit-result.md" 2>/dev/null || true; exit 0; fi
+          # node 22 treats a bare dir as a module path (MODULE_NOT_FOUND) and pipefail then aborted the step before the PR was opened
+          (node --test aqa/*.test.mjs 2>&1 | tail -3) || echo "::warning::kit unit tests failed; PR CI decides"
+          sha=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['sha'][:8])" "$RUNNER_TEMP/af/plan.json")
+          br="aqa-autofix/kit-$sha"; git checkout -q -b "$br"
+          git -c user.name="nb-autofix" -c user.email="nb-autofix@users.noreply.github.com" commit -qam "fix(aqa-kit): auto-fix of infra/spec failures from the Dev replay @$sha
+
+          Pulse: c37bea05"
+          git push -q -f origin "$br"
+          { cat "$RUNNER_TEMP/af/kit-result.md" 2>/dev/null || echo "(no result file)"; echo; echo "Kit-only change (comb-beeline/e2e, aqa/, engine/secret-names.txt). Merge needs CI green + the next replay green."; echo; echo "Pulse: c37bea05"; } > "$RUNNER_TEMP/af/kit-body.md"
+          url=$(gh pr list -R Neonbee-ai/neonbee-qa --head "$br" --json url --jq '.[0].url')
+          [ -z "$url" ] && url=$(gh pr create -R Neonbee-ai/neonbee-qa --base main --head "$br" --title "fix(aqa-kit): auto-fix infra/spec failures @$sha" --body-file "$RUNNER_TEMP/af/kit-body.md")
+          gh pr edit "$url" --add-label "$LABEL" 2>/dev/null || true
+          echo "kit PR: $url"
+          python3 ../runner/autofix/autofix.py pulse c37bea05 - "AQA auto-fix kit PR: $url (run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" || true
+        shell: bash
+    env:
+      LABEL: aqa-autofix
+
+  product:
+    needs: plan
+    if: needs.plan.outputs.product != '[]' && needs.plan.outputs.product != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        repo: ${{ fromJSON(needs.plan.outputs.product) }}
+    runs-on: [self-hosted, runner-vm]
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4.4.0
+        with: { node-version: '22' }
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: '${{ runner.temp }}/af' }
+      - uses: actions/checkout@v4
+        with: { repository: 'Neonbee-ai/${{ matrix.repo }}', ref: develop, token: '${{ secrets.PAT_TOKEN }}', path: target, fetch-depth: 1 }
+      - name: Product agent (Opus root cause + fix + BDD UTs)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.AQA_AUTOFIX_ANTHROPIC_KEY }}
+          RESULT_FILE: ${{ runner.temp }}/af/product-result.md
+          REPO: ${{ matrix.repo }}
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        working-directory: target
+        run: |
+          npm i -s --prefix "$RUNNER_TEMP/cc" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" >/dev/null
+          [ -f package-lock.json ] && npm ci --no-audit --no-fund >/dev/null 2>&1 || npm i --no-audit --no-fund >/dev/null 2>&1 || true
+          git checkout -q -b "aqa-autofix/tmp"
+          python3 - "$RUNNER_TEMP/af/plan.json" > "$RUNNER_TEMP/af/product-prompt.md" <<'PY'
+          import json, os, sys
+          p = json.load(open(sys.argv[1])); rows = p['product'][os.environ['REPO']]
+          t = open('../runner/autofix/prompts/product.md').read().replace('$RESULT_FILE', os.environ['RESULT_FILE']).replace('$REPO', os.environ['REPO']).replace('$PLAN_ROWS', 'the list below')
+          keep = ('title', 'error', 'url', 'pageText', 'spec', 'bug', 'src')
+          print(t + json.dumps([{k: x.get(k) for k in keep if x.get(k)} for x in rows], indent=1))
+          PY
+          "$RUNNER_TEMP/cc/node_modules/.bin/claude" -p "$(cat "$RUNNER_TEMP/af/product-prompt.md")" --model opus \
+            --max-budget-usd "$AQA_AUTOFIX_PRODUCT_USD" --output-format json --permission-mode acceptEdits \
+            --allowedTools "Read" "Grep" "Glob" "Edit" "Write" "Bash(npm test:*)" "Bash(npx jest:*)" "Bash(npm run test:*)" "Bash(npx tsc:*)" "Bash(git diff:*)" "Bash(git status:*)" "Bash(git log:*)" \
+            --disallowedTools "Bash(git push:*)" "Bash(git commit:*)" "Bash(gh:*)" "Bash(curl:*)" "WebFetch" "WebSearch" \
+            > "$RUNNER_TEMP/af/product-run.json" || true
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('product agent cost_usd', d.get('total_cost_usd'), 'turns', d.get('num_turns'), 'subtype', d.get('subtype'), 'is_error', d.get('is_error')); print('result head:', str(d.get('result'))[:400])" "$RUNNER_TEMP/af/product-run.json" || head -c 600 "$RUNNER_TEMP/af/product-run.json" || true
+      - name: Guard + DRAFT PR to develop + Pulse
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          PULSE_TOKEN: ${{ secrets.PULSE_TOKEN }}
+          REPO: ${{ matrix.repo }}
+        working-directory: target
+        shell: bash
+        run: |
+          A=../runner/autofix/autofix.py
+          ch=$(git status --porcelain | awk '{print $2}')
+          if echo "$ch" | grep -q -E '(^|/)(database/)?migrations?/|\.sql$|^\.github/|(^|/)\.env'; then
+            echo "::error::fix touches migrations/SQL/workflows/env: human only"; git checkout -q -- . ; exit 1; fi
+          if [ -z "$ch" ]; then echo "no product change"; head -80 "$RUNNER_TEMP/af/product-result.md" 2>/dev/null || true; exit 0; fi
+          sha=$(python3 -c "import json,sys; p=json.load(open(sys.argv[1])); print(p['sha'][:8])" "$RUNNER_TEMP/af/plan.json")
+          br="aqa-autofix/$sha"; git branch -q -m "$br"
+          python3 $A body "$RUNNER_TEMP/af/plan.json" "$REPO" > "$RUNNER_TEMP/af/body.md"
+          trailers=$(grep '^Pulse: ' "$RUNNER_TEMP/af/body.md")
+          git add -A && git -c user.name="nb-autofix" -c user.email="nb-autofix@users.noreply.github.com" commit -qm "fix: AutoQA Dev replay failures @$sha (draft, needs review)
+
+          $trailers"
+          git push -q -f origin "$br"
+          { echo "## Root cause and change"; cat "$RUNNER_TEMP/af/product-result.md" 2>/dev/null || echo "(no result file)"; echo; cat "$RUNNER_TEMP/af/body.md"; } > "$RUNNER_TEMP/af/pr.md"
+          gh label create aqa-autofix -R "Neonbee-ai/$REPO" --color D93F0B --description "AutoQA auto-fix draft: never auto-merged" 2>/dev/null || true
+          url=$(gh pr list -R "Neonbee-ai/$REPO" --head "$br" --json url --jq '.[0].url')
+          [ -z "$url" ] && url=$(gh pr create -R "Neonbee-ai/$REPO" --draft --base develop --head "$br" --title "fix(aqa-autofix): AutoQA failures @$sha (draft)" --body-file "$RUNNER_TEMP/af/pr.md")
+          gh pr edit "$url" --add-label aqa-autofix --add-label hold >/dev/null 2>&1 || gh pr edit "$url" --add-label aqa-autofix || true
+          echo "draft PR: $url"
+          python3 - "$RUNNER_TEMP/af/plan.json" "$url" <<'PY'
+          import json, os, subprocess, sys
+          p = json.load(open(sys.argv[1])); url = sys.argv[2]
+          for x in p['product'][os.environ['REPO']]:
+              if x.get('bug'):
+                  subprocess.run(['python3', '../runner/autofix/autofix.py', 'pulse', x['bug'], os.environ.get('AQA_AUTOFIX_REVIEW_STAGE') or 'pr_develop',
+                                  'AQA auto-fix DRAFT PR (attempt %s/2, needs human review + merge): %s' % (x.get('attempt'), url)], check=False)
+          PY
+          python3 $A pulse c37bea05 - "AQA auto-fix draft product PR $REPO: $url" || true

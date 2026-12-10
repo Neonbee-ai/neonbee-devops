@@ -8,7 +8,9 @@ on:
 
 jobs:
   lint:
-    runs-on: [self-hosted, runner-vm]
+    # nb-route: a controller runner or a free packed slot; a backlog >= 90 s buys slots (never queues behind the
+    # 2 controller runners: 2026-11-27, 35 devops lint jobs waited up to 45 min on nb-ctl)
+    runs-on: [self-hosted, nb-route]
     steps:
       - uses: actions/checkout@v4
       - name: Validate workflow YAML syntax
@@ -20,6 +22,31 @@ jobs:
           done
           echo "All workflow files are valid YAML."
 
+  # ── Shared route action smoke test ──────────────────────────────────────────
+  # The 6 reusable workflows call Neonbee-ai/neonbee-devops/.github/actions/nb-route@main; this runs the PR's copy
+  # on a real runner so a broken action never reaches main.
+  route-action:
+    runs-on: [self-hosted, nb-route]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - id: route
+        uses: ./.github/actions/nb-route
+        with:
+          ci_mode: ${{ vars.NB_CI_MODE }}
+          burst: ${{ vars.NB_BURST }}
+          token: ${{ github.token }}
+          reuse: gate
+          reuse_when: 'false'
+      - name: Outputs are well-formed
+        env:
+          RUNS_ON: ${{ steps.route.outputs.runs_on }}
+          PRIOR: ${{ steps.route.outputs.prior_pass }}
+        run: |
+          echo "runs_on=$RUNS_ON prior_pass=$PRIOR"
+          jq -e 'type == "array" and (.[0] == "self-hosted")' <<<"$RUNS_ON" >/dev/null
+          [ "$PRIOR" = false ]
+
   # ── Contract tests ──────────────────────────────────────────────────────────
   # tests/ asserts the trust invariants across every gate workflow — that a PR
   # gate has no deploy job, that a timeout cannot be swallowed into a pass, that
@@ -30,7 +57,9 @@ jobs:
   # Running them here makes the contract enforceable rather than documentary.
   contract:
     name: Gate trust contract
-    runs-on: [self-hosted, runner-vm]
+    # nb-route: a controller runner or a free packed slot; a backlog >= 90 s buys slots (never queues behind the
+    # 2 controller runners: 2026-11-27, 35 devops lint jobs waited up to 45 min on nb-ctl)
+    runs-on: [self-hosted, nb-route]
     steps:
       - uses: actions/checkout@v4
       - name: Run contract tests
@@ -54,9 +83,14 @@ jobs:
   # NOTIFY_WEBHOOK_URL is unset; never fails the workflow.
   notify:
     name: Notify Teams
+    # Never gates anything: a failed or lost notify must not turn the run red or skip the caller's
+    # deploy-aws job (2026-11-26: accounting-fe + folio-fe kept old CDN files).
+    continue-on-error: true
     needs: [lint, contract]
     if: always()
-    runs-on: [self-hosted, runner-vm]
+    # nb-route: a controller runner or a free packed slot; a backlog >= 90 s buys slots (never queues behind the
+    # 2 controller runners: 2026-11-27, 35 devops lint jobs waited up to 45 min on nb-ctl)
+    runs-on: [self-hosted, nb-route]
     steps:
       - name: Post result to Teams
         env:

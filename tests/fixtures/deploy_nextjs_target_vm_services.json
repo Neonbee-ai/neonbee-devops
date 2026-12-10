@@ -1,0 +1,28 @@
+{
+ "_doc": "PR #247 nextjs / other-VM services (old caller values, Pulse b4a3b772). The other seven moved into ci/policy.json (deploy.services + central_planned). neonbee-website stays here: needs design before it can be planned (develop deploys with its repo secrets DEV_HOST / DEV_SSH_KEY, outside the per-branch VM allowlist; next_env lives in its repo variable WEBSITE_PUBLIC_ENV).",
+ "services": {
+  "neonbee-website": {
+   "kind": "nextjs",
+   "service_name": "neonbee-website",
+   "develop": {
+    "service_dir": "/var/www/neonbee",
+    "port": 6062,
+    "next_env": ""
+   },
+   "qa": {
+    "service_dir": "/var/www/neonbee",
+    "port": 7062,
+    "next_env": ""
+   },
+   "main": {
+    "service_dir": "/github/neonbee/neonbee-website",
+    "port": 6061,
+    "pm2_name": "neonbee-website-prod",
+    "target_host_secret": "INTERNAL_TOOLS_VM",
+    "next_env": "",
+    "ssh_key_secret": "INTERNAL_TOOLS_SSH_KEY"
+   },
+   "_todo": "next_env comes from the neonbee-website repo variable WEBSITE_PUBLIC_ENV (not visible here): copy it into develop/main next_env. Old callers used repo secrets DEV_HOST/DEV_SSH_KEY (dev) and INTERNAL_TOOLS_SSH_KEY (prod): confirm DEV_HOST == SERVER_IP."
+  }
+ }
+}
