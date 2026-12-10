@@ -1474,6 +1474,43 @@ def _ref():
     except Exception: return 'unknown'
 
 
+# Webhook receiver state. A start can fail on a transient error (2026-12-10: DNS was down for seconds at boot, the
+# receiver stayed off for 11 h and every central deploy trigger was refused). It is retried from the loop with
+# backoff until it is up; it is never started twice.
+HOOK_RETRY_MIN_S, HOOK_RETRY_MAX_S = 15, 300
+HOOK = {'up': False, 'fails': 0, 'next': 0.0}
+
+
+def hook_retry_delay(fails):
+    """Seconds to wait before the next start after `fails` failed starts: 15, 30, 60 ... capped at 300."""
+    return min(HOOK_RETRY_MAX_S, HOOK_RETRY_MIN_S * 2 ** max(0, fails - 1))
+
+
+def start_hook(gh, gcp, st, now=None):
+    """Start the webhook receiver once. On failure log, alert once and schedule a retry; True when it is up."""
+    now = time.time() if now is None else now
+    if HOOK['up']:
+        return True
+    if now < HOOK['next']:
+        return False
+    try:
+        Hook.secret = gcp.secret('nbci-webhook-secret').encode()
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', int(E('HOOK_PORT', '8787'))), Hook)
+    except Exception as e:
+        HOOK['fails'] += 1
+        delay = hook_retry_delay(HOOK['fails'])
+        HOOK['next'] = now + delay
+        log('webhook receiver off, retry in %ds (failure %d): %s' % (delay, HOOK['fails'], str(e)[:200]))
+        if HOOK['fails'] == 3:
+            notify(st, 'webhook receiver down: %d starts failed, retrying every %ds' % (HOOK['fails'], delay), key='hook_down', window_s=3600)
+        return False
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    HOOK['up'] = True
+    log('webhook receiver up on 127.0.0.1:%s' % E('HOOK_PORT', '8787'))
+    st.pop('hook_host', None); st.pop('hook_url', None); _safe(set_hook, gh, st)
+    return True
+
+
 def main():
     mode = (sys.argv[1:] or ['loop'])[0]
     gcp = GCP(PROJECT); gh = GitHub(gcp); st = load_state()
@@ -1498,19 +1535,17 @@ def main():
         queue_backfill(gh, sys.argv[2:]); return
     if mode in ('status', 'drain', 'once'):
         tick(gh, gcp, st, mode if mode != 'once' else 'reconcile'); st.pop('_pulse_token', None); save_state(st); return
-    try:
-        if SCALER:
-            raise RuntimeError('NBCI_ROLE=org-scaler (%s)' % ORG)
-        Hook.secret = gcp.secret('nbci-webhook-secret').encode()
-        srv = http.server.ThreadingHTTPServer(('127.0.0.1', int(E('HOOK_PORT', '8787'))), Hook)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        st.pop('hook_host', None); st.pop('hook_url', None); _safe(set_hook, gh, st)
-    except Exception as e:
-        log('webhook receiver off (polling only):', e)
+    if SCALER:
+        log('webhook receiver off (polling only): NBCI_ROLE=org-scaler (%s)' % ORG)
+    else:
+        start_hook(gh, gcp, st)
     EVENTS['redeliver_now'] = True       # deliveries that failed while we were down (the full poll covers jobs; this covers runs/PRs)
     notify_systemd('READY=1'); notify(st, 'controller restarted (ref %s, DRY_RUN=%d)' % (_ref(), DRY), key='started', window_s=60)
     while True:
         t = time.time()
+        if not SCALER and not HOOK['up'] and start_hook(gh, gcp, st, t):
+            EVENTS['redeliver_now'] = True       # replay what failed while the receiver was down
+            notify(st, 'webhook receiver up after %d failed start(s)' % HOOK['fails'], key='hook_up', window_s=60)
         try: tick(gh, gcp, st)
         except Exception as e: log('tick error', str(e)[:300])
         tok = st.pop('_pulse_token', None); save_state(st); st['_pulse_token'] = tok
