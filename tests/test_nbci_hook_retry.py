@@ -90,7 +90,11 @@ class LoopWiring(unittest.TestCase):
 
     def test_given_the_org_scaler_then_it_never_starts_a_receiver(self):
         self.assertIn("if not SCALER and not HOOK['up']", self.SRC)
-        self.assertIn("webhook receiver off (polling only): NBCI_ROLE=org-scaler", self.SRC)
+        self.assertIn("raise RuntimeError('NBCI_ROLE=org-scaler", self.SRC)
+
+    def test_given_the_policy_then_the_retry_delays_come_from_it(self):
+        self.assertEqual((nbci.HOOK_RETRY_MIN_S, nbci.HOOK_RETRY_MAX_S),
+                         (nbci.P.get('poll.hook_retry_min_s', nbci.POL), nbci.P.get('poll.hook_retry_max_s', nbci.POL)))
 
 
 if __name__ == '__main__':

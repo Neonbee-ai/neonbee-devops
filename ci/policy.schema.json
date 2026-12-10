@@ -87,7 +87,9 @@
         "mem_sample_s": { "type": "integer", "minimum": 60 },
         "report_hour_utc": { "type": "integer", "minimum": 0, "maximum": 23 },
         "aqa_reconcile_s": { "type": "integer", "minimum": 60 },
-        "aqa_lookback_s": { "type": "integer", "minimum": 600 }
+        "aqa_lookback_s": { "type": "integer", "minimum": 600 },
+        "hook_retry_min_s": { "type": "integer", "minimum": 5 },
+        "hook_retry_max_s": { "type": "integer", "minimum": 30 }
       }
     },
     "aqa": {
