@@ -109,6 +109,8 @@ jobs:
     # The ONLY job besides route that holds the app key. It executes NO repo code: it checks the sources out with a
     # read-only repo-scoped token and archives them. unit/security/build below download the archive and hold no secret.
     steps:
+      - name: Clean the workspace (long-lived runners keep the previous job's files)
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       - uses: actions/checkout@v4.3.1
         with: { path: devops, persist-credentials: false }
       - uses: actions/create-github-app-token@v1.11.0
@@ -178,6 +180,8 @@ jobs:
     timeout-minutes: 35
     permissions: {}
     steps:
+      - name: Clean the workspace (long-lived runners keep the previous job's files)
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       - uses: actions/download-artifact@v4.3.0
         with:
           name: src-${{ github.run_id }}
@@ -220,6 +224,8 @@ jobs:
     timeout-minutes: 15
     permissions: {}
     steps:
+      - name: Clean the workspace (long-lived runners keep the previous job's files)
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       - uses: actions/download-artifact@v4.3.0
         with:
           name: src-${{ github.run_id }}
@@ -243,6 +249,8 @@ jobs:
       CFG: ${{ needs.route.outputs.cfg }}
       KIND: ${{ needs.route.outputs.kind }}
     steps:
+      - name: Clean the workspace (long-lived runners keep the previous job's files)
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       - uses: actions/download-artifact@v4.3.0
         with:
           name: src-${{ github.run_id }}
@@ -343,6 +351,8 @@ jobs:
       MODE: ${{ needs.route.outputs.mode }}
       KIND: ${{ needs.route.outputs.kind }}
     steps:
+      - name: Clean the workspace (long-lived runners keep the previous job's files)
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       - uses: actions/checkout@v4.3.1
         with: { path: devops, persist-credentials: false }
       - uses: actions/setup-node@v4.4.0
