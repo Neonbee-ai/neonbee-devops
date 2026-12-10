@@ -1477,7 +1477,7 @@ def _ref():
 # Webhook receiver state. A start can fail on a transient error (2026-12-10: DNS was down for seconds at boot, the
 # receiver stayed off for 11 h and every central deploy trigger was refused). It is retried from the loop with
 # backoff until it is up; it is never started twice.
-HOOK_RETRY_MIN_S, HOOK_RETRY_MAX_S = 15, 300
+HOOK_RETRY_MIN_S, HOOK_RETRY_MAX_S = P.get('poll.hook_retry_min_s', POL), P.get('poll.hook_retry_max_s', POL)
 HOOK = {'up': False, 'fails': 0, 'next': 0.0}
 
 
@@ -1535,10 +1535,12 @@ def main():
         queue_backfill(gh, sys.argv[2:]); return
     if mode in ('status', 'drain', 'once'):
         tick(gh, gcp, st, mode if mode != 'once' else 'reconcile'); st.pop('_pulse_token', None); save_state(st); return
-    if SCALER:
-        log('webhook receiver off (polling only): NBCI_ROLE=org-scaler (%s)' % ORG)
-    else:
+    try:
+        if SCALER:
+            raise RuntimeError('NBCI_ROLE=org-scaler (%s)' % ORG)
         start_hook(gh, gcp, st)
+    except Exception as e:
+        log('webhook receiver off (polling only):', e)
     EVENTS['redeliver_now'] = True       # deliveries that failed while we were down (the full poll covers jobs; this covers runs/PRs)
     notify_systemd('READY=1'); notify(st, 'controller restarted (ref %s, DRY_RUN=%d)' % (_ref(), DRY), key='started', window_s=60)
     while True:
