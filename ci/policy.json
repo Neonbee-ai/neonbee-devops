@@ -1660,5 +1660,9 @@
       "false",
       ""
     ]
+  },
+  "runs_on_guard": {
+    "_doc": "runs-on guard (ci/runs_on_guard.py via .github/actions/nb-runs-on-guard, Security job of neonbee-pr-gate.yml): flags a module repo workflow job whose runs-on is bare self-hosted, a GitHub-hosted image or a label not in ci/runner-labels.json. mode warn = annotations only, exit 0 (rollout default while repos still carry bare self-hosted, 2026-12-11); enforce = fails the PR gate; off = no scan. Flip to enforce by a PR here once every caller's fix PR is merged: callers run the action @main, so the main merge applies it org-wide.",
+    "mode": "warn"
   }
 }
