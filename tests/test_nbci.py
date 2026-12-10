@@ -1300,3 +1300,90 @@ class TestTickJobMerge(unittest.TestCase):
         self.assertNotIn('dict(fresh, **polled)', self.SRC)
         self.assertIsNone(re.search(r"=\s*dict\(\w+, \*\*\w+\)", self.SRC))
 
+
+
+class ContaboFirst(unittest.TestCase):
+    """GCP is overflow only (2026-12-10): persistent contabo-ci-* runners take jobs first; a VM is bought for a job only
+    after routing.overflow_wait_s with no idle contabo runner carrying all its labels."""
+    CONTABO = ['self-hosted', 'Linux', 'X64', 'nb-route', 'nb-auto', 'nb-deploy', 'runner-vm', 'nb-pool', 'lane-burst',
+               'contabo', 'browsers', 'lane-prod', 'lane-dev']
+    WAIT = 120
+
+    def runner(self, n, busy=False, status='online'):
+        return {'id': n, 'name': 'contabo-ci-%d' % n, 'status': status, 'busy': busy,
+                'labels': [{'name': l, 'type': 'custom'} for l in self.CONTABO]}
+
+    def job(self, i, labels, age):
+        return {'id': i, 'labels': labels, 'created': NOW - age}
+
+    def vms(self, waiting, runners):
+        return [c['name'] for c in L.plan_packed(L.overflow_jobs(waiting, runners, NOW, self.WAIT), {}, CLS, NOW)]
+
+    def test_given_a_job_queued_shorter_than_the_overflow_wait_when_planning_then_no_vm_is_bought(self):
+        self.assertEqual(self.vms([self.job(1, ['self-hosted', 'nb-auto'], self.WAIT - 1)], []), [])
+
+    def test_given_a_job_past_the_wait_and_an_idle_matching_contabo_runner_when_planning_then_no_vm_is_bought(self):
+        self.assertEqual(self.vms([self.job(1, ['self-hosted', 'nb-auto'], self.WAIT + 60)], [self.runner(1)]), [])
+
+    def test_given_a_job_past_the_wait_and_every_contabo_runner_busy_when_planning_then_a_vm_is_bought(self):
+        rs = [self.runner(i, busy=True) for i in range(1, 7)]
+        self.assertEqual(self.vms([self.job(1, ['self-hosted', 'nb-auto'], self.WAIT + 60)], rs), ['gate'])
+
+    def test_given_a_job_whose_label_no_contabo_runner_carries_when_past_the_wait_then_a_vm_is_bought(self):
+        j = self.job(1, ['self-hosted', 'nb-auto', 'nb-size-l'], self.WAIT + 1)
+        self.assertEqual(self.vms([j], [self.runner(1)]), ['large'])
+
+    def test_given_a_job_whose_label_no_contabo_runner_carries_when_inside_the_wait_then_no_vm_is_bought(self):
+        j = self.job(1, ['self-hosted', 'nb-auto', 'nb-size-l'], self.WAIT - 1)
+        self.assertEqual(self.vms([j], [self.runner(1)]), [])
+
+    def test_given_two_jobs_past_the_wait_and_one_idle_contabo_runner_when_planning_then_one_job_overflows(self):
+        js = [self.job(1, ['self-hosted', 'nb-deploy'], 300), self.job(2, ['self-hosted', 'nb-deploy'], 200)]
+        self.assertEqual([j['id'] for j in L.overflow_jobs(js, [self.runner(1)], NOW, self.WAIT)], [2])
+
+    def test_given_an_offline_contabo_runner_when_a_job_is_past_the_wait_then_a_vm_is_bought(self):
+        j = self.job(1, ['self-hosted', 'runner-vm', 'lane-burst'], self.WAIT + 1)
+        self.assertEqual(self.vms([j], [self.runner(1, status='offline')]), ['legacy-s'])   # one job: the small variant
+
+    def test_given_an_idle_runner_without_the_external_prefix_when_planning_then_it_is_not_counted_as_capacity(self):
+        r = dict(self.runner(1), name='nbci-gate-abc')
+        self.assertEqual(self.vms([self.job(1, ['self-hosted', 'nb-auto'], self.WAIT + 1)], [r]), ['gate'])
+
+    def test_given_the_policy_then_the_overflow_wait_and_prefix_defaults_apply(self):
+        self.assertEqual((L.OVERFLOW_WAIT_S, L.EXTERNAL_PREFIXES), (120, ('contabo-ci-',)))
+
+    def test_given_aqa_and_the_org_scaler_when_overflow_is_applied_then_both_keep_their_own_path(self):
+        src = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
+        self.assertIn('buy = waiting if SCALER else L.overflow_jobs(waiting, rs, now)', src)
+        self.assertIn('aqa_trigger(gh, gcp, st, now, today, failures, vm_room, ci_waiting)', src)
+        self.assertNotIn('overflow', open(os.path.join(ROOT, 'runner', 'controller', 'nbci_aqa.py')).read())
+        self.assertFalse(L.external_runner('aqa-123'))
+        self.assertTrue(L.stale_runner({'name': 'aqa-123', 'status': 'offline', 'busy': False}, set()))
+
+    def test_given_an_offline_contabo_runner_when_stale_runners_are_selected_then_it_is_never_chosen(self):
+        r = self.runner(1, status='offline')
+        self.assertFalse(L.stale_runner(r, set()))
+        self.assertFalse(L.legacy_stale(r, set(), ('nbci-', 'gcp-burst-', 'contabo', 'nb-runner-')))
+        self.assertTrue(L.legacy_stale(dict(r, name='contabo-old'), set(), ('contabo',)))
+
+    def test_given_a_contabo_runner_in_a_deregister_batch_then_no_delete_is_sent_for_it(self):
+        calls = []
+        ok = L.deregister_runners(lambda path, method: calls.append(path), 'Neonbee-ai',
+                                  [self.runner(1), {'id': 9, 'name': 'nbci-gate-x'}])
+        self.assertEqual((ok, calls), (True, ['orgs/Neonbee-ai/actions/runners/9']))
+
+    def test_given_the_controller_source_then_the_fallback_relabel_skips_external_runners(self):
+        src = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
+        self.assertIn("fb['runner'] in rby and not L.external_runner(fb['runner'])", src)
+        self.assertIn('stale = L.legacy_stale(r, names, STALE)', src)
+
+    def test_given_the_vm_minutes_cap_is_reached_then_no_non_deploy_vm_may_start(self):
+        room = L.minutes_gate(600, 600)
+        self.assertFalse(room)
+        for n in ('gate', 'small', 'large', 'untrusted', 'legacy'):
+            self.assertFalse(L.minutes_room(BY[n], room), n)
+        self.assertTrue(L.minutes_room(BY['deploy'], room))
+
+    def test_given_the_policy_then_the_daily_vm_minutes_cap_is_600(self):
+        pol = json.load(open(os.path.join(ROOT, 'ci', 'policy.json')))
+        self.assertEqual(pol['budget']['daily_vm_min'], 600)

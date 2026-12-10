@@ -89,7 +89,7 @@ class ControllerWiring(unittest.TestCase):
     SRC = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
 
     def test_given_the_controller_then_it_pairs_creates_with_serve_plan(self):
-        self.assertIn('L.serve_plan(want, waiting, served, now, classes)', self.SRC)
+        self.assertIn('L.serve_plan(want, buy, served, now, classes)', self.SRC)      # buy = waiting after the contabo-first overflow gate
 
     def test_given_the_controller_then_no_flat_serve_list_is_popped_across_creates(self):
         self.assertIsNone(re.search(r'serve_ids\.pop', self.SRC))
