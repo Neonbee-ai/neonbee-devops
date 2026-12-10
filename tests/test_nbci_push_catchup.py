@@ -98,7 +98,7 @@ class Reconcile(unittest.TestCase):
     def test_given_dry_run_repos_and_never_live_branches_when_reconciled_then_they_are_not_looked_up_or_dispatched(self):
         gh = FakeGh({BE: NEW, FE: NEW, DRYREPO: NEW})
         run(gh, {BE + '@develop': OLD, FE + '@develop': OLD, DRYREPO + '@develop': OLD, BE + '@main': OLD})
-        self.assertEqual(sorted(p.split('/')[2] for p in gh.gets), [BE, FE])
+        self.assertEqual(sorted(p.split('/')[2] for p in gh.gets), sorted([BE, FE]))
         self.assertTrue(all(p.endswith('/git/ref/heads/develop') for p in gh.gets))
         self.assertNotIn(DRYREPO, [b['client_payload']['repo'] for _, b in gh.posts])
 
