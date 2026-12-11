@@ -18,7 +18,7 @@ Parameters:
     Description: Resolved at stack deploy. Monthly builds still apply all OS updates (update-linux).
   RecipeVersion:
     Type: String
-    Default: 1.0.0
+    Default: 1.1.0
     AllowedPattern: '^\d+\.\d+\.\d+$'
     Description: Bump whenever ParentImage or the component changes (recipes are immutable).
   BuildInstanceType:
@@ -72,7 +72,7 @@ Resources:
       Name: !Sub '${EnvName}-node-base'
       Version: !Ref RecipeVersion
       Platform: Linux
-      Description: Node 22, PM2, nginx, CloudWatch agent, nb-agent (no app code, no secrets)
+      Description: Node 22, PM2, nginx, local Redis, CloudWatch agent, nb-agent (no app code, no secrets)
       Data: !Sub
         - |
           name: nb-node-base
@@ -87,6 +87,12 @@ Resources:
                       - export DEBIAN_FRONTEND=noninteractive
                       - apt-get update -y
                       - apt-get install -y nginx jq zstd curl unzip ca-certificates gnupg
+                      # Local Redis for chat/inbox/support (REDIS_URL=redis://127.0.0.1:6379): socket.io adapter + cache.
+                      # Loopback only, no persistence, 512 MB LRU cap. Per-node by design (no paid ElastiCache).
+                      - apt-get install -y redis-server
+                      - sed -i -E 's/^#? ?bind .*/bind 127.0.0.1 -::1/; s/^#? ?protected-mode .*/protected-mode yes/; s/^#? ?maxmemory .*//; s/^#? ?maxmemory-policy .*//; s/^save .*//; s/^appendonly .*/appendonly no/' /etc/redis/redis.conf
+                      - printf 'maxmemory 512mb\nmaxmemory-policy allkeys-lru\nsave ""\n' >> /etc/redis/redis.conf
+                      - systemctl enable redis-server
                       - curl -fsSL https://deb.nodesource.com/setup_${NodeMajorVersion}.x | bash -
                       - apt-get install -y nodejs
                       - npm install -g pm2@5
@@ -125,6 +131,7 @@ Resources:
                       - test -x /opt/nb-agent/bin/nb-deploy.sh && bash -n /opt/nb-agent/bin/nb-deploy.sh
                       - test -f /etc/systemd/system/nb-boot.service && test -f /etc/systemd/system/nb-health.timer
                       - test -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+                      - systemctl restart redis-server && redis-cli -h 127.0.0.1 ping | grep -q PONG
         - Bucket: { 'Fn::ImportValue': !Sub '${EnvName}-ReleaseBucketName' }
 
   Recipe:
