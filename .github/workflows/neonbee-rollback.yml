@@ -539,7 +539,7 @@ jobs:
     continue-on-error: true
     needs: [rollback]
     if: always()
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-ctl]
     timeout-minutes: 5   # ci/policy.json timeouts_min.notify
     steps:
       - name: Post result to Teams

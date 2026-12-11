@@ -22,10 +22,8 @@ WORKFLOWS = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")
 EVERY_RUNNER = {"cleanup-runner-workspace.yml"}
 RUNNER_VM = "[self-hosted, runner-vm]"
 ROUTER = "[self-hosted, nb-route]"
-# route/notify: nb-ctl (controller-local runners) for NB_CI_MODE=auto repos, nb-route otherwise
-ROUTER_AUTO = "${{ vars.NB_CI_MODE == 'auto' && fromJSON('[\"self-hosted\",\"nb-ctl\"]') || fromJSON('[\"self-hosted\",\"nb-route\"]') }}"
-# Light devops checks: the controller's nb-ctl runners under NB_CI_MODE=auto, else the runner VM.
-RUNNER_VM_AUTO = "${{ vars.NB_CI_MODE == 'auto' && fromJSON('[\"self-hosted\",\"nb-ctl\"]') || fromJSON('[\"self-hosted\",\"runner-vm\"]') }}"
+# route/notify and the light devops checks: the controller's nb-ctl runners for every repo (Phase 6 step 8: no NB_CI_MODE switch)
+CTL = "[self-hosted, nb-ctl]"
 ROUTED = "${{ fromJSON(needs.route.outputs.runs_on) }}"
 # Reusable deploy workflows: the caller's route job picks the lane and passes it in as runs_on.
 FROM_CALLER = "${{ fromJSON(inputs.runs_on) }}"
@@ -36,8 +34,7 @@ DEPLOY_V2 = "[self-hosted, nb-deploy-v2]"
 CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-ci]", DEPLOY_V2, "[self-hosted, nb-untrusted]",
                   "[self-hosted, nb-ci, nb-size-s]")     # small class: deploy.yml fetch/security (Pulse b4a3b772)
 # nb-pool: label on Contabo runner-vm + burst runners; the only burst lane since Phase 6 step 7 dropped lane-burst.
-# Both NB_CI_MODE branches resolve to nb-ci (step 4); the switch itself goes in step 8.
-LANES = {'["self-hosted","nb-ci"]', '["self-hosted","runner-vm"]', '["self-hosted","nb-pool"]'}
+LANES = {'["self-hosted","nb-ci"]', '["self-hosted","nb-pool"]'}
 # Jobs that still hold deploy keys off nb-deploy-v2, or still build in the same job: legacy files, allowed until
 # step 5/6 (split into build on nb-ci + ship on nb-deploy-v2). Shrink this list, never grow it.
 LEGACY_KEY_JOBS = {
@@ -102,7 +99,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
                 continue
             for target in runs_on(path):
                 with self.subTest(workflow=name):
-                    self.assertIn(target.strip(), (RUNNER_VM, RUNNER_VM_AUTO, ROUTER, ROUTER_AUTO, ROUTED, FROM_CALLER, DEPLOY)
+                    self.assertIn(target.strip(), (RUNNER_VM, CTL, ROUTER, ROUTED, FROM_CALLER, DEPLOY)
                                   + (CENTRAL_PINNED if name in ('deploy.yml', 'gate.yml') else ()))
 
     def test_when_a_job_is_routed_then_its_workflow_has_a_route_job_on_the_router(self):
@@ -111,7 +108,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
-                self.assertRegex(text, r"\n  route:\n(?:    .*\n)*?    runs-on: .*nb-route")
+                self.assertRegex(text, r"\n  route:\n(?:    .*\n)*?    runs-on: \[self-hosted, nb-ctl\]\n")
 
     def test_when_a_job_is_routed_then_it_needs_the_route_job_directly(self):
         for path in WORKFLOWS:
@@ -121,7 +118,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
                     with self.subTest(workflow=os.path.basename(path), job=job.split(":")[0].strip()):
                         self.assertRegex(job, r"\n    needs: \[route(, [^\]]+)?\]")
 
-    def test_when_the_router_picks_a_lane_then_it_is_the_runner_vm_or_burst(self):
+    def test_when_the_router_picks_a_lane_then_it_is_nb_ci_or_the_shared_burst_pool(self):
         for path in WORKFLOWS:
             text = route_text(path)
             if ROUTED not in text:
@@ -137,8 +134,8 @@ class GivenTheOrgWorkflows(unittest.TestCase):
             with self.subTest(workflow=os.path.basename(path)):
                 self.assertIn('elif [ "$ATTEMPT" != 1 ]; then why="re-run attempt $ATTEMPT"', text)
                 self.assertIn('failure) why="previous run of this workflow on $BRANCH failed"', text)
-                self.assertIn("lane='[\"self-hosted\",\"runner-vm\"]'; why=\"NB_BURST", text)   # legacy default
-                self.assertIn("lane='[\"self-hosted\",\"nb-ci\"]'; why=\"NB_CI_MODE=auto", text)             # auto
+                self.assertIn("lane='[\"self-hosted\",\"nb-ci\"]'; why=\"NB_BURST", text)   # the one default lane
+                self.assertNotIn('CI_MODE', text)                                            # no mode switch (step 8)
 
     def test_given_nb_burst_batch_then_every_run_goes_to_the_shared_pool_and_lane_burst_is_gone(self):
         for path in WORKFLOWS:
@@ -266,9 +263,11 @@ class GivenLegacyOverflowCost(unittest.TestCase):
     def test_given_a_pr_gate_or_auto_job_on_plain_nb_ci_then_it_still_resolves_to_the_gate_class(self):
         self.assertEqual(self.L.class_for(["self-hosted", "nb-ci"], self.CLASSES)["name"], "gate")
 
-    def test_given_the_legacy_default_lane_then_the_route_action_emits_exactly_that_label_set(self):
+    def test_given_the_default_lane_then_the_route_action_emits_nb_ci_and_no_mode_switch(self):
         action = open(os.path.join(ROOT, ".github", "actions", "nb-route", "action.yml")).read()
-        self.assertIn("""lane='["self-hosted","runner-vm"]'; why="NB_BURST""", action)
+        self.assertIn("""lane='["self-hosted","nb-ci"]'; why="NB_BURST""", action)
+        self.assertNotIn('ci_mode', action)
+        self.assertNotIn('runner-vm"]\'', action)
 
     def test_given_the_legacy_class_then_it_is_packed_spot_and_not_the_gate_machine(self):
         legacy = next(c for c in self.CLASSES if c["name"] == "legacy")

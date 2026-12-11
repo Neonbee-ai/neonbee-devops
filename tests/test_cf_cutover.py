@@ -176,15 +176,14 @@ class InventoryAndCertTest(unittest.TestCase):
             cc.origin_cert([FakeCF([])], "neonbee.app", "-----BEGIN PRIVATE KEY-----", dry_run=True)
 
 
-ROUTE_LANE = ("${{ vars.NB_CI_MODE == 'auto' && fromJSON('[\"self-hosted\",\"nb-ctl\"]') "
-              "|| fromJSON('[\"self-hosted\",\"nb-route\"]') }}")
+ROUTE_LANE = "[self-hosted, nb-ctl]"
 
 
 class WorkflowTest(unittest.TestCase):
-    def test_given_workflow_when_read_then_it_is_dispatch_only_on_nb_route_and_dry_run_by_default(self):
+    def test_given_workflow_when_read_then_it_is_dispatch_only_on_nb_ctl_and_dry_run_by_default(self):
         self.assertIn("workflow_dispatch:", WF)
         self.assertNotIn("push:", WF)
-        # NB_CI_MODE=auto -> controller lane (nb-ctl); otherwise the legacy nb-route lane.
+        # the controller lane (nb-ctl) for every repo (no NB_CI_MODE switch).
         self.assertIn("runs-on: " + ROUTE_LANE, WF)
         self.assertEqual(len(re.findall(r"runs-on: (.*)", WF)), 1)
         self.assertRegex(WF, r"dry_run:[\s\S]*?default: true")

@@ -56,7 +56,7 @@ class Passes(unittest.TestCase):
 
     def test_given_an_expression_when_scanned_then_it_passes(self):
         for v in ("${{ fromJSON(needs.route.outputs.runs_on) }}",
-                  "${{ vars.NB_CI_MODE == 'auto' && fromJSON('[\"self-hosted\",\"nb-ctl\"]') || 'x' }}",
+                  "${{ fromJSON(needs.route.outputs.deploy_runs_on) || 'x' }}",
                   "[self-hosted, '${{ inputs.lane }}']"):
             with self.subTest(v=v):
                 self.assertEqual(rules(wf('    runs-on: %s\n' % v)), [])

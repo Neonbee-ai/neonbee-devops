@@ -229,7 +229,7 @@ jobs:
   # a label on both Contabo runner-vm and burst runners, so whichever is free first takes them.
   # gcp-burst.sh watch flips NB_BURST to off when org active jobs drop below the threshold.
   route:
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-ctl]
     timeout-minutes: 5
     outputs:
       runs_on: ${{ steps.route.outputs.runs_on }}
@@ -240,7 +240,6 @@ jobs:
       - id: route
         uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main
         with:
-          ci_mode: ${{ vars.NB_CI_MODE }}
           burst: ${{ vars.NB_BURST }}
           token: ${{ github.token }}
           dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
@@ -312,7 +311,7 @@ jobs:
   gate-ok:
     needs: [route, check]
     if: needs.check.outputs.run == 'true'
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-ctl]
     timeout-minutes: 25
     steps:
       - name: Wait for the PR Gate of this sha
