@@ -45,9 +45,18 @@ class EachJobResolvesToItsClass(unittest.TestCase):
     def test_given_route_then_it_stays_on_the_controller_runners(self):
         self.assertEqual(class_of('route'), 'control')
 
-    def test_given_deploy_then_it_stays_on_the_non_spot_deploy_lane(self):
-        self.assertEqual(class_of('deploy'), 'deploy')
-        self.assertIn('deploy', POLICY['vm']['standard_classes'])
+    def test_given_deploy_then_it_runs_only_on_the_dedicated_deploy_runner_never_a_bought_vm(self):
+        # Phase 6 step 3: the ship job holds the deploy keys, so it runs on nbci-deploy-1 (nb-deploy-v2, controller VM,
+        # user deployer, no sudo). No VM class carries nb-deploy-v2: the controller never buys a VM for it.
+        self.assertEqual(WF['deploy']['runs-on'], ['self-hosted', 'nb-deploy-v2'])
+        self.assertIsNone(L.class_for(WF['deploy']['runs-on'], CLASSES))
+        self.assertIn('nb-deploy-v2', CFG['ci_labels'])
+
+    def test_given_the_repo_code_jobs_then_they_run_on_nb_ci(self):
+        for job in ('fetch', 'unit', 'security', 'build'):
+            with self.subTest(job=job):
+                self.assertIn('nb-ci', WF[job]['runs-on'])
+                self.assertNotIn('nb-auto', WF[job]['runs-on'])
 
 
 class SmallClassFitsTheJobs(unittest.TestCase):
