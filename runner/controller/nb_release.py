@@ -1,4 +1,4 @@
-"""Zero-agent release flow for NB_CI_MODE=auto repos (Free plan: this is the merge queue).
+"""Zero-agent release flow for every repo in TRAIN_REPOS (Free plan: this is the merge queue).
 
 Isolation: one independent train per repo+base. Every labelled PR is evaluated on its own each pass;
 any PR that fails is ejected (comment + Teams + Pulse) and the others carry on; the oldest merge-ready

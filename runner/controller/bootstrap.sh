@@ -302,7 +302,8 @@ systemctl restart nbci nbci-guard
 if [ "$NBMH" = on ] || [ "$NBMH" = dry ]; then systemctl enable nbci-moonhive >/dev/null 2>&1; systemctl restart nbci-moonhive
 else systemctl disable --now nbci-moonhive >/dev/null 2>&1 || true; fi
 
-# 2 controller-local runners for nb-ctl jobs (auto repos only; legacy nb-route runners are never shared) (route/notify: seconds of curl/jq). User ghr cannot
+# 2 controller-local runners for nb-ctl jobs only: the central gate.yml route/verdict, deploy.yml route and rare ops jobs. NOT nb-route:
+# per-run route/notify of ~78 repos saturated this e2-micro (2026-12-11: load 15, 424 MB swap, 60-min route queue). User ghr cannot
 # reach the metadata server, so job code can never use the controller's service account.
 iptables -C OUTPUT -m owner --uid-owner ghr -d 169.254.169.254 -j REJECT 2>/dev/null ||
   iptables -A OUTPUT -m owner --uid-owner ghr -d 169.254.169.254 -j REJECT
@@ -315,7 +316,7 @@ if [ -n "$TOKEN" ]; then
     chown -R ghr: "$d"; [ "$i" = 1 ] && "$d/bin/installdependencies.sh" >/dev/null 2>&1
     RT=$(curl -sf -X POST -H "Authorization: Bearer $TOKEN" https://api.github.com/orgs/Neonbee-ai/actions/runners/registration-token | jq -r .token)
     sudo -u ghr "$d/config.sh" --unattended --replace --url https://github.com/Neonbee-ai --token "$RT" \
-      --name "nbci-ctl-$i" --labels nb-ctl,nb-route --work _work
+      --name "nbci-ctl-$i" --labels nb-ctl --work _work
     (cd "$d" && ./svc.sh install ghr && ./svc.sh start)
   done
 fi

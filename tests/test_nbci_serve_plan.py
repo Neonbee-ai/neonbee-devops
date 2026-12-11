@@ -10,13 +10,15 @@ import json, os, re, sys, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'runner', 'controller'))
 import nbci_logic as L  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from std_classes import with_std, DEPLOY, PROD as STD_PROD, DEPLOY_LABELS, PROD_LABELS  # noqa: E402
 
 CFG = json.load(open(os.path.join(ROOT, 'ci', 'runner-labels.json')))
-CLS = [{k: v for k, v in c.items() if k != 'small'} for c in CFG['classes']]
+CLS = [{k: v for k, v in c.items() if k != 'small'} for c in with_std(CFG['classes'])]
 BY = {c['name']: c for c in CLS}
 NOW = 1_800_000_000
 GATE = ['self-hosted', 'nb-auto']
-PROD = ['self-hosted', 'runner-vm', 'lane-prod']
+PROD = PROD_LABELS    # synthetic standard class (tests/std_classes.py): Phase 6 step 7 removed lane-prod
 ROUTE = ['self-hosted', 'nb-route']
 
 
@@ -71,9 +73,9 @@ class ServePlanByClass(unittest.TestCase):
         out, per = L.serve_plan([spill], waiting, {}, NOW, CLS)
         self.assertEqual(per, [[1]])
 
-    def test_given_a_controller_job_before_the_spill_time_then_no_vm_serves_it(self):
+    def test_given_an_nb_ctl_job_then_no_vm_serves_it_even_past_the_spill_time(self):
         spill = L.spill_class(ROUTE, CLS)
-        out, per = L.serve_plan([spill], jobs(1, ROUTE, age=1), {}, NOW, CLS)
+        out, per = L.serve_plan([spill], jobs(1, ['self-hosted', 'nb-ctl'], age=L.ROUTE_SPILL_S + 600), {}, NOW, CLS)
         self.assertEqual((out, per), ([], []))
 
 

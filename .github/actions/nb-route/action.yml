@@ -1,14 +1,13 @@
 # Shared `route` steps for every reusable workflow (neonbee-pr-gate, neonbee-deploy-prod / -backend / -vite-mfe /
 # -nextjs / -preview). One copy instead of six (ci-gap-audit 2026-12-01 #3). Callers keep the job shell (runs-on,
 # timeout from ci/policy.json timeouts_min.route) and pass vars/secrets as inputs (composite actions cannot read them).
-#   r     -> lane for the gate/test jobs (NB_CI_MODE / NB_BURST / burst label / re-run rules)
+#   r     -> lane for the gate/test jobs (NB_BURST / burst label / re-run rules)
 #   prior -> reuse a previous passing run on an identical git tree:
 #            reuse=pr   develop push reuses a PR run (backend, vite-mfe; opt-in NB_PR_REUSE=on|affected)
 #            reuse=gate main push / PR to main reuses a develop push run (prod, pr-gate; NB_GATE_REUSE != off)
 name: nb-route
 description: Pick the runner lane and the prior-pass reuse for a Neonbee reusable workflow
 inputs:
-  ci_mode:        { description: 'vars.NB_CI_MODE', required: false, default: '' }
   burst:          { description: 'vars.NB_BURST', required: false, default: '' }
   token:          { description: 'github.token', required: true }
   dispatch_token: { description: 'deprecated and unused (burst dispatch removed)', required: false, default: '' }
@@ -29,7 +28,6 @@ runs:
     - id: r
       shell: bash -e {0}
       env:
-        CI_MODE: ${{ inputs.ci_mode }}
         MODE: ${{ inputs.burst }}
         GH_TOKEN: ${{ inputs.token }}
         BRANCH: ${{ github.head_ref || github.ref_name }}
@@ -42,8 +40,8 @@ runs:
         # nb-batch (scripts/nb-batch.sh in SO360 V.2) sets NB_BURST=batch@<unix expiry>: past the expiry the batch is
         # over (controller died or VM gone), so the value counts as off and jobs stay on Contabo.
         case "${MODE:-}" in *@*) exp=${MODE#*@}; MODE=${MODE%%@*}; { [[ $exp =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$exp" ]; } || MODE=off ;; esac
-        # Legacy mode (NB_CI_MODE != auto) is unchanged: runner-vm (Contabo, overflow to the packed `legacy` class), never `gate`.
-        lane='["self-hosted","runner-vm"]'; why="NB_BURST=${MODE:-off}"
+        # Default lane: nb-ci (contabo-ci-1..5, GCP gate/large/small overflow). Phase 6 step 8: no per-repo mode switch.
+        lane='["self-hosted","nb-ci"]'; why="NB_BURST=${MODE:-off}"
         # PR label burst / burst:s|m|l|xl (on this PR, or on the PR merged by this push) -> nb-pool: Contabo
         # runner-vm and GCP burst runners both carry it, so each job takes the first free runner and never
         # waits on the VM (Contabo is the fallback).
@@ -56,8 +54,7 @@ runs:
           blabel=${bsrc%% *}
         fi
         if [ -n "$blabel" ]; then lane='["self-hosted","nb-pool"]'; why="burst label $blabel ($bsrc) - first free Contabo or GCP burst runner"
-        elif [ "${MODE:-off}" = batch ] && [ "$ATTEMPT" = 1 ]; then lane='["self-hosted","lane-burst"]'; why="NB_BURST=batch - first run on burst"
-        elif [ "${MODE:-off}" = batch ]; then lane='["self-hosted","nb-pool"]'; why="NB_BURST=batch - re-run $ATTEMPT on first free Contabo or burst runner"
+        elif [ "${MODE:-off}" = batch ]; then lane='["self-hosted","nb-pool"]'; why="NB_BURST=batch - first free Contabo or burst runner"
         elif [ "$ATTEMPT" != 1 ]; then why="re-run attempt $ATTEMPT"
         elif [ "${MODE:-off}" != off ]; then
           api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
@@ -74,12 +71,9 @@ runs:
           case "$last" in
             failure) why="previous run of this workflow on $BRANCH failed" ;;
             unknown) why="run history unavailable - staying on Contabo" ;;
-            *)       lane='["self-hosted","lane-burst"]' ;;
+            *)       lane='["self-hosted","nb-pool"]' ;;
           esac
         fi
-        # Phase 6 step 4: repo code runs on nb-ci (contabo-ci-1..5, GCP gate/small/large overflow) in both modes; the
-        # NB_CI_MODE switch stays until step 8. Never nb-deploy*: those runners hold deploy keys.
-        if [ "${CI_MODE:-}" = auto ]; then lane='["self-hosted","nb-ci"]'; why="NB_CI_MODE=auto - nb-ci runner"; fi
         echo "runs_on=$lane" >> "$GITHUB_OUTPUT"
         echo "lane: $lane ($why)" >> "$GITHUB_STEP_SUMMARY"
 

@@ -27,7 +27,7 @@ class RunnerLabels(unittest.TestCase):
 
     def test_given_nbci_labels_then_clean(self):
         for ok in ('[self-hosted, runner-vm]', '[self-hosted, nb-route]', "${{ fromJSON(needs.route.outputs.runs_on) }}",
-                   "${{ vars.NB_CI_MODE == 'auto' && fromJSON('[\"self-hosted\",\"nb-ctl\"]') || fromJSON('[\"self-hosted\",\"nb-route\"]') }}"):
+                   '[self-hosted, nb-ctl]'):
             self.assertEqual(rules(WF, 'a:\n  runs-on: %s\n' % ok), [], ok)
 
     def test_given_gate_hosts_default_with_a_mac_mini_then_reported(self):

@@ -199,10 +199,9 @@ class Reconcile(unittest.TestCase):
 class RunsOnTheRunnerVmOnly(unittest.TestCase):
     """Preview builds stay off the Mac Minis (autonomous QA) and the Dev VM."""
 
-    def test_every_preview_job_runs_on_the_runner_vm_or_its_routed_lane(self):
+    def test_every_preview_job_runs_on_nb_route_or_the_runner_vm_or_its_routed_lane(self):
         text = read(DEPLOY)
-        route_lane = ("${{ vars.NB_CI_MODE == 'auto' && fromJSON('[\"self-hosted\",\"nb-ctl\"]') "
-                      "|| fromJSON('[\"self-hosted\",\"nb-route\"]') }}")
+        route_lane = "[self-hosted, nb-route]"   # contabo-ci-* / the route-only slot, never the e2-micro controller
         self.assertEqual(re.findall(r"runs-on: (.*)", text), [
             route_lane, "[self-hosted, runner-vm]", route_lane,
             "${{ fromJSON(needs.route.outputs.deploy_runs_on) }}"])
