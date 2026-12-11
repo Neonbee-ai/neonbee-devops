@@ -260,8 +260,17 @@ class GivenLegacyOverflowCost(unittest.TestCase):
     def test_given_a_former_runner_vm_job_when_routed_in_legacy_mode_then_it_resolves_to_the_packed_legacy_class(self):
         self.assertEqual(self.L.class_for(["self-hosted", "nb-ci", "runner-vm"], self.CLASSES)["name"], "legacy")
 
-    def test_given_a_pr_gate_or_auto_job_on_plain_nb_ci_then_it_still_resolves_to_the_gate_class(self):
-        self.assertEqual(self.L.class_for(["self-hosted", "nb-ci"], self.CLASSES)["name"], "gate")
+    def test_given_an_explicit_nb_auto_job_then_it_still_resolves_to_the_gate_class(self):
+        self.assertEqual(self.L.class_for(["self-hosted", "nb-auto"], self.CLASSES)["name"], "gate")   # only an explicit nb-auto ask
+
+    def test_given_a_plain_nb_ci_job_then_it_overflows_to_the_packed_class_not_the_one_job_per_vm_gate_class(self):
+        for labels in (["self-hosted", "nb-ci"], ["self-hosted", "Linux", "X64", "nb-ci"], ["self-hosted", "nb-ci", "contabo"]):
+            with self.subTest(labels=labels):
+                c = self.L.class_for(labels, self.CLASSES)
+                self.assertEqual(c["name"], "legacy")
+                self.assertGreater(c["slots"], 1)
+        self.assertEqual(self.L.class_for(["self-hosted", "nb-ci", "nb-size-s"], self.CLASSES)["name"], "small")
+        self.assertEqual(self.L.class_for(["self-hosted", "nb-ci", "nb-size-l"], self.CLASSES)["name"], "large")
 
     def test_given_the_default_lane_then_the_route_action_emits_nb_ci_and_no_mode_switch(self):
         action = open(os.path.join(ROOT, ".github", "actions", "nb-route", "action.yml")).read()
