@@ -332,9 +332,8 @@ jobs:
     outputs:
       runs_on: ${{ steps.route.outputs.runs_on }}
       # Deploy jobs (build + rsync/S3) must not run on Spot VMs: a preemption mid-deploy leaves a partial
-      # release. NB_CI_MODE=auto -> nb-deploy (standard VMs from nb-autoscaler); otherwise the same lane.
-      # deploy = one job on a fresh standard (non-Spot) VM, never a shared packed slot (class legacy-prod)
-      deploy_runs_on: ${{ vars.NB_CI_MODE == 'auto' && '["self-hosted","nb-deploy"]' || '["self-hosted","runner-vm","lane-prod"]' }}
+      # release: the legacy deploy stays on the Contabo runner-vm lane (the nb-deploy and lane labels are gone).
+      deploy_runs_on: '["self-hosted","runner-vm"]'   # legacy deploy builds repo code and keeps its keys in-job: never nb-deploy-v2 (ship-only)
       # 'true' only when this exact tree already passed gate + security (and, for
       # backend, contract + integration) in a develop push run. See .github/actions/nb-route (reuse: gate).
       prior_pass: ${{ steps.route.outputs.prior_pass }}
