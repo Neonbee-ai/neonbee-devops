@@ -8,7 +8,8 @@ Spot for gate/test classes, no VM class for the ship runner (nb-deploy-v2 is the
 Every VM: max-run-duration 90 min with DELETE, no service account, ephemeral IP, auto-delete disk.
 Deleted when its job completes, when no job started 5 min after boot, or when stopped (a guest
 shutdown only STOPS a VM and its disk keeps billing). Orphan nb-ci disks are swept every pass.
-route/notify jobs (nb-route) run on 2 runners on this VM itself: no VM boot for 10-second jobs.
+route/notify jobs (nb-route) run on contabo-ci-* (incl. the route-only slot contabo-ci-route-1), not on this e2-micro;
+its 2 nb-ctl runners keep only the central gate/deploy route + verdict and rare ops jobs.
 
 Budget: one 32-vCPU quota for CI + AutoQA, priority deploy > gate > AutoQA (AutoQA's allowance is
 published as org variable NB_AUTOQA_VCPU_ALLOWANCE). Daily spend cap (ci/policy.json budget.daily_usd)

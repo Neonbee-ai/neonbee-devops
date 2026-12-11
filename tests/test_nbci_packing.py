@@ -87,9 +87,9 @@ class SlotMath(unittest.TestCase):
 class ControllerChoke(unittest.TestCase):
     """Route/notify/Gate-summary jobs must not queue behind the 2 controller runners (30-45 min, 2026-11-27)."""
 
-    def test_given_a_bare_nb_route_job_then_it_never_buys_a_vm(self):
-        self.assertEqual(L.class_for(['self-hosted', 'nb-route'], CLS).get('host'), 'controller')
-        self.assertEqual(L.plan_packed(jobs(5, ['self-hosted', 'nb-route']), {}, CLS), [])
+    def test_given_a_bare_nb_route_job_then_it_is_packed_legacy_demand_never_the_controller(self):
+        self.assertEqual(L.class_for(['self-hosted', 'nb-route'], CLS)['name'], 'legacy')
+        self.assertNotIn('nb-route', BY['control']['labels'])
 
     def test_given_a_live_packed_vm_then_its_slots_can_also_take_nb_route_jobs(self):
         self.assertIn('nb-route', LEGACY['labels'])
@@ -115,14 +115,14 @@ class RouteSpill(unittest.TestCase):
     def test_given_route_jobs_waiting_90s_then_a_packed_vm_is_bought_for_them(self):
         self.assertEqual([c['name'] for c in L.plan_packed(self.rjobs(5, 120), {}, CLS, NOW)], ['legacy', 'legacy'])
 
-    def test_given_fresh_route_jobs_then_the_controller_runners_take_them_and_nothing_is_bought(self):
-        self.assertEqual(L.plan_packed(self.rjobs(5, 30), {}, CLS, NOW), [])
+    def test_given_fresh_route_jobs_then_the_overflow_wait_holds_them_for_contabo_and_nothing_is_bought(self):
+        self.assertEqual(L.plan_packed(L.overflow_jobs(self.rjobs(5, 30), [], NOW), {}, CLS, NOW), [])
 
     def test_given_free_slots_then_waiting_route_jobs_use_them_before_buying(self):
         self.assertEqual(L.plan_packed(self.rjobs(3, 300), {'legacy': 4}, CLS, NOW), [])
 
-    def test_given_no_clock_then_the_old_behaviour_holds(self):
-        self.assertEqual(L.plan_packed(self.rjobs(5, 300), {}, CLS), [])
+    def test_given_no_clock_then_route_jobs_are_still_legacy_demand(self):
+        self.assertEqual({c['name'] for c in L.plan_packed(self.rjobs(5, 300), {}, CLS)}, {'legacy'})
 
     def test_given_an_nb_ctl_job_then_it_never_spills_to_a_vm(self):
         j = [{'id': 1, 'labels': ['self-hosted', 'nb-ctl'], 'created': NOW - 600}]

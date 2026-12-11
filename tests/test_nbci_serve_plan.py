@@ -73,9 +73,9 @@ class ServePlanByClass(unittest.TestCase):
         out, per = L.serve_plan([spill], waiting, {}, NOW, CLS)
         self.assertEqual(per, [[1]])
 
-    def test_given_a_controller_job_before_the_spill_time_then_no_vm_serves_it(self):
+    def test_given_an_nb_ctl_job_then_no_vm_serves_it_even_past_the_spill_time(self):
         spill = L.spill_class(ROUTE, CLS)
-        out, per = L.serve_plan([spill], jobs(1, ROUTE, age=1), {}, NOW, CLS)
+        out, per = L.serve_plan([spill], jobs(1, ['self-hosted', 'nb-ctl'], age=L.ROUTE_SPILL_S + 600), {}, NOW, CLS)
         self.assertEqual((out, per), ([], []))
 
 

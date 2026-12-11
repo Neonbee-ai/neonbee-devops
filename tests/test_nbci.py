@@ -365,10 +365,12 @@ class IsolationModes(unittest.TestCase):
                             self.assertNotIn('vars.NB_CI_MODE', open(os.path.join(d, f)).read())
                             self.assertNotIn("'NB_CI_MODE'", open(os.path.join(d, f)).read())
 
-    def test_given_the_route_and_notify_jobs_then_every_repo_runs_them_on_the_controller_runners(self):
-        for f in ('neonbee-deploy-prod.yml', 'neonbee-pr-gate.yml', 'neonbee-deploy-vite-mfe.yml', 'neonbee-deploy-backend.yml'):
+    def test_given_the_route_and_notify_jobs_then_every_repo_runs_them_on_nb_route_never_on_the_controller(self):
+        for f in ('neonbee-deploy-prod.yml', 'neonbee-pr-gate.yml', 'neonbee-deploy-vite-mfe.yml', 'neonbee-deploy-backend.yml',
+                  'neonbee-deploy-nextjs.yml', 'neonbee-deploy-preview.yml', 'neonbee-rollback.yml'):
             with self.subTest(f=f):
-                self.assertIn('    runs-on: [self-hosted, nb-ctl]\n', wf(f))
+                self.assertIn('    runs-on: [self-hosted, nb-route]\n', wf(f))
+                self.assertNotIn('nb-ctl]', wf(f))
                 self.assertNotIn('ci_mode:', wf(f))
 
 
@@ -389,8 +391,9 @@ class IsolationLegacy(unittest.TestCase):
             with self.subTest(lane=lane):
                 self.assertIsNone(L.class_for(lane, CLS))
 
-    def test_given_nb_route_then_the_controller_runners_serve_it(self):
-        self.assertEqual(L.class_for(['self-hosted', 'nb-route'], CLS).get('host'), 'controller')
+    def test_given_nb_route_then_the_controller_class_no_longer_serves_it_and_overflow_is_the_packed_legacy_class(self):
+        self.assertNotIn('nb-route', next(c for c in CLS if c.get('host') == 'controller')['labels'])
+        self.assertEqual(L.class_for(['self-hosted', 'nb-route'], CLS)['name'], 'legacy')
 
     def test_fallback_only_adds_and_removes_its_own_labels(self):
         legacy = ['runner-vm', 'nb-route', 'contabo']
@@ -398,10 +401,10 @@ class IsolationLegacy(unittest.TestCase):
         self.assertTrue(set(legacy) <= set(on))
         self.assertEqual(L.fallback_target(on, CFG['fallback']['labels'], False), sorted(legacy))
 
-    def test_given_any_repo_then_route_and_notify_no_longer_fall_back_to_nb_route(self):
+    def test_given_any_repo_then_route_and_notify_run_on_nb_route_with_no_mode_switch(self):
         t = wf('neonbee-deploy-prod.yml')
-        self.assertNotIn('"nb-route"', t)
-        self.assertNotIn('nb-route]', t)
+        self.assertNotIn('NB_CI_MODE', t)
+        self.assertEqual(t.count('runs-on: [self-hosted, nb-route]'), 2)      # route + notify
 
 
 class IsolationTrain(unittest.TestCase):
@@ -1379,6 +1382,38 @@ class ContaboFirst(unittest.TestCase):
         self.assertNotIn('overflow', open(os.path.join(ROOT, 'runner', 'controller', 'nbci_aqa.py')).read())
         self.assertFalse(L.external_runner('aqa-123'))
         self.assertTrue(L.stale_runner({'name': 'aqa-123', 'status': 'offline', 'busy': False}, set()))
+
+    def route_slot(self, busy=False):
+        return {'id': 99, 'name': 'contabo-ci-route-1', 'status': 'online', 'busy': busy,
+                'labels': [{'name': l, 'type': 'read-only' if l in ('self-hosted', 'Linux', 'X64') else 'custom'}
+                           for l in ('self-hosted', 'Linux', 'X64', 'nb-route')]}
+
+    def test_given_every_contabo_slot_busy_and_the_route_slot_idle_when_a_route_job_is_past_the_wait_then_no_vm_is_bought(self):
+        rs = [self.runner(i, busy=True) for i in range(1, 6)] + [self.route_slot()]
+        self.assertEqual(self.vms([self.job(1, ['self-hosted', 'nb-route'], self.WAIT + 60)], rs), [])
+
+    def test_given_an_idle_route_slot_when_a_build_job_is_past_the_wait_then_the_slot_never_counts_for_it(self):
+        rs = [self.runner(i, busy=True) for i in range(1, 6)] + [self.route_slot()]
+        self.assertEqual(self.vms([self.job(1, ['self-hosted', 'nb-ci'], self.WAIT + 60)], rs), ['legacy-s'])
+
+    def test_given_every_contabo_slot_and_the_route_slot_busy_when_route_jobs_are_past_the_wait_then_the_packed_legacy_class_takes_them(self):
+        rs = [self.runner(i, busy=True) for i in range(1, 6)] + [self.route_slot(busy=True)]
+        self.assertEqual(self.vms([self.job(1, ['self-hosted', 'nb-route'], self.WAIT + 60)], rs), ['legacy-s'])
+
+    def test_given_the_route_slot_name_then_it_is_an_external_runner_never_swept(self):
+        self.assertTrue(L.external_runner('contabo-ci-route-1'))
+        self.assertFalse(L.legacy_stale({'name': 'contabo-ci-route-1', 'status': 'offline', 'busy': False}, set(), ('contabo',)))
+
+    def test_given_the_contabo_provision_script_then_it_registers_a_route_only_slot(self):
+        p = open(os.path.join(ROOT, 'runner', 'contabo', 'provision.sh')).read()
+        self.assertIn('ROUTE_SLOTS=${ROUTE_SLOTS:-1}; ROUTE_LABELS=nb-route\n', p)
+        self.assertIn('--name "contabo-ci-route-$i" --labels "$ROUTE_LABELS"', p)
+        self.assertTrue('contabo-ci-route-1'.startswith(L.EXTERNAL_PREFIXES))
+
+    def test_given_the_controller_bootstrap_then_its_runners_carry_nb_ctl_only(self):
+        b = open(os.path.join(ROOT, 'runner', 'controller', 'bootstrap.sh')).read()
+        self.assertIn('--name "nbci-ctl-$i" --labels nb-ctl --work _work', b)
+        self.assertNotIn('nb-ctl,nb-route', b)
 
     def test_given_an_offline_contabo_runner_when_stale_runners_are_selected_then_it_is_never_chosen(self):
         r = self.runner(1, status='offline')

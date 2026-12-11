@@ -229,7 +229,7 @@ jobs:
   # a label on both Contabo runner-vm and burst runners, so whichever is free first takes them.
   # gcp-burst.sh watch flips NB_BURST to off when org active jobs drop below the threshold.
   route:
-    runs-on: [self-hosted, nb-ctl]
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 5
     outputs:
       runs_on: ${{ steps.route.outputs.runs_on }}
@@ -311,7 +311,7 @@ jobs:
   gate-ok:
     needs: [route, check]
     if: needs.check.outputs.run == 'true'
-    runs-on: [self-hosted, nb-ctl]
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 25
     steps:
       - name: Wait for the PR Gate of this sha

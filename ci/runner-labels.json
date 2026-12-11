@@ -17,10 +17,9 @@
         "self-hosted",
         "Linux",
         "X64",
-        "nb-ctl",
-        "nb-route"
+        "nb-ctl"
       ],
-      "_doc": "route + notify jobs of auto repos (runs-on nb-ctl): the 2 runners on the always-on controller VM, no VM boot"
+      "_doc": "The controller VM's 2 runners (nbci-ctl-1/-2, e2-micro free tier, never resized): only the central gate.yml route/verdict and deploy.yml route (their outputs are trusted by the gate verdict and the nb-deploy-v2 ship job, so they stay off shared hosts) and rare ops jobs. Per-run route/notify/Gate-summary jobs of the reusable workflows run on nb-route (contabo-ci-1..5 + the route-only slot contabo-ci-route-1; GCP legacy overflow), never here: 2026-12-11 14:00Z with ~5 repos on the controller it showed load 15, 424 MB swap and a 60-min route queue."
     },
     {
       "name": "gate",
@@ -83,7 +82,7 @@
         "nb-route",
         "nb-ci"
       ],
-      "_doc": "Legacy lanes (runner-vm / nb-route / nb-pool jobs: ops workflows and burst), packed (2026-11-27, Pulse 652ffcd8). nb-route: a free slot of a live packed VM also takes route/notify/Gate-summary jobs (curl/jq, the same secrets the slot's deploy jobs already get), so they never queue behind the 2 controller runners; class_for still maps a bare nb-route job to 'control', so it never buys a VM.8 one-job runner slots per e2-standard-8 Spot VM (was 4 per e2-standard-4 until 2026-11-27 09:00: external IPs, 8 per region, were the cap, not vCPU; same 1 vCPU + 4 GB per slot, half the IPs), each its own user/HOME/work dir/private /tmp, no sudo; the VM is reused while jobs flow and deleted after 3 min idle (hard lifetime 4 h). Measured: a job VM averaged 27% of 4 vCPU (p90 62%), so 4 jobs fill one VM; 3 VMs = 24 slots on 3 IPs inside 32 vCPU / 8 IPs less the controller, deploy VMs and the AQA reserve.",
+      "_doc": "Legacy lanes (runner-vm / nb-route / nb-pool jobs: ops workflows and burst), packed (2026-11-27, Pulse 652ffcd8). nb-route: a free slot of a live packed VM also takes route/notify/Gate-summary jobs (curl/jq, the same secrets the slot's deploy jobs already get), so they never queue behind the 2 controller runners; a bare nb-route job maps to this class (the controller no longer carries nb-route), but overflow_jobs buys a VM for it only after routing.overflow_wait_s with no idle contabo-ci-* runner (contabo-ci-route-1 carries only nb-route, so long jobs never starve it).8 one-job runner slots per e2-standard-8 Spot VM (was 4 per e2-standard-4 until 2026-11-27 09:00: external IPs, 8 per region, were the cap, not vCPU; same 1 vCPU + 4 GB per slot, half the IPs), each its own user/HOME/work dir/private /tmp, no sudo; the VM is reused while jobs flow and deleted after 3 min idle (hard lifetime 4 h). Measured: a job VM averaged 27% of 4 vCPU (p90 62%), so 4 jobs fill one VM; 3 VMs = 24 slots on 3 IPs inside 32 vCPU / 8 IPs less the controller, deploy VMs and the AQA reserve.",
       "slots": 8,
       "small": {
         "machine": "e2-standard-2",

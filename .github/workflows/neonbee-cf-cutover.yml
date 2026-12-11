@@ -53,7 +53,7 @@ concurrency:
 
 jobs:
   cf:
-    runs-on: [self-hosted, nb-ctl]
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
