@@ -33,7 +33,6 @@ jobs:
       - id: route
         uses: ./.github/actions/nb-route
         with:
-          ci_mode: ${{ vars.NB_CI_MODE }}
           burst: ${{ vars.NB_BURST }}
           token: ${{ github.token }}
           reuse: gate

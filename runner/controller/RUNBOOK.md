@@ -20,7 +20,6 @@ SSH is IAP-only (firewall: 443 open, 22 only from 35.235.240.0/20, everything el
 
 ```
 runner/controller/nbci-stop-all.sh            # stop the controller VM, delete every nbci/aqa VM and orphan disk
-runner/controller/nbci-stop-all.sh --legacy   # same + flip every NB_CI_MODE=auto repo to legacy
 runner/controller/nbci-stop-all.sh --dry      # print only
 ```
 Start again: `gcloud compute instances start nbci-controller --zone us-central1-a` (DNS + webhook follow
@@ -28,10 +27,10 @@ automatically within ~2 min; until then the sslip.io URL is used and the startup
 
 ## Roll back to the legacy runners
 
-1. Fastest: `nbci-stop-all.sh --legacy` (repo variables `NB_CI_MODE=legacy`; legacy repos never depend on nb-ci).
+1. Fastest: `nbci-stop-all.sh` (there is no per-repo legacy mode since Phase 6 step 8; queued nb-ci jobs wait until the controller is back).
 2. Code: revert the merge of neonbee-devops #172 on main: `git revert -m 1 <merge sha> && git push` (via a PR
    if main is protected). Callers on `@main` then get the pre-nb-ci workflows; leave the controller stopped.
-3. Per repo: `gh variable delete NB_CI_MODE -R Neonbee-ai/<repo>` (unset = org default = legacy).
+3. The `NB_CI_MODE` repo/org variable is no longer read; delete it from repos at leisure.
 
 ## Read the alerts
 

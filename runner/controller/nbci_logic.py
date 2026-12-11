@@ -294,12 +294,6 @@ def bypass(push, train_shas, bot_logins, allowed):
 
 
 # ── isolation, retries, failure reporting (design v3.1) ───────────────────────────────────────────
-def repo_mode(repo_var, org_var):
-    """NB_CI_MODE per repo: a repo variable overrides the org one; anything but 'auto' is legacy."""
-    v = (repo_var or '').strip() or (org_var or '').strip()
-    return 'auto' if v == 'auto' else 'legacy'
-
-
 def fallback_target(current_custom, fb_labels, on):
     """The fallback runner keeps its own labels; only fb_labels are added (on) or taken away (off)."""
     cur = set(current_custom)

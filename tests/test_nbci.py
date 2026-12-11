@@ -251,14 +251,15 @@ class Workflows(unittest.TestCase):
         t = wf('neonbee-deploy-s3-release.yml')
         c = t[t.index('if [ "$CANARY" = "true" ]'):]
         self.assertLess(c.index('ssm_run "$FIRST"'), c.index('ssm_run $REST'))
-        self.assertIn("vars.NB_CI_MODE == 'auto'", t)
+        self.assertIn("CANARY: ${{ inputs.canary }}", t)      # unconditional since Phase 6 step 8 (was auto repos only)
         self.assertLess(t.index('name: Revert to previous release'), t.index('name: Verify served artifact is this release'))
 
-    def test_given_an_auto_repo_pr_then_the_gate_checks_every_commit_for_a_pulse_trailer(self):
+    def test_given_any_repo_pr_then_the_gate_checks_every_commit_for_a_pulse_trailer(self):
         t = wf('neonbee-pr-gate.yml')
         step = t[t.index('- name: Every commit has a Pulse trailer'):]
         step = step[:step.index('PY\n', step.index("<<'PY'") + 6)]
-        self.assertIn("vars.NB_CI_MODE == 'auto'", step.splitlines()[1])
+        self.assertNotIn('NB_CI_MODE', step.splitlines()[1])
+        self.assertIn("vars.NB_PULSE_TRAILER != 'off'", step.splitlines()[1])
         self.assertIn(nb_pulse.TRAILER_RE.pattern, step)          # parity with nb_pulse.py
         self.assertIn('get_task', step)
         self.assertIn('sys.exit(1 if bad or missing else 0)', step)
@@ -351,21 +352,24 @@ def release(routes, pq=None, repos=('r1',)):
 
 
 class IsolationModes(unittest.TestCase):
-    def test_a_repo_variable_overrides_the_org_variable(self):
-        self.assertEqual(L.repo_mode('auto', 'legacy'), 'auto')
-        self.assertEqual(L.repo_mode('legacy', 'auto'), 'legacy')
-        self.assertEqual(L.repo_mode('', 'auto'), 'auto')
-        self.assertEqual(L.repo_mode(None, None), 'legacy')
+    def test_given_the_phase_6_step_8_code_then_no_repo_mode_function_exists(self):
+        self.assertFalse(hasattr(L, 'repo_mode'))
 
-    def test_workflows_switch_lanes_only_when_the_resolved_variable_is_auto(self):
-        # vars.NB_CI_MODE resolves repo > org in GitHub itself; the route step uses that value
+    def test_given_any_workflow_or_the_controller_then_nb_ci_mode_is_never_read(self):
+        roots = [os.path.join(ROOT, '.github'), os.path.join(ROOT, 'runner', 'controller')]
+        for r in roots:
+            for d, _, files in os.walk(r):
+                for f in files:
+                    if f.endswith(('.yml', '.py', '.sh')):
+                        with self.subTest(file=os.path.join(d, f)):
+                            self.assertNotIn('vars.NB_CI_MODE', open(os.path.join(d, f)).read())
+                            self.assertNotIn("'NB_CI_MODE'", open(os.path.join(d, f)).read())
+
+    def test_given_the_route_and_notify_jobs_then_every_repo_runs_them_on_the_controller_runners(self):
         for f in ('neonbee-deploy-prod.yml', 'neonbee-pr-gate.yml', 'neonbee-deploy-vite-mfe.yml', 'neonbee-deploy-backend.yml'):
-            t = wf(f)
             with self.subTest(f=f):
-                self.assertIn('ci_mode: ${{ vars.NB_CI_MODE }}', t)          # passed to the shared route action
-                t = open(os.path.join(ROOT, '.github', 'actions', 'nb-route', 'action.yml')).read()
-                self.assertIn('CI_MODE: ${{ inputs.ci_mode }}', t)
-                self.assertIn('if [ "${CI_MODE:-}" = auto ]; then lane=\'["self-hosted","nb-ci"]\'', t)
+                self.assertIn('    runs-on: [self-hosted, nb-ctl]\n', wf(f))
+                self.assertNotIn('ci_mode:', wf(f))
 
 
 class IsolationLegacy(unittest.TestCase):
@@ -394,10 +398,10 @@ class IsolationLegacy(unittest.TestCase):
         self.assertTrue(set(legacy) <= set(on))
         self.assertEqual(L.fallback_target(on, CFG['fallback']['labels'], False), sorted(legacy))
 
-    def test_legacy_route_and_notify_keep_nb_route_when_the_controller_is_gone(self):
+    def test_given_any_repo_then_route_and_notify_no_longer_fall_back_to_nb_route(self):
         t = wf('neonbee-deploy-prod.yml')
-        self.assertIn("|| fromJSON('[\"self-hosted\",\"nb-route\"]') }}", t)
-        self.assertIn("vars.NB_CI_MODE == 'auto' && '[\"self-hosted\",\"nb-deploy\"]' || '[\"self-hosted\",\"runner-vm\",\"lane-prod\"]'", t)
+        self.assertNotIn('"nb-route"', t)
+        self.assertNotIn('nb-route]', t)
 
 
 class IsolationTrain(unittest.TestCase):
