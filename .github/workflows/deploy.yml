@@ -391,6 +391,13 @@ jobs:
           # same key set as the old reusable workflows (neonbee-deploy-backend / -vite-mfe): the VM
           # accepts one of CONTABO_SSH_KEY / DIGITALOCEAN_SSH_KEY, so load both (the second is optional)
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          # Per-job known_hosts: the long-lived deploy runner keeps ~/.ssh across jobs, so host keys appended there go
+          # stale after a VM rebuild ("host identification changed"). An ssh shim first on PATH (GITHUB_PATH, so every
+          # later step incl. rsync's ssh and the probe scripts) pins UserKnownHostsFile to this job's RUNNER_TEMP.
+          mkdir -p "$RUNNER_TEMP/nb-ssh-bin"
+          printf '#!/bin/sh\nexec /usr/bin/ssh -o UserKnownHostsFile="%s/known_hosts" "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/nb-ssh-bin/ssh"
+          chmod 755 "$RUNNER_TEMP/nb-ssh-bin/ssh"
+          echo "$RUNNER_TEMP/nb-ssh-bin" >> "$GITHUB_PATH"
           eval "$(ssh-agent -s)"
           printf '%s\n' "$SSH_KEY" | ssh-add -
           [ -z "$SSH_KEY_DO" ] || printf '%s\n' "$SSH_KEY_DO" | ssh-add - || echo "::warning::DIGITALOCEAN_SSH_KEY could not be loaded"
@@ -430,7 +437,7 @@ jobs:
         run: |
           # 2026-12-02: the old per-repo workflows ran with the CALLER repo's secrets (so360-help-fe has its own
           # CONTABO_SSH_KEY / SERVER_IP / PROD_SERVER_IP); this repo only sees the older org-level ones -> publickey denied.
-          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H "$SERVER_IP" >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
           ssh -o BatchMode=yes "root@$SERVER_IP" true || {
             echo "::error::SSH probe to the $IN_BRANCH VM failed: the SSH_KEY/SERVER_IP secrets visible to neonbee-devops (org-level) are not the ones the per-repo workflows used. Set repo secrets CONTABO_SSH_KEY, DIGITALOCEAN_SSH_KEY, SERVER_IP, PROD_SERVER_IP on Neonbee-ai/neonbee-devops."
             exit 1; }
@@ -438,7 +445,7 @@ jobs:
       - name: Node ABI must match the VM (live backend only; native modules ship prebuilt)
         if: ${{ needs.route.outputs.mode == 'live' && (needs.route.outputs.kind == 'backend' || needs.route.outputs.kind == 'nextjs') && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
-          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H "$SERVER_IP" >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
           r=$(node -p process.versions.modules)
           v=$(ssh "root@$SERVER_IP" 'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"; node -p process.versions.modules')
           echo "node ABI runner=$r vm=$v" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -447,7 +454,7 @@ jobs:
       - name: rsync the artifact (--dry-run unless mode is live)
         if: ${{ needs.route.outputs.kind != 'vite-shell' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
-          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H "$SERVER_IP" >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
           tgt=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get target_dir)
           ex=$(python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" get excludes)
           flag="--dry-run"; [ "$MODE" = "live" ] && flag=""
@@ -577,7 +584,7 @@ jobs:
           { echo '### service env'; echo '```'; $nb env-render "$RUNNER_TEMP/env.ci" $strict; echo '```'; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           [ "${PIPESTATUS[0]}" = 0 ] || { rm -f "$RUNNER_TEMP/env.ci"; exit 1; }
           if [ "$MODE" = "live" ]; then
-            ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+            ssh-keyscan -H "$SERVER_IP" >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
             tgt=$($nb get target_dir)
             # CI keys win over the VM's existing .env (same merge as the old workflows); keys only the VM has are kept
             ssh "root@$SERVER_IP" "cat '$tgt/.env' 2>/dev/null || true" > "$RUNNER_TEMP/env.cur"
@@ -669,7 +676,7 @@ jobs:
         if: ${{ needs.route.outputs.kind == 'vite-shell' && (env.IN_BRANCH != 'main' || fromJSON(needs.route.outputs.cfg).prod_probe == true) }}
         run: |
           K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
-          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H "$SERVER_IP" >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
           flag="--dry-run"; [ "$MODE" = "live" ] && flag=""
           for t in $(python3 "$K" targets); do
             tgt=$(python3 "$K" target-get "$t" nginx_root); prevd=$(python3 "$K" target-get "$t" prev_dir)
@@ -707,7 +714,7 @@ jobs:
           D="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py"
           K="$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy_kinds.py"
           tgt=$(python3 "$D" get target_dir); prevd=$(python3 "$D" get prev_dir); ex=$(python3 "$D" get excludes)
-          ssh-keyscan -H "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H "$SERVER_IP" >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
           python3 "$K" activate-script > activate.sh
           ssh "root@$SERVER_IP" bash -s < activate.sh && exit 0
           echo "::error::Next.js app unhealthy after deploy - restoring $prevd"

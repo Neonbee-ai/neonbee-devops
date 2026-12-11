@@ -10,8 +10,10 @@ Phase 6 (documents/ci-cd/phase6-runner-labels-design-2026-12-10.md section 3.3):
 workflow with an nb-deploy-v2 job is never triggered by a pull request.
 """
 import glob
+import json
 import os
 import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -35,7 +37,7 @@ CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-ci]", DEPLOY_V2, "[
                   "[self-hosted, nb-ci, nb-size-s]")     # small class: deploy.yml fetch/security (Pulse b4a3b772)
 # nb-pool: label on Contabo runner-vm + burst runners, used only for NB_BURST=batch re-runs (either lane).
 # Both NB_CI_MODE branches resolve to nb-ci (step 4); the switch itself goes in step 8.
-LANES = {'["self-hosted","nb-ci"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]'}
+LANES = {'["self-hosted","nb-ci"]', '["self-hosted","nb-ci","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]'}
 # Jobs that still hold deploy keys off nb-deploy-v2, or still build in the same job: legacy files, allowed until
 # step 5/6 (split into build on nb-ci + ship on nb-deploy-v2). Shrink this list, never grow it.
 LEGACY_KEY_JOBS = {
@@ -135,7 +137,8 @@ class GivenTheOrgWorkflows(unittest.TestCase):
             with self.subTest(workflow=os.path.basename(path)):
                 self.assertIn('elif [ "$ATTEMPT" != 1 ]; then why="re-run attempt $ATTEMPT"', text)
                 self.assertIn('failure) why="previous run of this workflow on $BRANCH failed"', text)
-                self.assertIn("lane='[\"self-hosted\",\"nb-ci\"]'; why=", text)
+                self.assertIn("lane='[\"self-hosted\",\"nb-ci\",\"runner-vm\"]'; why=\"NB_BURST", text)   # legacy default
+                self.assertIn("lane='[\"self-hosted\",\"nb-ci\"]'; why=\"NB_CI_MODE=auto", text)             # auto
 
     def test_given_nb_burst_batch_then_first_runs_go_to_burst_and_reruns_to_the_shared_pool(self):
         for path in WORKFLOWS:
@@ -248,3 +251,25 @@ class GivenTheDeployKeys(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GivenLegacyOverflowCost(unittest.TestCase):
+    """Phase 6 review: jobs that ran on runner-vm must not now overflow to the one-job-per-VM c2d-highcpu-8 gate class."""
+    sys.path.insert(0, os.path.join(ROOT, "runner", "controller"))
+    import nbci_logic as L
+    CLASSES = json.load(open(os.path.join(ROOT, "ci", "runner-labels.json")))["classes"]
+
+    def test_given_a_former_runner_vm_job_when_routed_in_legacy_mode_then_it_resolves_to_the_packed_legacy_class(self):
+        self.assertEqual(self.L.class_for(["self-hosted", "nb-ci", "runner-vm"], self.CLASSES)["name"], "legacy")
+
+    def test_given_a_pr_gate_or_auto_job_on_plain_nb_ci_then_it_still_resolves_to_the_gate_class(self):
+        self.assertEqual(self.L.class_for(["self-hosted", "nb-ci"], self.CLASSES)["name"], "gate")
+
+    def test_given_the_legacy_default_lane_then_the_route_action_emits_exactly_that_label_set(self):
+        action = open(os.path.join(ROOT, ".github", "actions", "nb-route", "action.yml")).read()
+        self.assertIn("""lane='["self-hosted","nb-ci","runner-vm"]'; why="NB_BURST""", action)
+
+    def test_given_the_legacy_class_then_it_is_packed_spot_and_not_the_gate_machine(self):
+        legacy = next(c for c in self.CLASSES if c["name"] == "legacy")
+        self.assertGreater(legacy["slots"], 1)
+        self.assertEqual(legacy["machine"], "e2-standard-8")

@@ -47,6 +47,15 @@ def class_for(job_labels, classes):
     return None
 
 
+DEPLOY_RUNNER_LABEL = 'nb-deploy-v2'
+
+
+def late_deploy_runner_jobs(jobs, now, after_s=900):
+    """Queued jobs asking for the one deploy runner (nb-deploy-v2, on the controller VM) older than after_s. No VM class
+    serves that label by design, so the scaler never buys capacity for it: a dead / OOM-killed runner must be noticed here."""
+    return [j for j in jobs if DEPLOY_RUNNER_LABEL in lower(j['labels']) and now - j['created'] > after_s]
+
+
 def hourly_usd(c, prices):
     """Real per-hour price of one VM of class c (cores + RAM + external IPv4 + its disk)."""
     if c.get('host') == 'controller':
