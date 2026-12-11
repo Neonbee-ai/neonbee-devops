@@ -225,23 +225,21 @@ env:
 jobs:
   # Lane pick (see scripts/gcp-burst.sh in SO360 V.2): Contabo by default; GCP burst while org variable
   # NB_BURST is plan|auto — except re-runs and re-pushes after a failed run, which stay on Contabo.
-  # NB_BURST=batch (bulk run, Contabo + burst together): first runs go to lane-burst; re-runs go to nb-pool,
+  # NB_BURST=batch (bulk run, Contabo + burst together): every run goes to nb-pool,
   # a label on both Contabo runner-vm and burst runners, so whichever is free first takes them.
   # gcp-burst.sh watch flips NB_BURST to off when org active jobs drop below the threshold.
   route:
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 5
     outputs:
       runs_on: ${{ steps.route.outputs.runs_on }}
-      # deploy jobs: standard (non-Spot) nb-ci VMs in auto mode, a preemption cannot leave a partial deploy
-      # deploy = one job on a fresh standard (non-Spot) VM, never a shared packed slot (class legacy-prod)
-      deploy_runs_on: ${{ vars.NB_CI_MODE == 'auto' && '["self-hosted","nb-deploy"]' || '["self-hosted","runner-vm","lane-dev"]' }}
+      # preview deploy builds repo code and keeps its keys in-job, so it never goes to nb-deploy-v2 (ship-only runner)
+      deploy_runs_on: '["self-hosted","runner-vm"]'
     steps:
       # lane + prior-pass reuse: one shared copy in .github/actions/nb-route (was copied into 6 workflows)
       - id: route
         uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main
         with:
-          ci_mode: ${{ vars.NB_CI_MODE }}
           burst: ${{ vars.NB_BURST }}
           token: ${{ github.token }}
           dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
@@ -313,7 +311,7 @@ jobs:
   gate-ok:
     needs: [route, check]
     if: needs.check.outputs.run == 'true'
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 25
     steps:
       - name: Wait for the PR Gate of this sha

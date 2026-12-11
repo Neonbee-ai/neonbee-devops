@@ -362,8 +362,9 @@ class SharedRoute(unittest.TestCase):
 
     def test_given_the_route_action_then_it_holds_the_lane_and_both_reuse_scripts_once(self):
         s = open(self.ACTION).read()
-        self.assertEqual(s.count('lane=\'["self-hosted","runner-vm"]\'; why="NB_BURST='), 1)      # default lane (Phase 6 step 4)
-        self.assertNotIn('lane=\'["self-hosted","nb-ci","runner-vm"]\'', s)   # legacy lane unchanged (no gate overflow)
+        self.assertEqual(s.count('lane=\'["self-hosted","nb-ci"]\'; why="NB_BURST='), 1)      # the one default lane (Phase 6 step 8)
+        self.assertNotIn('lane=\'["self-hosted","runner-vm"]\'', s)
+        self.assertNotIn('CI_MODE', s)
         self.assertNotIn('lane=\'["self-hosted","nb-auto"]\'', s)
         self.assertEqual(s.count('echo "prior_pass=$out"'), 2)       # reuse=pr and reuse=gate
 

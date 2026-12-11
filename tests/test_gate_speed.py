@@ -11,10 +11,12 @@ import json, os, sys, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'runner', 'controller'))
 import nbci_logic as L  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from std_classes import with_std, DEPLOY, PROD as STD_PROD, DEPLOY_LABELS, PROD_LABELS  # noqa: E402
 
 CFG = json.load(open(os.path.join(ROOT, 'ci', 'runner-labels.json')))
-BY = {c['name']: c for c in CFG['classes']}
-CLS = [{k: v for k, v in c.items() if k != 'small'} for c in CFG['classes']]
+BY = {c['name']: c for c in with_std(CFG['classes'])}
+CLS = [{k: v for k, v in c.items() if k != 'small'} for c in with_std(CFG['classes'])]
 RESERVE = CFG['quota']['reserve_deploy_vcpu']
 UNTRUSTED_JOB = ['self-hosted', 'nb-untrusted']
 LEGACY_JOB = ['self-hosted', 'runner-vm']
@@ -78,7 +80,7 @@ class GateBeforeLegacyBacklog(unittest.TestCase):
         self.assertLess(names.index('untrusted'), names.index('legacy'), names)
 
     def test_given_a_deploy_job_waiting_then_deploy_still_ranks_first(self):
-        want = L.plan_packed([{'id': 1, 'labels': UNTRUSTED_JOB}, {'id': 2, 'labels': ['self-hosted', 'nb-deploy']}], {}, CLS)
+        want = L.plan_packed([{'id': 1, 'labels': UNTRUSTED_JOB}, {'id': 2, 'labels': DEPLOY_LABELS}], {}, CLS)
         self.assertEqual(want[0]['name'], 'deploy')
 
     def test_given_the_incident_room_then_the_gate_vm_is_bought_and_the_legacy_vm_is_not(self):

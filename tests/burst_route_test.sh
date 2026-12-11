@@ -45,7 +45,7 @@ route() {
   ok
 }
 
-POOL='["self-hosted","nb-pool"]'; VMLANE='["self-hosted","runner-vm"]'; BURST='["self-hosted","lane-burst"]'
+POOL='["self-hosted","nb-pool"]'; VMLANE='["self-hosted","nb-ci"]'; BURST="$POOL"   # VMLANE = the default lane (step 8: was runner-vm); lane-burst is gone (step 7)
 first=
 for f in "$ROOT"/.github/workflows/neonbee-deploy-{backend,nextjs,preview,prod,vite-mfe}.yml "$ROOT"/.github/workflows/neonbee-pr-gate.yml; do
   # the lane script lives once in .github/actions/nb-route; a workflow calling it is tested through that copy

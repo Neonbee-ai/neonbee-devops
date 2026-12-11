@@ -36,11 +36,11 @@ class EachJobResolvesToItsClass(unittest.TestCase):
     def test_given_security_then_it_runs_on_the_small_class(self):
         self.assertEqual(class_of('security'), 'small')
 
-    def test_given_build_then_it_stays_on_the_gate_class(self):
-        self.assertEqual(class_of('build'), 'gate')
+    def test_given_build_then_it_runs_on_the_packed_class_not_the_one_job_per_vm_gate_class(self):
+        self.assertEqual(class_of('build'), 'legacy')
 
-    def test_given_unit_then_it_stays_on_the_gate_class(self):
-        self.assertEqual(class_of('unit'), 'gate')
+    def test_given_unit_then_it_runs_on_the_packed_class_not_the_one_job_per_vm_gate_class(self):
+        self.assertEqual(class_of('unit'), 'legacy')
 
     def test_given_route_then_it_stays_on_the_controller_runners(self):
         self.assertEqual(class_of('route'), 'control')

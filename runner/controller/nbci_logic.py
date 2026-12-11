@@ -294,12 +294,6 @@ def bypass(push, train_shas, bot_logins, allowed):
 
 
 # ── isolation, retries, failure reporting (design v3.1) ───────────────────────────────────────────
-def repo_mode(repo_var, org_var):
-    """NB_CI_MODE per repo: a repo variable overrides the org one; anything but 'auto' is legacy."""
-    v = (repo_var or '').strip() or (org_var or '').strip()
-    return 'auto' if v == 'auto' else 'legacy'
-
-
 def fallback_target(current_custom, fb_labels, on):
     """The fallback runner keeps its own labels; only fb_labels are added (on) or taken away (off)."""
     cur = set(current_custom)
@@ -594,7 +588,7 @@ def untrusted_violations(classes, label, fallback_labels=()):
     other class or the fallback runner may carry `label`. A missing class is not a violation (no VM, the job just waits)."""
     carrying = [c for c in classes if label in c['labels']]
     bad = [c['name'] for c in carrying if packed(c) or c.get('sa') or c.get('host') == 'controller'
-           or {x.lower() for x in c['labels']} & {'nb-auto', 'nb-ci', 'nb-deploy', 'nb-deploy-v2', 'nb-ctl', 'runner-vm', 'nb-pool', 'nb-route'}]
+           or {x.lower() for x in c['labels']} & {'nb-auto', 'nb-ci', 'nb-deploy-v2', 'nb-ctl', 'runner-vm', 'nb-pool', 'nb-route'}]
     if len(carrying) > 1:
         bad += [c['name'] for c in carrying]
     if label in fallback_labels:

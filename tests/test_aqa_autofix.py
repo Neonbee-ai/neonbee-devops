@@ -174,7 +174,9 @@ class WorkflowContract(unittest.TestCase):
     def test_given_the_workflow_then_it_runs_only_on_nbci_cloud_runners(self):
         w = wf(); self.assertNotIn('ubuntu-latest', w); self.assertNotIn('macmini', w.lower())
         self.assertEqual(len(re.findall(r'runs-on: \[self-hosted, runner-vm\]', w)), 2)   # agent jobs: nbci Spot VMs
-        self.assertEqual(w.count('fromJSON(\'["self-hosted","nb-ctl"]\')'), 2)            # plan + human: controller-local runners
+        self.assertEqual(len(re.findall(r'runs-on: \[self-hosted, nb-route\]', w)), 2)     # plan + human: contabo-ci-* / route-only slot, never the controller
+        self.assertNotIn('nb-ctl', w)
+        self.assertNotIn('NB_CI_MODE', w)
 
     def test_given_the_workflow_then_the_switch_defaults_off_and_caps_are_set(self):
         w = wf()
