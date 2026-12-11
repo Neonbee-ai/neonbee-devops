@@ -742,10 +742,41 @@ def link_shell(workspace):
     return outer
 
 
+def inject_ci_stubs(app_dir, workspace):
+    """Repos that build without the shell (so360-sso-fe: file:../so360-shell-fe/packages/theme,
+    no needs_shell_packages) leave node_modules/@so360/<p> as a dangling link after the install.
+    The old reusable workflow copied the repo's .ci-stubs/@so360/* over it; do the same here,
+    per stub name only (other @so360 entries stay). No-op when the shell is checked out (the
+    real packages win) or the repo has no stubs. Returns the injected package names."""
+    if os.path.isdir(os.path.join(os.path.abspath(workspace), 'so360-shell-fe')):
+        return []
+    src = os.path.join(os.path.abspath(app_dir), '.ci-stubs', '@so360')
+    if not os.path.isdir(src):
+        return []
+    dst = os.path.join(os.path.abspath(app_dir), 'node_modules', '@so360')
+    os.makedirs(dst, exist_ok=True)
+    done = []
+    for name in sorted(os.listdir(src)):
+        if '/' in name or '..' in name or not os.path.isdir(os.path.join(src, name)):
+            raise RuntimeError('refusing stub name %r' % name)
+        tgt = os.path.join(dst, name)
+        if os.path.islink(tgt):
+            os.unlink(tgt)          # the install's link (dangling without the shell)
+        elif os.path.lexists(tgt):
+            shutil.rmtree(tgt)
+        shutil.copytree(os.path.join(src, name), tgt)
+        done.append('@so360/' + name)
+    return done
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
     if cmd == 'link-shell':     # link-shell WORKSPACE
         print(link_shell(argv[2]) or 'no so360-shell-fe checkout, nothing linked')
+        return 0
+    if cmd == 'inject-stubs':   # inject-stubs APP WORKSPACE
+        done = inject_ci_stubs(argv[2], argv[3])
+        print('\n'.join('injected ' + n for n in done) or 'no .ci-stubs, nothing injected')
         return 0
     if cmd == 'resolve':
         import nbci_policy
