@@ -449,15 +449,19 @@ def prev_dir(repo, branch, kind, target):
     return target.rstrip('/') + '-prev'
 
 
-def parse_env_lines(text):
-    """KEY=value lines (one per line; blank lines and # comments skipped) -> [(key, value)]. A bad key is refused."""
+def parse_env_lines(text, lenient=False):
+    """KEY=value lines (one per line; blank lines and # comments skipped) -> [(key, value)]. A bad key is refused;
+    lenient=True (the VM's existing .env, which CI does not own) skips such lines with a stderr note (line number only)."""
     out = []
-    for line in str(text or '').splitlines():
+    for n, line in enumerate(str(text or '').splitlines(), 1):
         line = line.strip()
         if not line or line.startswith('#'):
             continue
         k, sep, v = line.partition('=')
         if not sep or not RE_ENV_KEY.match(k.strip()):
+            if lenient:
+                print('::warning::existing VM .env line %d is not KEY=value; dropped from the merged .env' % n, file=sys.stderr)
+                continue
             raise SystemExit('bad env line (need KEY=value): %r' % line.split('=')[0][:40])
         out.append((k.strip(), v))
     return out
@@ -642,7 +646,7 @@ def merge_env(ci_text, existing_text):
     """The old merge: every CI key wins; keys only the VM's existing .env has are kept."""
     ci = parse_env_lines(ci_text)
     keys = {k for k, _ in ci}
-    keep = [(k, v) for k, v in parse_env_lines(existing_text) if k not in keys]
+    keep = [(k, v) for k, v in parse_env_lines(existing_text, lenient=True) if k not in keys]
     return ''.join('%s=%s\n' % kv for kv in ci + keep)
 
 
