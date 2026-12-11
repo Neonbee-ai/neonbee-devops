@@ -28,7 +28,7 @@
     "serve_window_s": 900,
     "route_spill_s": 90,
     "overflow_wait_s": 120,
-    "external_runner_prefixes": ["contabo-ci-"],
+    "external_runner_prefixes": ["contabo-ci-", "contabo-deploy-"],
     "stuck_job_s": 1200
   },
   "budget": {
