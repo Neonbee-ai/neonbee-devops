@@ -266,6 +266,14 @@ def store_conf(cat):
         "        proxy_cache_bypass $http_upgrade;\n        proxy_read_timeout 60s;\n    }\n}\n" % web])
 
 
+def store_alias_conf(cat):
+    """store.neonbee.app -> 301 to the canonical storefront host https://neonbee.store (CF zone neonbee.app,
+    so the CF origin cert applies). The name never existed in nginx or DNS before (NXDOMAIN, 2026-12-11)."""
+    return "".join([HEADER, redirect80("store.neonbee.app"), tls_server_head("store.neonbee.app", CF_CERT),
+        "    location /nginx-health {\n        return 200 'ok';\n        add_header Content-Type text/plain;\n    }\n\n"
+        "    location / { return 301 https://neonbee.store$request_uri; }\n}\n"])
+
+
 def tools_conf(cat):
     """tools.neonbee.app = shell-fe-tools (shell, tools flavor). Mirrors the HA vhost: SPA, index no-cache."""
     return "".join([HEADER, redirect80("tools.neonbee.app"), tls_server_head("tools.neonbee.app", CF_CERT),
@@ -290,6 +298,7 @@ def render_all(cat):
         "mcp.neonbee.app.conf": mcp_conf(cat),
         "neonbee.app.conf": apex_conf(cat),
         "neonbee-store.conf": store_conf(cat),
+        "store.neonbee.app.conf": store_alias_conf(cat),
         "tools.neonbee.app.conf": tools_conf(cat),
     }
 
