@@ -21,6 +21,8 @@
 # The old per-repo deploy workflows stay untouched (rollback path) until the pilot is green.
 # =============================================================================
 name: central-deploy
+# run-name = `<deploy.run_name_prefix> <repo> <branch>@<sha>`: the controller's deploy retry (nbci_deploy.retry_failed) finds a run by it
+run-name: nb-deploy ${{ github.event.client_payload.repo || inputs.repo }} ${{ github.event.client_payload.branch || inputs.branch }}@${{ github.event.client_payload.sha || inputs.sha }}
 
 on:
   repository_dispatch:
@@ -55,7 +57,9 @@ env:
 jobs:
   route:
     runs-on: [self-hosted, nb-ctl]
-    timeout-minutes: 5
+    # policy timeouts_min.central_route: 2026-12-10 the controller VM (route runners share it with nbci) was saturated and
+    # every route step ran 10-30x slower (5m14s for seconds of work): four live deploys were cancelled at 5 min
+    timeout-minutes: 10
     outputs:
       cfg: ${{ steps.r.outputs.cfg }}
       kind: ${{ steps.r.outputs.kind }}

@@ -1466,12 +1466,19 @@ CATCHUP_S = P.get('deploy.catchup_s', POL)
 
 def push_catchup(gh, st, now):
     """Push catch-up: after a start, when the receiver comes back and every deploy.catchup_s, dispatch any live
-    repo@branch head the webhook never delivered (one API call per live repo@branch; skipped while the rate limit is low)."""
+    repo@branch head the webhook never delivered (one API call per live repo@branch; skipped while the rate limit is low),
+    then retry a dispatched head whose run never got past route/fetch (+1 run-list call; see nbci_deploy.retry_failed)."""
     if SCALER or gh.low() or not (EVENTS.pop('catchup_now', False) or every(st, 'push_catchup', CATCHUP_S, now)):
         return []
     missed = D.catchup(gh, P.POLICY, ORG, st.setdefault('deploy_last', {}), st.setdefault('deploy_seen', {}), now, DRY, log)
     for pl in missed:
         notify(st, D.missed_text(pl), key='missed-push:%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), window_s=86400)
+    # a dispatched head whose run died in route/fetch (no repo code ran) is re-dispatched up to deploy.retry_max times
+    retried, gaveup = D.retry_failed(gh, P.POLICY, st['deploy_last'], st.setdefault('deploy_retry', {}), st['deploy_seen'], now, DRY, log)
+    for pl in retried:
+        notify(st, D.retry_text(pl), key='deploy-retry:%s@%s@%s:%d' % (pl['repo'], pl['branch'], pl['sha'], pl['n']), window_s=86400)
+    for pl in gaveup:
+        notify(st, D.gaveup_text(pl), key='deploy-gaveup:%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), window_s=86400)
     return missed
 
 

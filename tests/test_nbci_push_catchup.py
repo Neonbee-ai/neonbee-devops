@@ -362,3 +362,177 @@ class SourceWiring(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# ── deploy retry: a dispatched live head whose run died before repo code ran ────────────────────────────
+# 2026-12-10 four central runs lost `route` to its timeout on the overloaded controller VM; so360-chat-be develop was
+# never deployed because `deploy_last` is written when the dispatch is sent, so the catch-up saw it as deployed.
+
+class RunsGh:
+    """GitHub fake: one list of central deploy runs, jobs per run id, POST recorded. `error` = every GET raises."""
+    def __init__(self, runs, jobs=None, error=None, post_error=None):
+        self.runs, self.jobs, self.error, self.post_error = runs, jobs or {}, error, post_error
+        self.gets, self.posts = [], []
+
+    def __call__(self, path, method='GET', body=None):
+        if method == 'POST':
+            self.posts.append((path, body))
+            if self.post_error:
+                raise self.post_error
+            return None
+        self.gets.append(path)
+        if self.error:
+            raise self.error
+        if '/jobs' in path:
+            return {'jobs': [{'name': n, 'conclusion': c} for n, c in self.jobs[int(path.split('/runs/')[1].split('/')[0])]]}
+        return {'workflow_runs': self.runs}
+
+
+def drun(rid, sha, conclusion, repo=BE, branch='develop', status='completed'):
+    return {'id': rid, 'display_title': D.run_name(pol(), repo, branch, sha), 'event': 'repository_dispatch',
+            'actor': {'login': pol()['deploy']['actor_login']}, 'status': status, 'conclusion': conclusion}
+
+
+ROUTE_CANCEL = [('route', 'cancelled'), ('fetch', 'skipped'), ('unit', 'skipped'), ('build', 'skipped'), ('deploy', 'skipped')]
+UNIT_RED = [('route', 'success'), ('fetch', 'success'), ('unit', 'failure'), ('security', 'success'), ('build', 'skipped')]
+
+
+class DeployRetry(unittest.TestCase):
+    def go(self, gh, last, tries=None, seen=None, dry=False):
+        self.logs, self.tries, self.seen = [], {} if tries is None else tries, {} if seen is None else seen
+        return D.retry_failed(gh, pol(), last, self.tries, self.seen, NOW, dry, lambda *a: self.logs.append(a))
+
+    def test_given_the_last_dispatched_head_was_cancelled_at_route_when_reconciled_then_it_is_dispatched_once(self):
+        gh = RunsGh([drun(10, NEW, 'cancelled')], {10: ROUTE_CANCEL})
+        retried, gaveup = self.go(gh, {D.last_key(BE, 'develop'): NEW})
+        self.assertEqual([(p['repo'], p['sha'], p['n']) for p in retried], [(BE, NEW, 1)]); self.assertEqual(gaveup, [])
+        self.assertEqual(len(gh.posts), 1)
+        self.assertEqual(gh.posts[0][1]['client_payload'], {'repo': BE, 'sha': NEW, 'branch': 'develop'})
+        self.assertEqual(len(gh.gets), 2)                                  # one run list + one jobs call
+        self.assertIn('%s@develop@%s' % (BE, NEW), self.seen)              # a late webhook redelivery stays deduped
+
+    def test_given_the_same_run_on_the_next_reconcile_then_nothing_more_is_called_or_dispatched(self):
+        gh = RunsGh([drun(10, NEW, 'cancelled')], {10: ROUTE_CANCEL})
+        last = {D.last_key(BE, 'develop'): NEW}
+        self.go(gh, last); gh.posts, gh.gets = [], []
+        self.go(gh, last, tries=self.tries)
+        self.assertEqual(gh.posts, []); self.assertEqual(len(gh.gets), 1)  # the shared list call only
+
+    def test_given_the_retry_was_cancelled_again_when_reconciled_then_no_further_retry_and_one_give_up_notice(self):
+        last = {D.last_key(BE, 'develop'): NEW}
+        tries = {'%s@develop@%s' % (BE, NEW): {'n': 1, 'run': 10}}
+        gh = RunsGh([drun(10, NEW, 'cancelled'), drun(11, NEW, 'cancelled')], {11: ROUTE_CANCEL})
+        retried, gaveup = self.go(gh, last, tries=tries)
+        self.assertEqual(retried, []); self.assertEqual(gh.posts, [])
+        self.assertEqual([(p['repo'], p['run']) for p in gaveup], [(BE, 11)])
+        retried, gaveup = self.go(gh, last, tries=self.tries)              # judged: no second notice, no jobs call
+        self.assertEqual((retried, gaveup), ([], []))
+
+    def test_given_a_real_unit_failure_when_reconciled_then_it_is_never_retried(self):
+        gh = RunsGh([drun(10, NEW, 'failure')], {10: UNIT_RED})
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}), ([], []))
+        self.assertEqual(gh.posts, [])
+
+    def test_given_a_run_cancelled_by_a_human_in_build_then_it_is_never_retried(self):
+        gh = RunsGh([drun(10, NEW, 'cancelled')], {10: [('route', 'success'), ('fetch', 'success'), ('unit', 'success'), ('build', 'cancelled')]})
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}), ([], []))
+
+    def test_given_a_failure_in_fetch_then_it_is_retried(self):
+        gh = RunsGh([drun(10, NEW, 'failure')], {10: [('route', 'success'), ('fetch', 'failure'), ('unit', 'skipped')]})
+        self.assertEqual(len(self.go(gh, {D.last_key(BE, 'develop'): NEW})[0]), 1)
+
+    def test_given_a_successful_run_then_nothing_happens_and_no_jobs_call_is_made(self):
+        gh = RunsGh([drun(10, NEW, 'success')])
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}), ([], []))
+        self.assertEqual(gh.posts, []); self.assertEqual(len(gh.gets), 1)
+
+    def test_given_a_run_still_in_progress_then_nothing_happens(self):
+        gh = RunsGh([drun(10, NEW, None, status='in_progress')])
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}), ([], []))
+
+    def test_given_a_newer_head_already_dispatched_then_the_older_cancelled_run_is_ignored_and_forgotten(self):
+        gh = RunsGh([drun(10, OLD, 'cancelled'), drun(11, NEW, None, status='queued')], {10: ROUTE_CANCEL})
+        tries = {'%s@develop@%s' % (BE, OLD): {'n': 0, 'run': 9}}
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}, tries=tries), ([], []))
+        self.assertEqual(gh.posts, []); self.assertEqual(len(gh.gets), 1); self.assertEqual(self.tries, {})
+
+    def test_given_the_run_list_call_fails_then_nothing_is_dispatched_and_it_does_not_raise(self):
+        gh = RunsGh([], error=RuntimeError('HTTP 502'))
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}), ([], []))
+        self.assertEqual(gh.posts, [])
+
+    def test_given_the_jobs_call_fails_then_nothing_is_dispatched_and_the_run_is_judged_again_later(self):
+        gh = RunsGh([drun(10, NEW, 'cancelled')], {})                    # KeyError on the jobs lookup
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}), ([], []))
+        self.assertEqual(gh.posts, []); self.assertEqual(self.tries, {})
+
+    def test_given_the_dispatch_post_fails_then_it_is_not_counted_and_the_next_reconcile_retries(self):
+        gh = RunsGh([drun(10, NEW, 'cancelled')], {10: ROUTE_CANCEL}, post_error=RuntimeError('HTTP 500'))
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}), ([], []))
+        self.assertEqual(self.tries, {}); self.assertEqual(self.seen, {})
+
+    def test_given_dry_run_then_nothing_is_posted(self):
+        gh = RunsGh([drun(10, NEW, 'cancelled')], {10: ROUTE_CANCEL})
+        self.assertEqual(len(self.go(gh, {D.last_key(BE, 'develop'): NEW}, dry=True)[0]), 1)
+        self.assertEqual(gh.posts, [])
+
+    def test_given_retry_max_zero_then_it_never_dispatches(self):
+        p = pol(); p['deploy']['retry_max'] = 0
+        gh = RunsGh([drun(10, NEW, 'cancelled')], {10: ROUTE_CANCEL})
+        retried, gaveup = D.retry_failed(gh, p, {D.last_key(BE, 'develop'): NEW}, {}, {}, NOW, False, lambda *a: None)
+        self.assertEqual(retried, []); self.assertEqual(len(gaveup), 1); self.assertEqual(gh.posts, [])
+
+    def test_given_no_live_pair_was_dispatched_yet_then_no_api_call_is_made(self):
+        gh = RunsGh([])
+        self.assertEqual(self.go(gh, {}), ([], [])); self.assertEqual(gh.gets, [])
+
+    def test_given_a_run_of_another_actor_or_name_then_it_never_counts(self):
+        r = drun(10, NEW, 'cancelled'); r['actor'] = {'login': 'someone'}
+        r2 = dict(drun(11, NEW, 'cancelled'), display_title='central-deploy')
+        gh = RunsGh([r, r2], {10: ROUTE_CANCEL, 11: ROUTE_CANCEL})
+        self.assertEqual(self.go(gh, {D.last_key(BE, 'develop'): NEW}), ([], []))
+
+    def test_given_many_live_pairs_then_one_list_call_is_shared(self):
+        gh = RunsGh([drun(10, NEW, 'success'), drun(11, OTHER, 'success', repo=FE)])
+        self.go(gh, {D.last_key(BE, 'develop'): NEW, D.last_key(FE, 'develop'): OTHER})
+        self.assertEqual(len(gh.gets), 1)
+
+
+class DeployRetryWiring(unittest.TestCase):
+    PL = {'repo': BE, 'branch': 'develop', 'sha': NEW, 'run': 10, 'conclusion': 'cancelled', 'n': 1}
+
+    def setUp(self):
+        nbci.EVENTS.pop('catchup_now', None)
+        self.nt = mock.patch.object(nbci, 'notify').start()
+        mock.patch.object(nbci.D, 'catchup', return_value=[]).start()
+        self.rf = mock.patch.object(nbci.D, 'retry_failed', return_value=([self.PL], [])).start()
+
+    def tearDown(self):
+        mock.patch.stopall(); nbci.EVENTS.pop('catchup_now', None)
+
+    def test_given_a_retry_then_one_teams_notice_names_repo_branch_sha_and_run(self):
+        nbci.push_catchup(FakeGh({}), {'last': {'push_catchup': 0}}, NOW)
+        self.nt.assert_called_once()
+        text = self.nt.call_args[0][1]
+        for s in (BE, 'develop', NEW[:7], '10', 'retried'):
+            self.assertIn(s, text)
+
+    def test_given_a_give_up_then_one_notice_says_not_deployed(self):
+        self.rf.return_value = ([], [dict(self.PL, run=11)])
+        nbci.push_catchup(FakeGh({}), {'last': {'push_catchup': 0}}, NOW)
+        self.nt.assert_called_once(); self.assertIn('NOT deployed', self.nt.call_args[0][1])
+
+    def test_given_a_low_rate_limit_then_the_retry_does_not_run(self):
+        nbci.EVENTS['catchup_now'] = True
+        nbci.push_catchup(FakeGh({}, low=True), {'last': {'push_catchup': 0}}, NOW)
+        self.rf.assert_not_called()
+
+
+class DeployRunName(unittest.TestCase):
+    def test_given_deploy_yml_then_its_run_name_is_the_policy_prefix_repo_branch_at_sha(self):
+        wf = open(os.path.join(ROOT, '.github', 'workflows', 'deploy.yml')).read()
+        line = [l for l in wf.splitlines() if l.startswith('run-name:')]
+        self.assertEqual(line, ['run-name: %s ${{ github.event.client_payload.repo || inputs.repo }} '
+                                '${{ github.event.client_payload.branch || inputs.branch }}@'
+                                '${{ github.event.client_payload.sha || inputs.sha }}' % POLICY['deploy']['run_name_prefix']])
+        self.assertEqual(D.run_name(POLICY, 'r', 'develop', NEW), '%s r develop@%s' % (POLICY['deploy']['run_name_prefix'], NEW))
