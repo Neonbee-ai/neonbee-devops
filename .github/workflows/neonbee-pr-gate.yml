@@ -165,11 +165,23 @@ jobs:
           PULSE_TOKEN: ${{ secrets.NB_PULSE_TOKEN }}
         run: |
           # compare (contents:read) not pulls/N/commits: callers' default token has no pull-requests scope (403)
-          gh api --paginate "repos/$REPO/compare/$BASE...$HEAD?per_page=100" --jq '.commits[] | {sha: .sha, msg: .commit.message}' > "$RUNNER_TEMP/pr-commits.jsonl"
+          gh api --paginate "repos/$REPO/compare/$BASE...$HEAD?per_page=100" --jq '.commits[] | {sha: .sha, msg: .commit.message, email: .commit.author.email}' > "$RUNNER_TEMP/pr-commits.jsonl"
           python3 - "$RUNNER_TEMP/pr-commits.jsonl" <<'PY'
-          import json, os, re, sys, urllib.request
+          import json, os, re, subprocess, sys, urllib.request
           TRAILER_RE = re.compile(r'^Pulse:[ \t]*(none|[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)[ \t]*$', re.I)
           EXEMPT = ('Merge ', 'Revert "', 'fixup! ', 'squash! ', 'amend! ')
+          # DS dist autobuild bot (so360-shell-fe ds-dist-autobuild.yml) commits carry no trailer. Exempt one only when
+          # ALL hold: subject has [ds-autobuild], author is the github-actions bot, and it touches nothing outside
+          # packages/design-system/dist/ -- so a human cannot use the tag to slip real changes past this check.
+          BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com'
+          def ds_autobuild(c):
+              if '[ds-autobuild]' not in c['msg'].splitlines()[0] or c.get('email') != BOT_EMAIL: return False
+              try:
+                  out = subprocess.run(['gh', 'api', '--paginate', 'repos/%s/commits/%s' % (os.environ['REPO'], c['sha']), '--jq', '.files[].filename'],
+                                       capture_output=True, text=True, check=True, timeout=120).stdout.split()
+              except Exception as e:
+                  print('::warning::could not list files of %s: %s' % (c['sha'][:9], str(e)[:120])); return False
+              return bool(out) and all(f.startswith('packages/design-system/dist/') for f in out)
           def trailer(msg):
               text = '\n'.join(l for l in msg.splitlines() if not l.startswith('#')).strip()
               paras = [p for p in re.split(r'\n[ \t]*\n', text) if p.strip()]
@@ -180,7 +192,7 @@ jobs:
           bad, ids = [], set()
           for c in commits:
               t = trailer(c['msg'])
-              if t is None and not c['msg'].lstrip().startswith(EXEMPT): bad.append(c)
+              if t is None and not c['msg'].lstrip().startswith(EXEMPT) and not ds_autobuild(c): bad.append(c)
               elif t and t != 'none': ids.add(t)
           for c in bad:
               print('::error::commit %s has no "Pulse: <id>" trailer (use "Pulse: none" for chore/docs/ci): %s' % (c['sha'][:9], c['msg'].splitlines()[0][:80]))
