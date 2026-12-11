@@ -151,8 +151,10 @@ class DevopsChecksOffController(unittest.TestCase):
 
 
 class DeployIsolation(unittest.TestCase):
-    """Deploy secrets never land on a shared packed slot; a Spot preemption never cuts a deploy (review 2026-11-27)."""
-    FILES = ('backend', 'vite-mfe', 'nextjs', 'preview', 'prod')
+    """Deploy secrets never land on a shared packed slot; a Spot preemption never cuts a deploy (review 2026-11-27).
+    Phase 6 steps 5/6: backend/vite-mfe/nextjs/prod no longer build next to the keys (build on the routed nb-ci lane,
+    ship on nb-deploy-v2, tests/test_runner_pool_contract.py), so only the preview deploy keeps a deploy_runs_on lane."""
+    FILES = ('preview',)
 
     def lane(self, f):
         w = open(os.path.join(ROOT, '.github', 'workflows', 'neonbee-deploy-%s.yml' % f)).read()
