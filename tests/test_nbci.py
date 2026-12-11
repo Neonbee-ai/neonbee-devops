@@ -354,7 +354,7 @@ class IsolationModes(unittest.TestCase):
                 self.assertIn('ci_mode: ${{ vars.NB_CI_MODE }}', t)          # passed to the shared route action
                 t = open(os.path.join(ROOT, '.github', 'actions', 'nb-route', 'action.yml')).read()
                 self.assertIn('CI_MODE: ${{ inputs.ci_mode }}', t)
-                self.assertIn('if [ "${CI_MODE:-}" = auto ]; then lane=\'["self-hosted","nb-auto"]\'', t)
+                self.assertIn('if [ "${CI_MODE:-}" = auto ]; then lane=\'["self-hosted","nb-ci"]\'', t)
 
 
 class IsolationLegacy(unittest.TestCase):

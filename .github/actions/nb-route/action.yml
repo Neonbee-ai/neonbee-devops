@@ -42,6 +42,7 @@ runs:
         # nb-batch (scripts/nb-batch.sh in SO360 V.2) sets NB_BURST=batch@<unix expiry>: past the expiry the batch is
         # over (controller died or VM gone), so the value counts as off and jobs stay on Contabo.
         case "${MODE:-}" in *@*) exp=${MODE#*@}; MODE=${MODE%%@*}; { [[ $exp =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$exp" ]; } || MODE=off ;; esac
+        # Legacy mode (NB_CI_MODE != auto) is unchanged: runner-vm (Contabo, overflow to the packed `legacy` class), never `gate`.
         lane='["self-hosted","runner-vm"]'; why="NB_BURST=${MODE:-off}"
         # PR label burst / burst:s|m|l|xl (on this PR, or on the PR merged by this push) -> nb-pool: Contabo
         # runner-vm and GCP burst runners both carry it, so each job takes the first free runner and never
@@ -76,9 +77,9 @@ runs:
             *)       lane='["self-hosted","lane-burst"]' ;;
           esac
         fi
-        # NB_CI_MODE=auto (repo variable overrides the org one): this repo's jobs go ONLY to nb-ci GCP
-        # VMs (label nb-auto, never carried by legacy runners), so auto and legacy repos never share runners.
-        if [ "${CI_MODE:-}" = auto ]; then lane='["self-hosted","nb-auto"]'; why="NB_CI_MODE=auto - nb-ci GCP runner"; fi
+        # Phase 6 step 4: repo code runs on nb-ci (contabo-ci-1..5, GCP gate/small/large overflow) in both modes; the
+        # NB_CI_MODE switch stays until step 8. Never nb-deploy*: those runners hold deploy keys.
+        if [ "${CI_MODE:-}" = auto ]; then lane='["self-hosted","nb-ci"]'; why="NB_CI_MODE=auto - nb-ci runner"; fi
         echo "runs_on=$lane" >> "$GITHUB_OUTPUT"
         echo "lane: $lane ($why)" >> "$GITHUB_STEP_SUMMARY"
 

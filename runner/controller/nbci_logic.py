@@ -47,6 +47,15 @@ def class_for(job_labels, classes):
     return None
 
 
+DEPLOY_RUNNER_LABEL = 'nb-deploy-v2'
+
+
+def late_deploy_runner_jobs(jobs, now, after_s=900):
+    """Queued jobs asking for the one deploy runner (nb-deploy-v2, on the controller VM) older than after_s. No VM class
+    serves that label by design, so the scaler never buys capacity for it: a dead / OOM-killed runner must be noticed here."""
+    return [j for j in jobs if DEPLOY_RUNNER_LABEL in lower(j['labels']) and now - j['created'] > after_s]
+
+
 def hourly_usd(c, prices):
     """Real per-hour price of one VM of class c (cores + RAM + external IPv4 + its disk)."""
     if c.get('host') == 'controller':
@@ -585,7 +594,7 @@ def untrusted_violations(classes, label, fallback_labels=()):
     other class or the fallback runner may carry `label`. A missing class is not a violation (no VM, the job just waits)."""
     carrying = [c for c in classes if label in c['labels']]
     bad = [c['name'] for c in carrying if packed(c) or c.get('sa') or c.get('host') == 'controller'
-           or {x.lower() for x in c['labels']} & {'nb-auto', 'nb-deploy', 'nb-ctl', 'runner-vm', 'nb-pool', 'nb-route'}]
+           or {x.lower() for x in c['labels']} & {'nb-auto', 'nb-ci', 'nb-deploy', 'nb-deploy-v2', 'nb-ctl', 'runner-vm', 'nb-pool', 'nb-route'}]
     if len(carrying) > 1:
         bad += [c['name'] for c in carrying]
     if label in fallback_labels:
