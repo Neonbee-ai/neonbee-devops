@@ -3,7 +3,7 @@
 # controller VM (nbci-controller, ubuntu-2404, see bootstrap.sh), for Dev and Prod.
 #   - own unix user `deployer`: no sudo, no sudoers entry, home 0700, no access to the metadata server (so job code
 #     can never use the controller's service account; same guard as the nb-ctl runners' user ghr)
-#   - runner nbci-deploy-1 in /opt/actions-runner-deploy (0700, owned by deployer), org Neonbee-ai, runner group
+#   - runner ctl-deploy-1 in /opt/actions-runner-deploy (0700, owned by deployer), org Neonbee-ai, runner group
 #     $RUNNER_GROUP (default `deploy`), labels: default (self-hosted, Linux, X64) + nb-deploy-v2 only
 #   - systemd service running as deployer
 # Run as root on the controller (owner only). Idempotent: a re-run with the runner already configured only
@@ -17,7 +17,7 @@ umask 077
 
 U=deployer
 D=/opt/actions-runner-deploy
-NAME=nbci-deploy-1
+NAME=ctl-deploy-1
 LABELS=nb-deploy-v2
 ORG_URL=https://github.com/Neonbee-ai
 RUNNER_GROUP=${RUNNER_GROUP:-deploy}

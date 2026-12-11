@@ -352,7 +352,7 @@ jobs:
     runs-on: [self-hosted, nb-deploy-v2]
     timeout-minutes: 15
     # Holds the deploy secrets (SSH key, server IPs). Runs NO repo code: it only ships the artifact built above.
-    # nb-deploy-v2 = the one deploy runner (nbci-deploy-1, user deployer, no sudo, controller VM; Phase 6). Repo code
+    # nb-deploy-v2 = the one deploy runner (ctl-deploy-1, user deployer, no sudo, controller VM; Phase 6). Repo code
     # (fetch/unit/security/build) runs on nb-ci; tests/test_runner_pool_contract.py keeps the two apart.
     env:
       CFG: ${{ needs.route.outputs.cfg }}
