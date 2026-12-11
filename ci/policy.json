@@ -115,7 +115,7 @@
     "live_branches": ["develop"],
     "central_pilot": ["so360-help-fe", "so360-maintenance-be", "so360-sign-be", "so360-insight-be", "so360-platform-help-be", "so360-platform-help-fe", "so360-insight-fe", "so360-timesheet-fe", "so360-signal-fe", "so360-accounting-be", "so360-accounting-fe", "so360-chat-be", "so360-chat-fe", "so360-client-portal-pwa", "so360-connect-fe", "so360-contentforge-be", "so360-crm-fe", "so360-dailystore-admin-fe", "so360-documents-be", "so360-documents-fe", "so360-flow-be", "so360-flow-fe", "so360-folio-be", "so360-folio-fe", "so360-forms-fe", "so360-fulfillment-fe", "so360-inbox-fe", "so360-inventory-be", "so360-inventory-fe", "so360-lumen-be", "so360-maintenance-fe", "so360-manufacturing-be", "so360-manufacturing-fe", "so360-marketing-be", "so360-marketing-fe", "so360-neura-be", "so360-neura-fe", "so360-people-connect-be", "so360-people-connect-fe", "so360-projects-be", "so360-projects-fe", "so360-sign-fe", "so360-sign-public-fe", "so360-signal-be", "so360-sso-fe", "so360-subscription-be", "so360-support-be", "so360-support-fe", "so360-timesheet-be"],
     "central_planned": ["so360-command", "so360-command-be", "so360-connect-be", "so360-core", "so360-crm-be", "so360-dailystore-admin-be", "so360-forms-be", "so360-fulfillment-be", "so360-inbox-be", "so360-partner-portal-fe", "so360-shell-fe", "so360-storefront-api", "so360-storefront-web-fe", "so360-tools-fe"],
-    "live_repos": ["so360-help-fe", "so360-maintenance-be", "so360-sign-be", "so360-insight-be", "so360-platform-help-be", "so360-platform-help-fe", "so360-insight-fe", "so360-signal-fe", "so360-timesheet-fe", "so360-chat-be", "so360-chat-fe", "so360-accounting-fe", "so360-client-portal-pwa", "so360-connect-fe", "so360-crm-fe", "so360-dailystore-admin-fe", "so360-documents-be", "so360-accounting-be", "so360-contentforge-be", "so360-documents-fe", "so360-flow-be", "so360-flow-fe", "so360-folio-be", "so360-folio-fe", "so360-forms-fe"],
+    "live_repos": ["so360-help-fe", "so360-maintenance-be", "so360-sign-be", "so360-insight-be", "so360-platform-help-be", "so360-platform-help-fe", "so360-insight-fe", "so360-signal-fe", "so360-timesheet-fe", "so360-chat-be", "so360-chat-fe", "so360-accounting-fe", "so360-client-portal-pwa", "so360-connect-fe", "so360-crm-fe", "so360-dailystore-admin-fe", "so360-documents-be", "so360-accounting-be", "so360-contentforge-be", "so360-documents-fe", "so360-flow-be", "so360-flow-fe", "so360-folio-be", "so360-folio-fe", "so360-forms-fe", "so360-projects-fe", "so360-maintenance-fe", "so360-manufacturing-fe", "so360-support-fe", "so360-sign-fe", "so360-fulfillment-fe", "so360-inbox-fe", "so360-inventory-fe", "so360-neura-fe", "so360-people-connect-fe", "so360-marketing-fe", "so360-sign-public-fe", "so360-timesheet-be", "so360-people-connect-be", "so360-inventory-be", "so360-manufacturing-be", "so360-marketing-be", "so360-neura-be", "so360-projects-be", "so360-signal-be", "so360-subscription-be", "so360-support-be", "so360-lumen-be"],
     "dedupe_s": 3600,
     "catchup_s": 1800,
     "retry_max": 1,
@@ -672,6 +672,7 @@
       "so360-fulfillment-fe": {
         "kind": "vite-mfe",
         "service_name": "fulfillment-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/fulfillment",
@@ -716,6 +717,7 @@
       "so360-inbox-fe": {
         "kind": "vite-mfe",
         "service_name": "inbox-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/inbox",
@@ -779,6 +781,7 @@
       "so360-inventory-be": {
         "kind": "backend",
         "service_name": "inventory-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-inventory-be",
         "health_path": "/health",
         "develop": {
@@ -805,6 +808,7 @@
       "so360-inventory-fe": {
         "kind": "vite-mfe",
         "service_name": "inventory-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/inventory",
@@ -823,6 +827,7 @@
       "so360-lumen-be": {
         "kind": "backend",
         "service_name": "lumen-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-lumen-be",
         "health_path": "/health",
         "develop": {
@@ -848,6 +853,7 @@
       "so360-maintenance-fe": {
         "kind": "vite-mfe",
         "service_name": "maintenance-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/maintenance",
@@ -866,6 +872,7 @@
       "so360-manufacturing-be": {
         "kind": "backend",
         "service_name": "manufacturing-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-manufacturing-be",
         "health_path": "/health",
         "develop": {
@@ -891,6 +898,7 @@
       "so360-manufacturing-fe": {
         "kind": "vite-mfe",
         "service_name": "manufacturing-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/manufacturing",
@@ -909,6 +917,7 @@
       "so360-marketing-be": {
         "kind": "backend",
         "service_name": "marketing-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-marketing-be",
         "health_path": "/health",
         "develop": {
@@ -935,6 +944,7 @@
       "so360-marketing-fe": {
         "kind": "vite-mfe",
         "service_name": "marketing-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/marketing",
@@ -953,6 +963,7 @@
       "so360-neura-be": {
         "kind": "backend",
         "service_name": "neura-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-neura-be",
         "health_path": "/health",
         "develop": {
@@ -979,6 +990,7 @@
       "so360-neura-fe": {
         "kind": "vite-mfe",
         "service_name": "neura-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/neura",
@@ -997,6 +1009,7 @@
       "so360-people-connect-be": {
         "kind": "backend",
         "service_name": "people-connect-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-people-connect-be",
         "health_path": "/health",
         "develop": {
@@ -1022,6 +1035,7 @@
       "so360-people-connect-fe": {
         "kind": "vite-mfe",
         "service_name": "people-connect-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/people",
@@ -1086,6 +1100,7 @@
       "so360-projects-be": {
         "kind": "backend",
         "service_name": "projects-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-projects-be",
         "health_path": "/health",
         "develop": {
@@ -1112,6 +1127,7 @@
       "so360-projects-fe": {
         "kind": "vite-mfe",
         "service_name": "projects-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/projects",
@@ -1156,6 +1172,7 @@
       "so360-sign-fe": {
         "kind": "vite-mfe",
         "service_name": "sign-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/sign",
@@ -1174,6 +1191,7 @@
       "so360-sign-public-fe": {
         "kind": "vite-mfe",
         "service_name": "sign-public-fe",
+        "old_deploy_disabled": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/s",
           "vite_env": "VITE_BASE_URL=https://dev-cdn.skyoffice360.com/s/\nVITE_SO360_SIGN_API=https://dev-api.skyoffice360.com/sign"
@@ -1191,6 +1209,7 @@
       "so360-signal-be": {
         "kind": "backend",
         "service_name": "signal-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-signal-be",
         "health_path": "/health",
         "develop": {
@@ -1253,6 +1272,7 @@
       "so360-subscription-be": {
         "kind": "backend",
         "service_name": "subscription-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-subscription-be",
         "health_path": "/health",
         "develop": {
@@ -1278,6 +1298,7 @@
       "so360-support-be": {
         "kind": "backend",
         "service_name": "support-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-support-be",
         "health_path": "/health",
         "develop": {
@@ -1304,6 +1325,7 @@
       "so360-support-fe": {
         "kind": "vite-mfe",
         "service_name": "support-fe",
+        "old_deploy_disabled": true,
         "needs_shell_packages": true,
         "develop": {
           "nginx_root": "/var/www/dev-cdn.skyoffice360.com/html/support",
@@ -1322,6 +1344,7 @@
       "so360-timesheet-be": {
         "kind": "backend",
         "service_name": "timesheet-be",
+        "old_deploy_disabled": true,
         "service_dir": "/github/neonbee/so360-timesheet-be",
         "health_path": "/health",
         "develop": {
