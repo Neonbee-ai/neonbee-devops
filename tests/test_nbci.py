@@ -238,13 +238,15 @@ class Workflows(unittest.TestCase):
                 with self.subTest(f=f):
                     self.assertIn('continue-on-error: true', m.group(1))
 
-    def test_given_the_legacy_deploy_job_then_it_stays_on_the_runner_vm_and_never_on_nb_deploy_v2(self):
-        # The build/ship split is not merged: build-deploy still holds the keys, so it keeps the legacy runner-vm lane.
+    def test_deploy_job_builds_on_the_routed_lane_and_ships_on_the_deploy_runner(self):
+        # Phase 6 step 6: the build holds no deploy keys, so it takes the routed nb-ci lane (a Spot preemption only
+        # fails the build); the ship job holds the keys and runs on the one deploy runner.
         t = wf('neonbee-deploy-prod.yml')
-        self.assertIn("""deploy_runs_on: '["self-hosted","runner-vm"]'""", t)
-        self.assertNotIn('runs-on: [self-hosted, nb-deploy-v2]', t)
+        self.assertNotIn('deploy_runs_on', t)
         bd = t[t.index('  build-deploy:\n'):]
-        self.assertIn('runs-on: ${{ fromJSON(needs.route.outputs.deploy_runs_on) }}', bd[:bd.index('\n    steps:')])
+        self.assertIn('runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}', bd[:bd.index('\n    steps:')])
+        sh = t[t.index('  ship:\n'):]
+        self.assertIn('runs-on: [self-hosted, nb-deploy-v2]', sh[:sh.index('\n    steps:')])
 
     def test_old_ha_vm_canary_is_gone(self):
         self.assertNotIn('NB_DEPLOY_CANARY', wf('neonbee-deploy-prod.yml'))

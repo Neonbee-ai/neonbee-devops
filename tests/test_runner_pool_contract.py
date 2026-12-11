@@ -36,27 +36,67 @@ CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-ci]", DEPLOY_V2, "[
                   "[self-hosted, nb-ci, nb-size-s]")     # small class: deploy.yml fetch/security (Pulse b4a3b772)
 # nb-pool: label on Contabo runner-vm + burst runners; the only burst lane since Phase 6 step 7 dropped lane-burst.
 LANES = {'["self-hosted","nb-ci"]', '["self-hosted","nb-pool"]'}
-# Jobs that still hold deploy keys off nb-deploy-v2, or still build in the same job: legacy files, allowed until
-# step 5/6 (split into build on nb-ci + ship on nb-deploy-v2). Shrink this list, never grow it.
+# Jobs that still hold deploy keys off nb-deploy-v2, or still build in the same job. Shrink this list, never grow it.
+# Steps 5/6 split the legacy repo deploys (vite-mfe/backend/nextjs/prod) and moved rollback; what is left is not a
+# legacy repo deploy, or has its own migration (listed in the step 5/6 PR):
 LEGACY_KEY_JOBS = {
-    ("neonbee-deploy-backend.yml", "build-deploy"),     # until step 5/6
-    ("neonbee-deploy-nextjs.yml", "build-deploy"),      # until step 5/6
-    ("neonbee-deploy-preview.yml", "build-deploy"),     # until step 5/6
-    ("neonbee-deploy-prod.yml", "build-deploy"),        # until step 5/6
-    ("neonbee-deploy-vite-mfe.yml", "build-deploy"),    # until step 5/6
-    ("neonbee-rollback.yml", "rollback"),               # until step 5/6
-    ("neonbee-ha-bootstrap.yml", "bootstrap"),          # until step 5/6
-    ("neonbee-ha-env-patch.yml", "patch"),              # until step 5/6
-    ("neonbee-ha-parity-check.yml", "parity"),          # until step 5/6
-    ("neonbee-ha-populate.yml", "populate"),            # until step 5/6
-    ("neonbee-preview-teardown.yml", "teardown"),       # until step 5/6
-    ("neonbee-tools-provision.yml", "nginx"),           # until step 5/6
-    ("preview-reconcile.yml", "reconcile"),             # until step 5/6
+    ("neonbee-deploy-preview.yml", "build-deploy"),     # preview builds PR branches; own split with the preview slots
+    ("neonbee-ha-bootstrap.yml", "bootstrap"),          # owner-run HA ops: no repo code, moves with step 7
+    ("neonbee-ha-env-patch.yml", "patch"),              # owner-run HA ops: no repo code, moves with step 7
+    ("neonbee-ha-parity-check.yml", "parity"),          # owner-run HA ops: no repo code, moves with step 7
+    ("neonbee-ha-populate.yml", "populate"),            # owner-run HA ops: no repo code, moves with step 7
+    ("neonbee-preview-teardown.yml", "teardown"),       # preview slot ops: no repo code, moves with the preview split
+    ("neonbee-tools-provision.yml", "nginx"),           # tools VM provisioning: no repo code, moves with step 7
+    ("preview-reconcile.yml", "reconcile"),             # preview slot ops: no repo code, moves with the preview split
 }
+# Phase 6 steps 5/6: legacy reusable deploys split into build-deploy (routed nb-ci lane, builds, uploads one artifact,
+# no deploy keys) + ship (nb-deploy-v2, downloads it, rsync/pm2/nginx/CF purge, no repo code).
+SPLIT = ("neonbee-deploy-vite-mfe.yml", "neonbee-deploy-backend.yml", "neonbee-deploy-nextjs.yml",
+         "neonbee-deploy-prod.yml")
+# a reusable workflow's ship job runs only for these caller events (never a pull request)
+SHIP_EVENTS = "contains(fromJSON('[\"push\",\"workflow_dispatch\",\"repository_dispatch\"]'), github.event_name)"
 KEY_RE = re.compile(r"secrets\.[A-Z0-9_]*SSH[A-Z0-9_]*|ssh-agent|PROD_SERVER_IP")
 # repo code: a package manager, or node running a file (node -p process.versions.* = the ABI probe, no repo file)
 REPO_CODE_RE = re.compile(r"\b(npm|npx|yarn|pnpm)\b|(?:^[ \t]*|[;&|(][ \t]*|\$\([ \t]*)node\s+(?!-p process\.versions\.)", re.M)
 PR_TRIGGERS = ("pull_request", "pull_request_target", "workflow_call", "issue_comment", "merge_group")
+
+
+def local_code(text):
+    """Job text minus what runs on the target VM, not on the runner: heredoc bodies fed to ssh, quoted ssh command
+    strings, and _REMOTE_* scripts (env values copied to the VM and run there)."""
+    lines, out, i = text.split("\n"), [], 0
+    quoted = r"\"(?:\\.|[^\"\\])*\"|'[^']*'"
+    while i < len(lines):
+        line = lines[i]
+        m = re.match(r"^( *)_REMOTE_[A-Z0-9_]*: [|>]", line)
+        if m:
+            i += 1
+            while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > len(m.group(1))):
+                i += 1
+            continue
+        if re.search(r"\bssh\b", line) and not line.lstrip().startswith("#"):
+            h = re.search(r"<<-?\s*['\"]?([A-Za-z_]+)['\"]?", line)
+            if h:
+                out.append(re.sub(quoted, '""', line))
+                i += 1
+                while i < len(lines) and lines[i].strip() != h.group(1):
+                    i += 1
+                i += 1
+                continue
+            joined = line
+            while len(re.findall(r'(?<!\\)"', joined)) % 2 and i + 1 < len(lines):
+                i += 1
+                joined += "\n" + lines[i]
+            out.append(re.sub(quoted, '""', joined))
+            i += 1
+            continue
+        out.append(line)
+        i += 1
+    return "\n".join(out)
+
+
+def job_named(path, name):
+    return dict(jobs_of(path))[name]
 
 
 def route_text(path):
@@ -101,7 +141,8 @@ class GivenTheOrgWorkflows(unittest.TestCase):
             for target in runs_on(path):
                 with self.subTest(workflow=name):
                     self.assertIn(target.strip(), (RUNNER_VM, CTL, ROUTER, ROUTED, FROM_CALLER, DEPLOY)
-                                  + (CENTRAL_PINNED if name in ('deploy.yml', 'gate.yml') else ()))
+                                  + (CENTRAL_PINNED if name in ('deploy.yml', 'gate.yml') else ())
+                                  + ((DEPLOY_V2,) if name in SPLIT + ("neonbee-rollback.yml",) else ()))
 
     def test_given_the_e2_micro_controller_then_only_the_central_gate_and_deploy_jobs_may_run_on_nb_ctl(self):
         # 2026-12-11 14:00Z: load 15, 424 MB swap, 60-min route queue with ~5 repos' route/notify on nb-ctl
@@ -215,8 +256,11 @@ class GivenTheDeployKeys(unittest.TestCase):
                 if DEPLOY_V2 not in text:
                     continue
                 found += 1
+                code = local_code(text)
                 with self.subTest(workflow=os.path.basename(path), job=job):
-                    self.assertIsNone(REPO_CODE_RE.search(text), REPO_CODE_RE.search(text) and REPO_CODE_RE.search(text).group(0))
+                    self.assertIsNone(REPO_CODE_RE.search(code), REPO_CODE_RE.search(code) and REPO_CODE_RE.search(code).group(0))
+                    if "actions/checkout" in text:
+                        self.assertIn("path: devops", text)    # only neonbee-devops itself, never the caller repo
                     self.assertNotIn("repository:", text)      # checks out only neonbee-devops itself (path: devops)
                     self.assertNotRegex(text, r"\bworking-directory: app\b")
         self.assertGreater(found, 0)
@@ -228,6 +272,12 @@ class GivenTheDeployKeys(unittest.TestCase):
             with self.subTest(workflow=os.path.basename(path)):
                 on = triggers(path)
                 self.assertTrue(on)
+                if on == {"workflow_call"}:
+                    # reusable (legacy split): the caller's event decides, so every deploy-runner job filters it
+                    for job, text in jobs_of(path):
+                        if DEPLOY_V2 in text:
+                            self.assertIn(SHIP_EVENTS, re.search(r"\n    if: (.*)", text).group(1), job)
+                    continue
                 self.assertEqual(on & set(PR_TRIGGERS), set())
                 self.assertLessEqual(on, {"push", "repository_dispatch", "workflow_dispatch"})
 
@@ -237,6 +287,14 @@ class GivenTheDeployKeys(unittest.TestCase):
                 if re.search(r"\n    runs-on: \[self-hosted, nb-ci[\],]", text):
                     with self.subTest(workflow=os.path.basename(path), job=job):
                         self.assertIsNone(KEY_RE.search(text))
+
+    def test_given_a_remote_command_then_only_the_runner_side_counts_as_repo_code(self):
+        job = ('      - run: |\n          ssh root@$IP "cd /x && npm install --omit=dev"\n'
+               '          ssh root@$IP "bash -s" << \'EOS\'\n            node -e 1\n          EOS\n'
+               '        env:\n          _REMOTE_DEPLOY: |\n            npm start\n          OTHER: 1\n')
+        self.assertIsNone(REPO_CODE_RE.search(local_code(job)))
+        self.assertIn("OTHER: 1", local_code(job))
+        self.assertIsNotNone(REPO_CODE_RE.search(local_code(job + "          npm run build\n")))
 
     def test_given_the_router_then_it_never_routes_to_a_deploy_label(self):
         action = open(os.path.join(ROOT, ".github", "actions", "nb-route", "action.yml")).read()
@@ -288,3 +346,45 @@ class GivenLegacyOverflowCost(unittest.TestCase):
         legacy = next(c for c in self.CLASSES if c["name"] == "legacy")
         self.assertGreater(legacy["slots"], 1)
         self.assertEqual(legacy["machine"], "e2-standard-8")
+
+
+class GivenTheSplitLegacyDeploys(unittest.TestCase):
+    """Phase 6 steps 5/6: build-deploy builds on nb-ci with no deploy keys; ship deploys its artifact on nb-deploy-v2."""
+
+    def test_given_a_legacy_deploy_then_the_build_job_takes_the_routed_lane_and_holds_no_deploy_keys(self):
+        for name in SPLIT:
+            build = job_named(os.path.join(ROOT, ".github", "workflows", name), "build-deploy")
+            with self.subTest(workflow=name):
+                self.assertEqual(re.findall(r"\n    runs-on: (.*)", build), [ROUTED])
+                self.assertIsNone(KEY_RE.search(build), KEY_RE.search(build) and KEY_RE.search(build).group(0))
+                self.assertNotRegex(build, r"secrets\.(SERVER_IP|HA_VM_IP|STOREFRONT_PROD_IP)\b|known_hosts")
+                self.assertNotIn("concurrency:", build)     # the deploy lock lives on ship
+
+    def test_given_a_legacy_deploy_then_ship_deploys_exactly_the_artifact_build_uploaded(self):
+        for name in SPLIT:
+            path = os.path.join(ROOT, ".github", "workflows", name)
+            build, ship = job_named(path, "build-deploy"), job_named(path, "ship")
+            with self.subTest(workflow=name):
+                up = re.search(r"uses: actions/upload-artifact@[^\n]*\n(?:        .*\n)*?          name: (nb-ship-\S+)", build)
+                down = re.search(r"uses: actions/download-artifact@[^\n]*\n(?:        .*\n)*?          name: (\S+)", ship)
+                self.assertEqual(up.group(1), down.group(1))
+                self.assertEqual(re.findall(r"\n    runs-on: (.*)", ship), [DEPLOY_V2])
+                self.assertRegex(ship, r"\n    needs: \[build-deploy\]\n")
+                self.assertIn("needs.build-deploy.result == 'success'", ship)
+                self.assertRegex(ship, r"\n    concurrency:\n      group: neonbee-")
+                self.assertNotIn("actions/checkout", ship)
+                self.assertNotIn("webfactory/ssh-agent", ship)
+                self.assertNotIn("~/.ssh/known_hosts", ship)     # per-job known_hosts shim, like deploy.yml
+                self.assertIn('UserKnownHostsFile="%s/known_hosts"', ship)
+
+    def test_given_a_legacy_deploy_then_notify_still_reports_the_ship_result(self):
+        for name in SPLIT:
+            notify = job_named(os.path.join(ROOT, ".github", "workflows", name), "notify")
+            with self.subTest(workflow=name):
+                self.assertRegex(notify, r"\n    needs: \[[^\]]*build-deploy, ship\]")
+
+    def test_given_the_rollback_then_it_runs_on_the_deploy_runner_without_repo_code(self):
+        job = job_named(os.path.join(ROOT, ".github", "workflows", "neonbee-rollback.yml"), "rollback")
+        self.assertEqual(re.findall(r"\n    runs-on: (.*)", job), [DEPLOY_V2])
+        self.assertNotIn("~/.ssh/known_hosts", job)
+        self.assertIsNone(REPO_CODE_RE.search(local_code(job)))

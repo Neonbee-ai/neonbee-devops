@@ -90,7 +90,9 @@ on:
 
 jobs:
   rollback:
-    runs-on: [self-hosted, runner-vm]
+    # Phase 6 step 6: holds the deploy keys and only ships (rsync -prev -> live + reload on the VM), so it runs on
+    # the one deploy runner (nb-deploy-v2: ctl-deploy-1, user deployer, no sudo) and runs no repo code.
+    runs-on: [self-hosted, nb-deploy-v2]
     timeout-minutes: 30   # ci/policy.json timeouts_min.rollback
     # Guard: require explicit confirmation word
     if: ${{ github.event.inputs.confirm == 'ROLLBACK' }}
@@ -104,12 +106,27 @@ jobs:
           fi
           echo "Confirmation accepted. Rolling back ${{ github.event.inputs.service }} on ${{ github.event.inputs.environment }}..."
 
-      - name: Setup SSH
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: |
-            ${{ secrets.CONTABO_SSH_KEY }}
-            ${{ secrets.DIGITALOCEAN_SSH_KEY }}
+      - name: Setup SSH (per-job known_hosts, same shim as deploy.yml)
+        env:
+          NB_SSH_KEY_1: ${{ secrets.CONTABO_SSH_KEY }}
+          NB_SSH_KEY_2: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
+        run: |
+          # Per-job known_hosts: the long-lived deploy runner keeps ~/.ssh across jobs, so host keys appended there go
+          # stale after a VM rebuild ("host identification changed"). An ssh shim first on PATH (GITHUB_PATH, so every
+          # later step incl. rsync's ssh) pins UserKnownHostsFile to this job's RUNNER_TEMP.
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          mkdir -p "$RUNNER_TEMP/nb-ssh-bin"
+          printf '#!/bin/sh\nexec /usr/bin/ssh -o UserKnownHostsFile="%s/known_hosts" "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/nb-ssh-bin/ssh"
+          chmod 755 "$RUNNER_TEMP/nb-ssh-bin/ssh"
+          echo "$RUNNER_TEMP/nb-ssh-bin" >> "$GITHUB_PATH"
+          touch "$RUNNER_TEMP/known_hosts"
+          eval "$(ssh-agent -s)"
+          for k in "$NB_SSH_KEY_1" "$NB_SSH_KEY_2"; do
+            [ -z "$k" ] || printf '%s\n' "$k" | ssh-add - || echo "::warning::a deploy SSH key could not be loaded"
+          done
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          ssh-add -l || { echo "::error::no deploy SSH key could be loaded"; exit 1; }
 
       # ── Service Registry ──────────────────────────────────────────────────
       # Maps every service name → type + VM + paths + PM2/NGINX config
@@ -379,7 +396,7 @@ jobs:
           PORT: ${{ steps.config.outputs.port }}
           HEALTH: ${{ steps.config.outputs.health }}
         run: |
-          ssh-keyscan -H $VM >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H $VM >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
 
           ssh root@$VM "bash -s" << ROLLBACK
             set -e
@@ -423,7 +440,7 @@ jobs:
           VM: ${{ steps.config.outputs.vm }}
           NGINX_ROOT: ${{ steps.config.outputs.nginx_root }}
         run: |
-          ssh-keyscan -H $VM >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H $VM >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
 
           ssh root@$VM "bash -s" << ROLLBACK
             set -e
@@ -459,7 +476,7 @@ jobs:
           PM2_NAME: ${{ steps.config.outputs.pm2_name }}
           PORT: ${{ steps.config.outputs.port }}
         run: |
-          ssh-keyscan -H $VM >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H $VM >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
 
           ssh root@$VM "bash -s" << ROLLBACK
             set -e
@@ -500,7 +517,7 @@ jobs:
           SERVICE: ${{ github.event.inputs.service }}
           ENV: ${{ github.event.inputs.environment }}
         run: |
-          ssh-keyscan -H $TOOLS_VM >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H $TOOLS_VM >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
           TS=$(date -u +%s)
 
           ssh root@$TOOLS_VM "

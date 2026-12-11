@@ -268,9 +268,6 @@ jobs:
     outputs:
       runs_on: ${{ steps.route.outputs.runs_on }}
       prior_pass: ${{ steps.route.outputs.prior_pass }}
-      # deploy jobs: standard (non-Spot) nb-ci VMs in auto mode, a preemption cannot leave a partial deploy
-      # deploy = one job on a fresh standard (non-Spot) VM, never a shared packed slot (class legacy-prod)
-      deploy_runs_on: '["self-hosted","runner-vm"]'   # legacy deploy builds repo code and keeps its keys in-job: never nb-deploy-v2 (ship-only)
     steps:
       # lane + prior-pass reuse: one shared copy in .github/actions/nb-route (was copied into 6 workflows)
       - id: route
@@ -1020,13 +1017,12 @@ jobs:
     needs: [route, gate, security, contract-tests, integration-tests]
     # tiers may be skipped only when route proved an identical, passing PR run (prior_pass); a failed tier always blocks
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && needs.route.outputs.prior_pass == 'true')) && (needs.security.result == 'success' || (needs.security.result == 'skipped' && needs.route.outputs.prior_pass == 'true')) && (needs.contract-tests.result == 'success' || (needs.contract-tests.result == 'skipped' && needs.route.outputs.prior_pass == 'true')) && (needs.integration-tests.result == 'success' || (needs.integration-tests.result == 'skipped' && needs.route.outputs.prior_pass == 'true')) }}
-    # Linux only: the Mac Mini gate runners also carry `contabo` (they run the
-    # gate), but this job builds + rsyncs to the VMs and assumes a Linux host.
-    runs-on: ${{ fromJSON(needs.route.outputs.deploy_runs_on) }}
+    # Phase 6 step 5/6: builds repo code on the routed nb-ci lane and uploads the built output; holds NO deploy
+    # keys / server IPs. The `ship` job below deploys it from the one deploy runner (nb-deploy-v2).
+    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     timeout-minutes: 25
-    concurrency:
-      group: neonbee-deploy-${{ inputs.service_name }}-${{ github.ref_name }}
-      cancel-in-progress: false
+    outputs:
+      start: ${{ steps.timing.outputs.start }}
     steps:
       - uses: actions/checkout@v4.3.1
 
@@ -1170,14 +1166,79 @@ jobs:
           nb_nm_install "--legacy-peer-deps --include=dev"
           npm run build
 
-      - name: Setup SSH agent
+      # ── Ship artifact (Phase 6 step 5/6) ─────────────────────────────────
+      # Exactly the paths the ship job rsyncs, so the deploy runner needs no checkout and runs no repo code.
+      - name: Stage the ship artifact (built output only)
+        if: (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/qa')
+        shell: bash
+        env:
+          KIND: backend
         run: |
+          set -euo pipefail
+          case "$KIND" in
+            backend)  want="dist package.json package-lock.json"; must=dist ;;
+            vite-mfe) want="dist"; must=dist ;;
+            nextjs)   want=".next public package.json package-lock.json next.config.ts next.config.mjs"; must=.next ;;
+            *) echo "::error::unknown deploy kind $KIND"; exit 1 ;;
+          esac
+          [ -d "$must" ] || { echo "::error::$must/ was not built - nothing to ship"; exit 1; }
+          paths=""
+          for p in $want; do [ -e "$p" ] && paths="$paths $p"; done
+          # .next/cache is the build cache, never served; it would only bloat the artifact on the 1 GB deploy runner
+          tar --exclude=.next/cache -czf "$RUNNER_TEMP/nb-ship.tgz" $paths
+          du -h "$RUNNER_TEMP/nb-ship.tgz"
+      - uses: actions/upload-artifact@v4.6.2
+        if: (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/qa')
+        with:
+          name: nb-ship-be-${{ inputs.service_name }}
+          path: ${{ runner.temp }}/nb-ship.tgz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # ── Ship (Phase 6 step 5/6): deploy the artifact built above ────────────
+  # Holds the deploy secrets (SSH keys, server IPs) and runs NO repo code: no checkout, no npm/npx/node on the
+  # runner (remote commands run on the VM exactly as before). nb-deploy-v2 = ctl-deploy-1, the one deploy runner
+  # (controller VM, user deployer, no sudo). Only push / workflow_dispatch / repository_dispatch callers reach it.
+  # tests/test_runner_pool_contract.py keeps build-deploy and ship apart.
+  ship:
+    needs: [build-deploy]
+    if: ${{ !cancelled() && needs.build-deploy.result == 'success' && contains(fromJSON('["push","workflow_dispatch","repository_dispatch"]'), github.event_name) && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/qa') }}
+    runs-on: [self-hosted, nb-deploy-v2]
+    timeout-minutes: 25
+    concurrency:
+      group: neonbee-deploy-${{ inputs.service_name }}-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Clean the workspace (long-lived runner keeps the previous job's files)
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: nb-ship-be-${{ inputs.service_name }}
+          path: ${{ runner.temp }}/nb-ship
+      - name: Extract the artifact into the workspace
+        run: tar -xzf "$RUNNER_TEMP/nb-ship/nb-ship.tgz" -C "$GITHUB_WORKSPACE"
+      - name: SSH agent (per-job known_hosts, same shim as deploy.yml)
+        env:
+          NB_SSH_KEY_1: ${{ secrets.CONTABO_SSH_KEY }}
+          NB_SSH_KEY_2: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
+        run: |
+          # Per-job known_hosts: the long-lived deploy runner keeps ~/.ssh across jobs, so host keys appended there go
+          # stale after a VM rebuild ("host identification changed"). An ssh shim first on PATH (GITHUB_PATH, so every
+          # later step incl. rsync's ssh) pins UserKnownHostsFile to this job's RUNNER_TEMP.
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          mkdir -p "$RUNNER_TEMP/nb-ssh-bin"
+          printf '#!/bin/sh\nexec /usr/bin/ssh -o UserKnownHostsFile="%s/known_hosts" "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/nb-ssh-bin/ssh"
+          chmod 755 "$RUNNER_TEMP/nb-ssh-bin/ssh"
+          echo "$RUNNER_TEMP/nb-ssh-bin" >> "$GITHUB_PATH"
+          touch "$RUNNER_TEMP/known_hosts"
           eval "$(ssh-agent -s)"
-          echo "${{ secrets.CONTABO_SSH_KEY }}" | ssh-add -
-          echo "${{ secrets.DIGITALOCEAN_SSH_KEY }}" | ssh-add - 2>/dev/null || true
+          for k in "$NB_SSH_KEY_1" "$NB_SSH_KEY_2"; do
+            [ -z "$k" ] || printf '%s\n' "$k" | ssh-add - || echo "::warning::a deploy SSH key could not be loaded"
+          done
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          ssh-add -l || { echo "::error::no deploy SSH key could be loaded"; exit 1; }
 
       # ── Dev ──────────────────────────────────────────────────────────────
       - name: Deploy to Dev
@@ -1189,7 +1250,7 @@ jobs:
           PORT: ${{ inputs.port_dev }}
           HEALTH: ${{ inputs.health_path }}
         run: |
-          ssh-keyscan -H $SERVER_IP >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H $SERVER_IP >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
           if [ -z "${{ secrets.SUPABASE_URL_DEV }}" ]; then
             echo "::warning title=Dev is on the PRODUCTION database::No SUPABASE_URL_DEV secret — ${{ inputs.service_name }} (dev) reads and writes production data. Anything you create while testing on dev is real."
             {
@@ -1420,7 +1481,7 @@ jobs:
 
           TOOLS=${{ secrets.INTERNAL_TOOLS_VM }}
           if [ -n "$TOOLS" ]; then
-            ssh-keyscan -H $TOOLS >> ~/.ssh/known_hosts 2>/dev/null
+            ssh-keyscan -H $TOOLS >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
             TS=$(date -u +%s)
             ssh root@$TOOLS "
               printf 'deploy_active_slot{service=\"${{ inputs.service_name }}\",slot=\"${NEW_SLOT}\",env=\"dev\",commit=\"${GITHUB_SHA:0:8}\"} 1\n' | \
@@ -1439,7 +1500,7 @@ jobs:
           PORT: ${{ inputs.port_staging }}
           HEALTH: ${{ inputs.health_path }}
         run: |
-          ssh-keyscan -H $SERVER_IP >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H $SERVER_IP >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
 
           case "$SERVICE_DIR" in
             /github/neonbee/*) SERVICE_DIR="/github/neonbee-staging/${SERVICE_DIR#/github/neonbee/}" ;;
@@ -1657,7 +1718,7 @@ jobs:
 
           TOOLS=${{ secrets.INTERNAL_TOOLS_VM }}
           if [ -n "$TOOLS" ]; then
-            ssh-keyscan -H $TOOLS >> ~/.ssh/known_hosts 2>/dev/null
+            ssh-keyscan -H $TOOLS >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
             TS=$(date -u +%s)
             ssh root@$TOOLS "
               printf 'deploy_active_slot{service=\"${{ inputs.service_name }}\",slot=\"${NEW_SLOT}\",env=\"staging\",commit=\"${GITHUB_SHA:0:8}\"} 1\n' | \
@@ -1671,7 +1732,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          DURATION=$(( $(date +%s) - ${{ steps.timing.outputs.start }} ))
+          DURATION=$(( $(date +%s) - ${{ needs.build-deploy.outputs.start }} ))
           STATUS="${{ job.status }}"
           TOOLS=${{ secrets.INTERNAL_TOOLS_VM }}
           ssh root@$TOOLS "
@@ -1694,7 +1755,7 @@ jobs:
     # Never gates anything: a failed or lost notify must not turn the run red or skip the caller's
     # deploy-aws job (2026-11-26: accounting-fe + folio-fe kept old CDN files).
     continue-on-error: true
-    needs: [gate, security, contract-tests, integration-tests, build-deploy]
+    needs: [gate, security, contract-tests, integration-tests, build-deploy, ship]
     if: always()
     runs-on: [self-hosted, nb-route]
     steps:
