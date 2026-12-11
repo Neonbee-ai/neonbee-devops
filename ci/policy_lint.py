@@ -16,7 +16,7 @@ import os, re, sys
 ROOTS = ('runner', 'scripts', '.github')
 EXTS = ('.py', '.sh', '.yml', '.yaml', '.mjs', '.js', '.service')
 SKIP_DIRS = {'__pycache__', 'node_modules', '.git'}
-NBCI_LABEL = re.compile(r'^(runner-vm|nb-[a-z]+|nbci[\w-]*)$')
+NBCI_LABEL = re.compile(r'^(runner-vm|nb-[a-z]+(?:-[a-z0-9]+)*|nbci[\w-]*)$')
 BAD_LABEL = re.compile(r'ubuntu-latest|macmini|mac-mini|contabo|\bmini\b|macos', re.I)
 # names of lifecycle / time / cost knobs
 WORD = (r'idle|life(?:time)?|max_?run|timeout|_cap\b|\bcap_|daily_cap|per_target_daily_cap|retr(?:y|ies)|attempts?|backoff|grace|ttl|max_?age|'

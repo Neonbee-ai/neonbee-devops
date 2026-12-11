@@ -1259,6 +1259,9 @@ def tick(gh, gcp, st, mode='scale'):
     if fb.get('runner') and fb['runner'] in rby and not L.external_runner(fb['runner']):
         set_fallback(gh, rby[fb['runner']], st['fallback'], fb['labels'])
     # alerts: long queue, bypass
+    for j in L.late_deploy_runner_jobs(jobs, now):     # no class serves nb-deploy-v2: a dead deploy runner fails silently
+        notify(st, 'deploy runner queue: %s / %s (job %s) has waited %d min for nb-deploy-v2 - is ctl-deploy-1 on the controller VM down or OOM-killed? (labels %s)' % (
+            j['repo'], j['name'], j['id'], (now - j['created']) // 60, j['labels']), key='deploy-runner:%s' % j['id'], window_s=3 * 86400)
     late = []
     for j in jobs:
         c = L.class_for(j['labels'], classes)
