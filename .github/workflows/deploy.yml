@@ -106,7 +106,7 @@ jobs:
     needs: [route]
     if: needs.route.outputs.current == 'true'
     # Small class (2 vCPU Spot): runs no repo code and no npm, ~10 s; an 8-vCPU gate VM made it queue behind quota (Pulse b4a3b772).
-    runs-on: [self-hosted, nb-auto, nb-size-s]
+    runs-on: [self-hosted, nb-ci, nb-size-s]
     timeout-minutes: 10
     permissions:
       contents: read
@@ -180,7 +180,7 @@ jobs:
   unit:
     needs: [route, fetch]
     if: needs.route.outputs.current == 'true'
-    runs-on: [self-hosted, nb-auto]
+    runs-on: [self-hosted, nb-ci]
     timeout-minutes: 35
     permissions: {}
     steps:
@@ -225,7 +225,7 @@ jobs:
     needs: [route, fetch]
     if: needs.route.outputs.current == 'true'
     # Small class (2 vCPU Spot): npm audit + gitleaks only, ~7 s; unit/build stay on the gate class (Pulse b4a3b772).
-    runs-on: [self-hosted, nb-auto, nb-size-s]
+    runs-on: [self-hosted, nb-ci, nb-size-s]
     timeout-minutes: 15
     permissions: {}
     steps:
@@ -247,7 +247,7 @@ jobs:
   build:
     needs: [route, fetch, unit, security]
     if: needs.route.outputs.current == 'true'
-    runs-on: [self-hosted, nb-auto]
+    runs-on: [self-hosted, nb-ci]
     timeout-minutes: 25
     permissions: {}
     env:
@@ -349,9 +349,11 @@ jobs:
   deploy:
     needs: [route, build]
     if: needs.route.outputs.current == 'true'
-    runs-on: [self-hosted, nb-deploy]
+    runs-on: [self-hosted, nb-deploy-v2]
     timeout-minutes: 15
     # Holds the deploy secrets (SSH key, server IPs). Runs NO repo code: it only ships the artifact built above.
+    # nb-deploy-v2 = the one deploy runner (nbci-deploy-1, user deployer, no sudo, controller VM; Phase 6). Repo code
+    # (fetch/unit/security/build) runs on nb-ci; tests/test_runner_pool_contract.py keeps the two apart.
     env:
       CFG: ${{ needs.route.outputs.cfg }}
       MODE: ${{ needs.route.outputs.mode }}
