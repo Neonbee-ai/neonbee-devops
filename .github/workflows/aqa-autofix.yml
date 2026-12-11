@@ -28,7 +28,7 @@ env:
   AQA_AUTOFIX_KIT_USD: '2'
 jobs:
   plan:
-    runs-on: [self-hosted, nb-ctl]
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 10
     outputs:
       product: ${{ steps.plan.outputs.product }}
@@ -75,7 +75,7 @@ jobs:
   human:
     needs: plan
     if: needs.plan.outputs.human == 'true' && vars.AQA_AUTOFIX != 'off' && vars.AQA_AUTOFIX != ''
-    runs-on: [self-hosted, nb-ctl]
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

@@ -22,7 +22,8 @@ WORKFLOWS = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")
 EVERY_RUNNER = {"cleanup-runner-workspace.yml"}
 RUNNER_VM = "[self-hosted, runner-vm]"
 ROUTER = "[self-hosted, nb-route]"
-# route/notify and the light devops checks: the controller's nb-ctl runners for every repo (Phase 6 step 8: no NB_CI_MODE switch)
+# the controller's nb-ctl runners: only central gate.yml route/verdict, deploy.yml route and rare ops jobs (route/notify of the
+# reusable workflows run on ROUTER = nb-route: contabo-ci-* + contabo-ci-route-1, never the e2-micro controller)
 CTL = "[self-hosted, nb-ctl]"
 ROUTED = "${{ fromJSON(needs.route.outputs.runs_on) }}"
 # Reusable deploy workflows: the caller's route job picks the lane and passes it in as runs_on.
@@ -102,13 +103,18 @@ class GivenTheOrgWorkflows(unittest.TestCase):
                     self.assertIn(target.strip(), (RUNNER_VM, CTL, ROUTER, ROUTED, FROM_CALLER, DEPLOY)
                                   + (CENTRAL_PINNED if name in ('deploy.yml', 'gate.yml') else ()))
 
-    def test_when_a_job_is_routed_then_its_workflow_has_a_route_job_on_the_router(self):
+    def test_given_the_e2_micro_controller_then_only_the_central_gate_and_deploy_jobs_may_run_on_nb_ctl(self):
+        # 2026-12-11 14:00Z: load 15, 424 MB swap, 60-min route queue with ~5 repos' route/notify on nb-ctl
+        on_ctl = sorted(os.path.basename(p) for p in WORKFLOWS if CTL in open(p).read())
+        self.assertEqual(on_ctl, ["deploy.yml", "gate.yml"])
+
+    def test_when_a_job_is_routed_then_its_workflow_has_a_route_job_on_nb_route_not_the_controller(self):
         for path in WORKFLOWS:
             text = open(path).read()
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
-                self.assertRegex(text, r"\n  route:\n(?:    .*\n)*?    runs-on: \[self-hosted, nb-ctl\]\n")
+                self.assertRegex(text, r"\n  route:\n(?:    .*\n)*?    runs-on: \[self-hosted, nb-route\]\n")
 
     def test_when_a_job_is_routed_then_it_needs_the_route_job_directly(self):
         for path in WORKFLOWS:

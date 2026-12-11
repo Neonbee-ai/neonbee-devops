@@ -263,7 +263,7 @@ jobs:
   # a label on both Contabo runner-vm and burst runners, so whichever is free first takes them.
   # gcp-burst.sh watch flips NB_BURST to off when org active jobs drop below the threshold.
   route:
-    runs-on: [self-hosted, nb-ctl]
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 5
     outputs:
       runs_on: ${{ steps.route.outputs.runs_on }}
@@ -1696,7 +1696,7 @@ jobs:
     continue-on-error: true
     needs: [gate, security, contract-tests, integration-tests, build-deploy]
     if: always()
-    runs-on: [self-hosted, nb-ctl]
+    runs-on: [self-hosted, nb-route]
     steps:
       - name: Post pipeline result to Teams
         env:
