@@ -97,17 +97,27 @@ unset REG_TOKEN
 # killed, under memory pressure. ExecStartPre '+' runs as root: re-adds the metadata-server block after a reboot.
 mkdir -p "/etc/systemd/system/$SVC.d"
 umask 022
-cat > "/etc/systemd/system/$SVC.d/nb-deploy.conf" <<EOF
+DROPIN="/etc/systemd/system/$SVC.d/nb-deploy.conf"
+cat > "$DROPIN.new" <<EOF
 [Service]
 ExecStartPre=+/bin/sh -c 'iptables -C OUTPUT -m owner --uid-owner $U -d $MD -j REJECT 2>/dev/null || iptables -A OUTPUT -m owner --uid-owner $U -d $MD -j REJECT'
 CPUWeight=50
 IOWeight=50
 Nice=5
 MemoryHigh=400M
+MemoryMax=600M
 EOF
+# MemoryMax: if memory still runs out, the OOM killer takes this runner's cgroup, not the controller loop.
+CHANGED=0
+cmp -s "$DROPIN.new" "$DROPIN" 2>/dev/null || CHANGED=1
+mv "$DROPIN.new" "$DROPIN"
 systemctl daemon-reload
 systemctl enable "$SVC" >/dev/null 2>&1 || true
-systemctl is-active --quiet "$SVC" || systemctl start "$SVC"
+if [ "$CHANGED" = 1 ] && systemctl is-active --quiet "$SVC"; then
+  systemctl restart "$SVC"          # a re-run with a changed drop-in must take effect (new limits / iptables pre-step)
+else
+  systemctl is-active --quiet "$SVC" || systemctl start "$SVC"
+fi
 
 # checks: the service user is deployer, it cannot sudo, and it cannot read the controller's secrets or ghr's runners
 [ "$(systemctl show -p User --value "$SVC")" = "$U" ] || die "$SVC does not run as $U"

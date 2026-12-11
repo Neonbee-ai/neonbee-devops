@@ -4,7 +4,7 @@ set -euxo pipefail
 cd /tmp
 export DEBIAN_FRONTEND=noninteractive
 V=2.338.2; GL=8.30.1; SLOTS=${SLOTS:-6}
-LABELS=nb-auto,nb-deploy,nb-size-s,runner-vm,nb-route,lane-dev,lane-prod,lane-burst,nb-pool,contabo,browsers
+LABELS=nb-auto,nb-ci,nb-deploy,nb-size-s,runner-vm,nb-route,lane-dev,lane-prod,lane-burst,nb-pool,contabo,browsers
 apt-get update -q
 apt-get install -yq git rsync jq curl unzip zip build-essential openssh-client python3 python3-pip python3-venv ca-certificates ufw
 command -v node >/dev/null || { curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -yq nodejs; }

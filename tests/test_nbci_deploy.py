@@ -1570,3 +1570,28 @@ class LiveOnDevBatch11(unittest.TestCase):
         # given inventory-be (GRN/stock postings carry ACCOUNTING_INTERNAL_KEY; VENDOR_BANK_ENC_KEY is inventory's own value)
         for n in ('ACCOUNTING_INTERNAL_KEY', 'VENDOR_BANK_ENC_KEY'):
             self.assertIn(n, self.D_['services']['so360-inventory-be']['extra_env_secrets'], n)
+
+
+class TestShipJobKnownHostsIsPerJob(unittest.TestCase):
+    """Phase 6 review: the long-lived deploy runner must not accumulate host keys in ~/.ssh/known_hosts (a VM rebuild
+    would then fail with 'host identification changed')."""
+
+    @classmethod
+    def setUpClass(cls):
+        import os, yaml
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cls.text = open(os.path.join(root, '.github', 'workflows', 'deploy.yml')).read()
+        steps = yaml.safe_load(cls.text)['jobs']['deploy']['steps']
+        cls.agent = next(s for s in steps if s.get('name') == 'SSH agent')
+
+    def test_given_the_ship_job_when_host_keys_are_scanned_then_none_go_to_the_home_known_hosts(self):
+        self.assertNotIn('~/.ssh/known_hosts', self.text)
+        self.assertIn('ssh-keyscan -H "$SERVER_IP" >> "$RUNNER_TEMP/known_hosts"', self.text)
+
+    def test_given_the_ssh_agent_step_then_an_ssh_shim_pins_the_per_job_file_for_ssh_and_rsync(self):
+        run = self.agent['run']
+        self.assertIn('UserKnownHostsFile="%s/known_hosts"', run)
+        self.assertIn('>> "$GITHUB_PATH"', run)      # rsync -e defaults to ssh from PATH, so it uses the shim too
+
+    def test_given_the_shim_then_it_is_installed_before_the_first_keyscan(self):
+        self.assertLess(self.text.index('nb-ssh-bin'), self.text.index('ssh-keyscan -H'))
