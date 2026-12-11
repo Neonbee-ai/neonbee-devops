@@ -287,6 +287,107 @@ def missed_text(pl):
     return 'missed push deployed by catch-up: %s %s %s (webhook lost; central deploy dispatched now)' % (pl['repo'], pl['branch'], pl['sha'][:7])
 
 
+# ── deploy retry ────────────────────────────────────────────────────────────────────────────────────
+# `last` is written when the dispatch is SENT, so a run that was dispatched but then cancelled before repo code ran
+# looks deployed to the catch-up. 2026-12-10 four central runs lost `route` to its 5-min timeout on the overloaded
+# controller VM; so360-chat-be develop fdbe8a0 (live) was never deployed and nothing retried it. The retry reads the
+# newest central runs ONCE per reconcile (shared by every pair) and re-dispatches the last dispatched sha of a live
+# repo@branch at most deploy.retry_max times when its run did not get past route/fetch (no repo code ran). A red in
+# unit/security/build/deploy is a real failure: it already alerts and is never retried.
+INFRA_JOBS = ('route', 'fetch')         # jobs that run no repo code: a failure/cancel there says nothing about the commit
+
+
+def run_name(policy, repo, branch, sha):
+    """The run-name deploy.yml sets from the dispatch payload (`run-name:`); the retry matches on it."""
+    return '%s %s %s@%s' % (_deploy(policy)['run_name_prefix'], repo, branch, sha)
+
+
+def runs_path(policy):
+    """REST path (actions:read) of the newest central deploy runs started by repository_dispatch: ONE call per reconcile."""
+    d = _deploy(policy)
+    return 'repos/%s/actions/workflows/%s/runs?event=repository_dispatch&per_page=100' % (d['devops_repo'], d['central_workflow'])
+
+
+def latest_run(runs, policy, repo, branch, sha):
+    """Newest run of exactly repo@branch@sha started by the nbci App, or None (a run without the exact name never counts)."""
+    name, actor = run_name(policy, repo, branch, sha), _deploy(policy)['actor_login']
+    mine = [r for r in runs if (r.get('display_title') or '') == name and r.get('event') == 'repository_dispatch'
+            and (r.get('actor') or {}).get('login') == actor]
+    return max(mine, key=lambda r: r.get('id', 0)) if mine else None
+
+
+def infra_only(jobs):
+    """True when the run failed or was cancelled ONLY in route/fetch (no repo code ran). A run with no failed job is not."""
+    bad = [j.get('name') for j in jobs if j.get('conclusion') not in ('success', 'skipped', None)]
+    return bool(bad) and all(n in INFRA_JOBS for n in bad)
+
+
+def retry_failed(gh, policy, last, tries, seen, now, dry, log):
+    """For each live repo@branch, re-dispatch the last dispatched sha once its newest run ended without success in
+    route/fetch only. `tries` (controller state deploy_retry) is {repo@branch@sha: {'n': retries sent, 'run': last run
+    id judged}}: a run is judged once (one jobs call), so a real red or a give-up costs nothing on later reconciles.
+    API calls: 1 list call when a live pair has a dispatched sha, + 1 jobs call per newly finished non-success run,
+    + 1 POST per retry. Never raises. Returns (retried plans, given-up plans)."""
+    pairs = [(r, b) for r, b in catchup_targets(policy) if last.get(last_key(r, b))]
+    if not pairs:
+        return [], []
+    try:
+        runs = (gh(runs_path(policy)) or {}).get('workflow_runs') or []
+    except Exception as e:
+        log('deploy retry: run list failed', str(e)[:200])
+        return [], []
+    cap, retried, gaveup = _deploy(policy)['retry_max'], [], []
+    for repo, branch in pairs:
+        sha = last[last_key(repo, branch)]
+        key = '%s@%s@%s' % (repo, branch, sha)
+        r = latest_run(runs, policy, repo, branch, sha)
+        if not r or r.get('status') != 'completed' or r.get('conclusion') == 'success':
+            continue
+        t = tries.get(key) or {'n': 0, 'run': 0}
+        if t['run'] == r.get('id'):
+            continue                                    # judged already (retried, real red or given up)
+        try:
+            jobs = (gh('repos/%s/actions/runs/%d/jobs?filter=latest&per_page=100' % (_deploy(policy)['devops_repo'], r['id'])) or {}).get('jobs') or []
+        except Exception as e:
+            log('deploy retry: job list failed', key, str(e)[:200])
+            continue
+        pl = {'repo': repo, 'branch': branch, 'sha': sha, 'mode': 'live', 'run': r['id'], 'conclusion': r.get('conclusion'), 'n': t['n']}
+        if not infra_only(jobs):
+            tries[key] = {'n': t['n'], 'run': r['id']}  # real red: it alerts already, never retried
+            continue
+        if t['n'] >= cap:
+            tries[key] = {'n': t['n'], 'run': r['id']}
+            log('deploy retry: cap reached, not retried', key, r['id'])
+            gaveup.append(pl)
+            continue
+        path, body = dispatch_request(pl, policy)
+        if dry:
+            log('DRY deploy retry', key, '->', path, body['event_type'])
+        else:
+            try:
+                gh(path, 'POST', body)
+            except Exception as e:
+                log('deploy retry: dispatch failed', key, str(e)[:200])
+                continue                                # not judged: the next reconcile tries again
+        tries[key] = {'n': t['n'] + 1, 'run': r['id']}
+        seen[key] = now                                 # a late webhook redelivery of this sha stays deduped
+        log('deploy retry dispatched', key, 'after run', r['id'], r.get('conclusion'))
+        retried.append(dict(pl, n=t['n'] + 1))
+    for k in [k for k in tries if k.rsplit('@', 1)[0] not in last or last[k.rsplit('@', 1)[0]] != k.rsplit('@', 1)[1]]:
+        del tries[k]                                    # a newer head was dispatched: forget the older sha
+    return retried, gaveup
+
+
+def retry_text(pl):
+    return 'central deploy retried: %s %s %s (run %s ended %s before repo code ran; retry %d)' % (
+        pl['repo'], pl['branch'], pl['sha'][:7], pl['run'], pl['conclusion'], pl['n'])
+
+
+def gaveup_text(pl):
+    return 'central deploy NOT deployed: %s %s %s (run %s ended %s before repo code ran again after %d retry; not retried, needs a look)' % (
+        pl['repo'], pl['branch'], pl['sha'][:7], pl['run'], pl['conclusion'], pl['n'])
+
+
 # ── artifact layout ─────────────────────────────────────────────────────────────────────────────────
 def layout(kind):
     """What the artifact holds. FE: the contents of dist/ (rsynced onto the nginx root). BE: dist/ + package files +
