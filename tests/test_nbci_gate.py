@@ -465,13 +465,14 @@ class SecretsNeverMeetRepoCode(unittest.TestCase):
                         self.assertNotIn(bad, txt)
 
     def test_given_both_workflows_then_the_labels_are_pinned_gcp_nb_ci_and_no_route_action(self):
-        want = {'route': ['self-hosted', 'nb-ctl'], 'deploy': ['self-hosted', 'nb-deploy']}
+        # Phase 6 steps 3-4: repo code on nb-ci, the ship job on the one deploy runner (nb-deploy-v2)
+        want = {'route': ['self-hosted', 'nb-ctl'], 'deploy': ['self-hosted', 'nb-deploy-v2']}
         per_wf = {('gate', 'verdict'): ['self-hosted', 'nb-ctl'],
-                  ('deploy', 'fetch'): ['self-hosted', 'nb-auto', 'nb-size-s'],       # small class: no repo code (Pulse b4a3b772)
-                  ('deploy', 'security'): ['self-hosted', 'nb-auto', 'nb-size-s']}
+                  ('deploy', 'fetch'): ['self-hosted', 'nb-ci', 'nb-size-s'],       # small class: no repo code (Pulse b4a3b772)
+                  ('deploy', 'security'): ['self-hosted', 'nb-ci', 'nb-size-s']}
         for wf in self.WF:
             for j, d in self.WF[wf]['jobs'].items():
-                default = ['self-hosted', 'nb-untrusted'] if (wf, j) in UNTRUSTED_JOBS else ['self-hosted', 'nb-auto']
+                default = ['self-hosted', 'nb-untrusted'] if (wf, j) in UNTRUSTED_JOBS else ['self-hosted', 'nb-ci']
                 self.assertEqual(d['runs-on'], per_wf.get((wf, j), want.get(j, default)), '%s.%s' % (wf, j))
             self.assertNotIn('nb-route', open(os.path.join(ROOT, '.github', 'workflows', wf + '.yml')).read())
 

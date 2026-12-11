@@ -256,3 +256,28 @@ class Contracts(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+DJOB = ['self-hosted', 'Linux', 'nb-deploy-v2']
+
+
+class DeployRunnerLateQueue(unittest.TestCase):
+    def test_given_a_deploy_job_queued_over_15_min_when_checked_then_it_is_reported(self):
+        self.assertEqual([j['id'] for j in L.late_deploy_runner_jobs([job(7, 901, DJOB)], NOW)], [7])
+
+    def test_given_a_deploy_job_queued_under_15_min_then_it_is_not_reported(self):
+        self.assertEqual(L.late_deploy_runner_jobs([job(7, 900, DJOB), job(8, 60, DJOB)], NOW), [])
+
+    def test_given_an_old_job_without_the_deploy_label_then_it_is_not_reported(self):
+        self.assertEqual(L.late_deploy_runner_jobs([job(1, 5000)], NOW), [])
+
+    def test_given_the_deploy_label_in_other_case_then_it_is_still_reported(self):
+        self.assertEqual(len(L.late_deploy_runner_jobs([job(1, 5000, ['Self-Hosted', 'NB-Deploy-V2'])], NOW)), 1)
+
+    def test_given_no_vm_class_serves_the_deploy_label_then_the_scaler_alone_would_stay_silent(self):
+        self.assertIsNone(L.class_for(DJOB, CLS))
+
+    def test_given_the_controller_pass_when_a_deploy_job_is_late_then_one_alert_per_job_with_a_per_job_key(self):
+        src = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
+        self.assertIn("key='deploy-runner:%s' % j['id']", src)
+        self.assertIn('L.late_deploy_runner_jobs(jobs, now)', src)

@@ -3,9 +3,9 @@
   "version": 1,
   "owner": "praveen",
   "vm": {
-    "_doc": "Seconds unless named otherwise. max_run_s = the GCE maxRunDuration hard life per VM class; the controller deletes a VM still listed backstop_s after its soft limit. Spot for every burst class; standard_classes are the only non-Spot ones (a preemption must not cut a deploy); each also lists its small-VM variant (<class>-s), which inherits spot:false.",
+    "_doc": "Seconds unless named otherwise. max_run_s = the GCE maxRunDuration hard life per VM class; the controller deletes a VM still listed backstop_s after its soft limit. Spot for every burst class; standard_classes are the only non-Spot ones; empty since Phase 6 step 7 (deploys ship from the one deploy runner nb-deploy-v2, no VM class), each would list its small-VM variant (<class>-s), which inherits spot:false.",
     "spot": "burst_only",
-    "standard_classes": ["deploy", "deploy-s", "legacy-prod", "legacy-prod-s"],
+    "standard_classes": [],
     "idle_delete_s": 180,
     "idle_alert_extra_s": 120,
     "no_job_grace_s": 300,

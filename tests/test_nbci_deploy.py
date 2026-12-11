@@ -870,6 +870,14 @@ class ExtraEnv(unittest.TestCase):
     def test_given_the_vm_has_an_env_then_ci_keys_win_and_vm_only_keys_are_kept(self):
         self.assertEqual(D.merge_env('A=new\nB=2\n', 'A=old\nVM_ONLY=keep\n# c\n'), 'A=new\nB=2\nVM_ONLY=keep\n')
 
+    def test_merge_env_drops_junk_line_in_existing_vm_env(self):
+        # given a VM .env with a non KEY=value line (neura-be dev, run 48807041792), when merged, then it is dropped and the deploy proceeds
+        self.assertEqual(D.merge_env('A=new\n', 'Neonbee-ai/x-neura-be\nVM_ONLY=keep\n'), 'A=new\nVM_ONLY=keep\n')
+
+    def test_merge_env_still_refuses_junk_in_ci_text(self):
+        with self.assertRaises(SystemExit):
+            D.merge_env('junk\n', '')
+
     def test_given_the_shipped_backends_then_extra_env_comes_from_the_old_caller(self):
         s = POLICY['deploy']['services'][BE]
         self.assertIn('CORE_BE_URL=http://127.0.0.1:6000', s['develop']['extra_env'])
@@ -1591,3 +1599,27 @@ class LiveOnDevBatch12(unittest.TestCase):
             for b in ('qa', 'main'):
                 self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
             self.assertEqual(D.plan(push(repo=r, ref='refs/heads/develop'), POLICY)['mode'], 'live', r)
+
+class TestShipJobKnownHostsIsPerJob(unittest.TestCase):
+    """Phase 6 review: the long-lived deploy runner must not accumulate host keys in ~/.ssh/known_hosts (a VM rebuild
+    would then fail with 'host identification changed')."""
+
+    @classmethod
+    def setUpClass(cls):
+        import os, yaml
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cls.text = open(os.path.join(root, '.github', 'workflows', 'deploy.yml')).read()
+        steps = yaml.safe_load(cls.text)['jobs']['deploy']['steps']
+        cls.agent = next(s for s in steps if s.get('name') == 'SSH agent')
+
+    def test_given_the_ship_job_when_host_keys_are_scanned_then_none_go_to_the_home_known_hosts(self):
+        self.assertNotIn('~/.ssh/known_hosts', self.text)
+        self.assertIn('ssh-keyscan -H "$SERVER_IP" >> "$RUNNER_TEMP/known_hosts"', self.text)
+
+    def test_given_the_ssh_agent_step_then_an_ssh_shim_pins_the_per_job_file_for_ssh_and_rsync(self):
+        run = self.agent['run']
+        self.assertIn('UserKnownHostsFile="%s/known_hosts"', run)
+        self.assertIn('>> "$GITHUB_PATH"', run)      # rsync -e defaults to ssh from PATH, so it uses the shim too
+
+    def test_given_the_shim_then_it_is_installed_before_the_first_keyscan(self):
+        self.assertLess(self.text.index('nb-ssh-bin'), self.text.index('ssh-keyscan -H'))

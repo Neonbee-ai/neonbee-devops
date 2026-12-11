@@ -141,11 +141,11 @@ jobs:
 
   # Lane pick (see scripts/gcp-burst.sh in SO360 V.2): Contabo by default; GCP burst while org variable
   # NB_BURST is plan|auto — except re-runs and re-pushes after a failed run, which stay on Contabo.
-  # NB_BURST=batch (bulk run, Contabo + burst together): first runs go to lane-burst; re-runs go to nb-pool,
+  # NB_BURST=batch (bulk run, Contabo + burst together): every run goes to nb-pool,
   # a label on both Contabo runner-vm and burst runners, so whichever is free first takes them.
   # gcp-burst.sh watch flips NB_BURST to off when org active jobs drop below the threshold.
   route:
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 5
     outputs:
       runs_on: ${{ steps.route.outputs.runs_on }}
@@ -155,7 +155,7 @@ jobs:
     steps:
       # ── Pulse trailer (zero-agent release: the merge train and the Pulse 'released' update read it) ──
       - name: Every commit has a Pulse trailer
-        if: github.event_name == 'pull_request' && vars.NB_PULSE_TRAILER != 'off' && vars.NB_CI_MODE == 'auto' && !endsWith(github.event.pull_request.user.login, '[bot]')
+        if: github.event_name == 'pull_request' && vars.NB_PULSE_TRAILER != 'off' && !endsWith(github.event.pull_request.user.login, '[bot]')
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -214,7 +214,6 @@ jobs:
       - id: route
         uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main
         with:
-          ci_mode: ${{ vars.NB_CI_MODE }}
           burst: ${{ vars.NB_BURST }}
           token: ${{ github.token }}
           dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
@@ -950,7 +949,7 @@ jobs:
     needs: [route, unit, security]
     name: Gate
     if: always()
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 5
     steps:
       - name: Unit tests and security both passed

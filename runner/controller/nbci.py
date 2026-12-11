@@ -4,18 +4,18 @@ as systemd `nbci` behind Caddy (HTTPS for the GitHub App webhook at https://<ip>
 
 Per job, one VM: a queued workflow_job (webhook, reconciled by slow polling) whose labels match a
 class in ci/runner-labels.json gets one VM from image family nb-ci-runner with a one-job JIT runner:
-Spot for gate/test classes, standard for `nb-deploy` (a preemption cannot leave a partial deploy).
+Spot for gate/test classes, no VM class for the ship runner (nb-deploy-v2 is the one controller-VM runner).
 Every VM: max-run-duration 90 min with DELETE, no service account, ephemeral IP, auto-delete disk.
 Deleted when its job completes, when no job started 5 min after boot, or when stopped (a guest
 shutdown only STOPS a VM and its disk keeps billing). Orphan nb-ci disks are swept every pass.
-route/notify jobs (nb-route) run on 2 runners on this VM itself: no VM boot for 10-second jobs.
+route/notify jobs (nb-route) run on contabo-ci-* (incl. the route-only slot contabo-ci-route-1), not on this e2-micro;
+its 2 nb-ctl runners keep only the central gate/deploy route + verdict and rare ops jobs.
 
 Budget: one 32-vCPU quota for CI + AutoQA, priority deploy > gate > AutoQA (AutoQA's allowance is
 published as org variable NB_AUTOQA_VCPU_ALLOWANCE). Daily spend cap (ci/policy.json budget.daily_usd)
 computed from real prices; Teams at 50/80/100 %; at 100 % only deploy VMs start.
 No fallback runner: while GCP cannot start VMs (billing, quota, API, stock-out in 2+ zones) jobs wait and
-Pulse is alerted; no Mac Mini ever gets CI labels. Off switch: org variable NB_CI_MODE=legacy -> no VMs,
-no train merges; auto -> this design.
+Pulse is alerted; no Mac Mini ever gets CI labels. Off switch: stop the controller (nbci-stop-all.sh). Every repo is served; there is no per-repo mode (Phase 6 step 8).
 
 GitHub API budget (App: 5,000 + 50 x (54-20) = 6,700 calls/h; 304 answers are free):
   webhooks deliver jobs/PR/push events; reconcile every 5 min: repos (ETag) + 1 runs list per
@@ -490,17 +490,6 @@ def set_fallback(gh, runner, on, labels):
         if want: gh('orgs/%s/actions/runners/%s/labels' % (ORG, runner['id']), 'PUT', {'labels': want})
         else: gh('orgs/%s/actions/runners/%s/labels' % (ORG, runner['id']), 'DELETE')
     return True
-
-
-def repo_mode(gh, st, repo, org_mode, now):
-    c = st.setdefault('modes', {}).get(repo)
-    if c and now - c[1] < 300:
-        return c[0]
-    try: rv = gh('repos/%s/%s/actions/variables/NB_CI_MODE' % (ORG, repo), cache=True).get('value', '')
-    except RuntimeError: rv = ''
-    m = L.repo_mode(rv, org_mode)
-    st['modes'][repo] = (m, now)
-    return m
 
 
 # ── image (family nb-ci-runner), rebuilt weekly ────────────────────────────────────────────────────
@@ -980,7 +969,6 @@ def tick(gh, gcp, st, mode='scale'):
     cfg = dict(cfg, classes=[c for c in cfg['classes'] if c['name'] not in ub])
     classes = cfg['classes']; byname = {c['name']: c for c in classes + L.size_variants(classes)}; prices = cfg['prices_usd']
     alert = lambda t: notify(st, t)  # noqa: E731
-    ci_mode = org_var(gh, 'NB_CI_MODE') or 'legacy'        # org default; repo variables override it
     rs = runners(gh); rby = {r['name']: r for r in rs}
     webhook_live = now - EVENTS['last_event'] < 900 and not EVENTS.get('need_full_poll', True)
     if every(st, 'reconcile', RECONCILE_S if webhook_live else P.get('poll.reconcile_no_webhook_s', POL), now) or mode != 'scale' or EVENTS.get('need_full_poll', True):
@@ -1162,10 +1150,10 @@ def tick(gh, gcp, st, mode='scale'):
         for j in waiting:
             c = L.class_for(j['labels'], classes)
             print('job  %-24s %-36s %4ds class=%s' % (j['repo'], j['name'][:36], now - j['created'], c and c['name']))
-        print('mode=%s want=%s spend=$%.3f (%s) fallback=%s rate_left=%s' % (
-            ci_mode, [c['name'] for c in want], day['usd'], spend, st['fallback'], gh.remaining))
+        print('want=%s spend=$%.3f (%s) fallback=%s rate_left=%s' % (
+            [c['name'] for c in want], day['usd'], spend, st['fallback'], gh.remaining))
         return
-    # VMs only ever serve auto-lane labels (nb-auto / nb-deploy): legacy repos' jobs match no class.
+    # VMs only ever serve auto-lane labels (nb-auto / nb-ci): legacy repos' jobs match no class.
     insts = None
     if want and gce_ok:
         try:
@@ -1259,10 +1247,13 @@ def tick(gh, gcp, st, mode='scale'):
     if fb.get('runner') and fb['runner'] in rby and not L.external_runner(fb['runner']):
         set_fallback(gh, rby[fb['runner']], st['fallback'], fb['labels'])
     # alerts: long queue, bypass
+    for j in L.late_deploy_runner_jobs(jobs, now):     # no class serves nb-deploy-v2: a dead deploy runner fails silently
+        notify(st, 'deploy runner queue: %s / %s (job %s) has waited %d min for nb-deploy-v2 - is ctl-deploy-1 on the controller VM down or OOM-killed? (labels %s)' % (
+            j['repo'], j['name'], j['id'], (now - j['created']) // 60, j['labels']), key='deploy-runner:%s' % j['id'], window_s=3 * 86400)
     late = []
     for j in jobs:
         c = L.class_for(j['labels'], classes)
-        if not c or c.get('host') == 'controller' and repo_mode(gh, st, j['repo'], ci_mode, now) != 'auto':
+        if not c:
             continue            # jobs no nb-ci class serves are not ours to alert on
         if now - j['created'] > 900:
             late.append(j)
@@ -1290,8 +1281,8 @@ def tick(gh, gcp, st, mode='scale'):
         if why:
             day['bypass'] += 1; alert('BYPASS %s: %s (no prevention on the Free plan)' % (p['_repo'], why))
     st['alerted'] = {k: v for k, v in st['alerted'].items() if now - v < 3 * 86400}
-    log('mode=%s jobs=%d vms=%d want=%d room=%d spend=$%.3f %s fallback=%s%s' % (
-        ci_mode, len(jobs), len(live), len(want), room, day['usd'], spend, st['fallback'], ' gcp=' + failing if failing else ''))
+    log('jobs=%d vms=%d want=%d room=%d spend=$%.3f %s fallback=%s%s' % (
+        len(jobs), len(live), len(want), room, day['usd'], spend, st['fallback'], ' gcp=' + failing if failing else ''))
     # Pulse queue (failures, fixes, released): drained a few per pass, retried, never blocks CI
     pq = nb_pulse.PulseQueue(st.setdefault('pulse', {}), nb_pulse.MCP(PULSE_URL, st.get('_pulse_token', '')), log,
                              DRY or not (PULSE_URL and st.get('_pulse_token')))
@@ -1314,8 +1305,6 @@ def tick(gh, gcp, st, mode='scale'):
         try:
             if str(f['run']) in rel_state.get('retried', {}) and now - rel_state['retried'][str(f['run'])] < 60:
                 continue        # just re-run for a preemption
-            if repo_mode(gh, st, f['repo'], ci_mode, now) != 'auto':
-                continue
             text = job_log(gh, ORG, f['repo'], f['job'])
             kind = L.classify_log(text, f['conclusion'], runner_gone=f['conclusion'] == 'cancelled' and f['runner'] not in rby)
             if str(f['run']) not in rel_state.setdefault('retried', {}) and L.should_retry(kind, f['attempt']):
@@ -1342,7 +1331,7 @@ def tick(gh, gcp, st, mode='scale'):
     if E('TRAIN_REPOS') and not SCALER:
         names = [r['name'] for r in gh('orgs/%s/repos?per_page=100' % ORG, cache=True) if not r['archived']] \
             if E('TRAIN_REPOS') == '*' else [x.strip() for x in E('TRAIN_REPOS').split(',') if x.strip()]
-        auto = [r for r in names if repo_mode(gh, st, r, ci_mode, now) == 'auto']
+        auto = list(names)
         rel = nb_release.Release(gh, ORG, manifest, log, alert, rel_state, pq, DRY, auto)
         if every(st, 'train', 600, now) and not gh.low():
             rel.tick(released)
@@ -1376,7 +1365,7 @@ def tick(gh, gcp, st, mode='scale'):
         try: org_var(gh, 'NB_AUTOSCALER_HEARTBEAT', str(int(now)))
         except RuntimeError: pass
     if every(st, 'hb_teams', 6 * 3600, now):
-        log('heartbeat: mode=%s, %d VMs, %d jobs queued, today $%.2f, %.0f VM-min' % (ci_mode, len(live), len(jobs), day['usd'], day['vm_min']))
+        log('heartbeat: %d VMs, %d jobs queued, today $%.2f, %.0f VM-min' % (len(live), len(jobs), day['usd'], day['vm_min']))
     if time.gmtime(now).tm_hour == REPORT_HOUR and every(st, 'report', 20 * 3600, now) and not gh.low():
         report(st, alert, today)
     if SCALER:

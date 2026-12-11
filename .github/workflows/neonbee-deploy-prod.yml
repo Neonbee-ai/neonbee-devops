@@ -323,18 +323,17 @@ jobs:
 
   # Lane pick (see scripts/gcp-burst.sh in SO360 V.2): Contabo by default; GCP burst while org variable
   # NB_BURST is plan|auto — except re-runs and re-pushes after a failed run, which stay on Contabo.
-  # NB_BURST=batch (bulk run, Contabo + burst together): first runs go to lane-burst; re-runs go to nb-pool,
+  # NB_BURST=batch (bulk run, Contabo + burst together): every run goes to nb-pool,
   # a label on both Contabo runner-vm and burst runners, so whichever is free first takes them.
   # gcp-burst.sh watch flips NB_BURST to off when org active jobs drop below the threshold.
   route:
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-route]
     timeout-minutes: 5
     outputs:
       runs_on: ${{ steps.route.outputs.runs_on }}
       # Deploy jobs (build + rsync/S3) must not run on Spot VMs: a preemption mid-deploy leaves a partial
-      # release. NB_CI_MODE=auto -> nb-deploy (standard VMs from nb-autoscaler); otherwise the same lane.
-      # deploy = one job on a fresh standard (non-Spot) VM, never a shared packed slot (class legacy-prod)
-      deploy_runs_on: ${{ vars.NB_CI_MODE == 'auto' && '["self-hosted","nb-deploy"]' || '["self-hosted","runner-vm","lane-prod"]' }}
+      # release: the legacy deploy stays on the Contabo runner-vm lane (the nb-deploy and lane labels are gone).
+      deploy_runs_on: '["self-hosted","runner-vm"]'   # legacy deploy builds repo code and keeps its keys in-job: never nb-deploy-v2 (ship-only)
       # 'true' only when this exact tree already passed gate + security (and, for
       # backend, contract + integration) in a develop push run. See .github/actions/nb-route (reuse: gate).
       prior_pass: ${{ steps.route.outputs.prior_pass }}
@@ -343,7 +342,6 @@ jobs:
       - id: route
         uses: Neonbee-ai/neonbee-devops/.github/actions/nb-route@main
         with:
-          ci_mode: ${{ vars.NB_CI_MODE }}
           burst: ${{ vars.NB_BURST }}
           token: ${{ github.token }}
           dispatch_token: ${{ secrets.NB_BURST_DISPATCH_TOKEN }}
@@ -2761,7 +2759,7 @@ jobs:
     continue-on-error: true
     needs: [gate, build-deploy]
     if: always()
-    runs-on: ${{ vars.NB_CI_MODE == 'auto' && fromJSON('["self-hosted","nb-ctl"]') || fromJSON('["self-hosted","nb-route"]') }}
+    runs-on: [self-hosted, nb-route]
     steps:
       - name: Post pipeline result to Teams
         env:

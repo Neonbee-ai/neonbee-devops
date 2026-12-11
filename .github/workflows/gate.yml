@@ -10,7 +10,7 @@
 # Pipeline (fixed): fetch -> check (security audit -> install -> unit tests -> build on ONE single-use untrusted VM; any
 # failure STOPs) -> verdict, all on the exact PR head sha.
 # Secrets never meet PR code: only fetch holds the app key and runs none; check runs PR code with NO secrets
-# and `permissions: {}`. Labels are pinned GCP nb-ci (route + verdict nb-ctl, fetch nb-auto, check nb-untrusted), no route action.
+# and `permissions: {}`. Labels are pinned GCP nb-ci (route + verdict nb-ctl, fetch nb-ci, check nb-untrusted), no route action.
 # Verdict = the conclusion of THIS run, found by the controller through its run-name `nb-gate <repo>#<pr>@<sha>` (no check run,
 # no checks:write). The nb-ci merge paths refuse a gated repo's PR unless that run, started by the nb-ci App from main via
 # repository_dispatch, succeeded on the exact head sha. The controller mirrors the verdict in one PR comment. Verification only:
@@ -71,7 +71,7 @@ jobs:
 
   fetch:
     needs: [route]
-    runs-on: [self-hosted, nb-auto]
+    runs-on: [self-hosted, nb-ci]
     timeout-minutes: 10
     permissions:
       contents: read

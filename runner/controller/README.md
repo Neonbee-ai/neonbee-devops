@@ -1,7 +1,7 @@
 # nb-ci controller (design v3)
 
 Always-on free-tier e2-micro `nbci-controller` (us-central1-a) running systemd `nbci` + Caddy. One VM per
-job from image family `nb-ci-runner`; Spot for tests, standard for `nb-deploy`; 90-min DELETE limit; deleted
+job from image family `nb-ci-runner`; Spot for every class (no standard class since Phase 6 step 7; deploys ship from the one `nb-deploy-v2` runner); 90-min DELETE limit; deleted
 at job end / 5 min without a job; stopped VMs and orphan disks swept. route/notify run on 2 local runners.
 
 | File | Role |
@@ -20,7 +20,7 @@ at job end / 5 min without a job; stopped VMs and orphan disks swept. route/noti
 | `../image/provision.sh` | runner image contents (Node 22, runner, Playwright Chromium, gitleaks, semgrep, npm cache) |
 
 Config: `ci/runner-labels.json` (classes, prices, fallback, quota), `ci/release-manifest.json`.
-Off switch: org variable `NB_CI_MODE=legacy|auto`. `DRY_RUN=1` (default) logs every action, changes nothing.
+Off switch: stop the controller (`nbci-stop-all.sh`); no per-repo mode. `DRY_RUN=1` (default) logs every action, changes nothing.
 Ops: `nbci.py status` (read-only) · `once` · `drain` · `build-image` · `set-hook` · `redeliver`. Runbook (stop, rollback, alerts, secrets): `RUNBOOK.md`.
 
 GitHub App permissions: org self-hosted runners (write), org variables (write); repo actions, checks,
@@ -28,9 +28,9 @@ metadata (read), contents, pull requests, issues (write). The central gate/deplo
 contents:write, pull_requests:write (see RUNBOOK "Central gate, deploy and AQA GitHub auth"); checks:write is not used. Events: workflow_job, push, pull_request,
 check_suite, workflow_run. Measured: a reconcile pass costs 29 calls cold, 1 call warm (+28 free 304s).
 
-Isolation (v3.1): `NB_CI_MODE` per repo (repo variable overrides org). Auto repos route to `nb-auto` / `nb-deploy` /
-`nb-ctl`, labels no legacy runner has; legacy repos keep `runner-vm` / `nb-route` on today's runners, so a controller
-crash or GCP outage cannot touch them. No fallback runner: nb-ci never hands labels to a Mac Mini. One train per repo+base:
+Isolation (v3.1, Phase 6 step 8: every repo): repo-code jobs route to `nb-ci` / `nb-auto`; per-run route/notify jobs
+to `nb-route` (contabo-ci-1..5 + the route-only slot contabo-ci-route-1, GCP `legacy` overflow), never to the controller;
+the controller's 2 `nb-ctl` runners keep only the central gate.yml route/verdict, deploy.yml route and rare ops jobs. No fallback runner: nb-ci never hands labels to a Mac Mini. One train per repo+base:
 failing PRs are ejected, the rest carry on. Flaky infra (runner lost, preemption, network) is re-run once and never
 counted as a code failure. Pulse (`nb_pulse.py`): comment + `fixing` + one bug per task+check + failed test cases on
 failure; bug closed + `reverify` on the fix; queued and retried, never blocking CI; AutoQA hook = JSON spool files.
