@@ -46,7 +46,7 @@ class EachJobResolvesToItsClass(unittest.TestCase):
         self.assertEqual(class_of('route'), 'control')
 
     def test_given_deploy_then_it_runs_only_on_the_dedicated_deploy_runner_never_a_bought_vm(self):
-        # Phase 6 step 3: the ship job holds the deploy keys, so it runs on nbci-deploy-1 (nb-deploy-v2, controller VM,
+        # Phase 6 step 3: the ship job holds the deploy keys, so it runs on ctl-deploy-1 (nb-deploy-v2, controller VM,
         # user deployer, no sudo). No VM class carries nb-deploy-v2: the controller never buys a VM for it.
         self.assertEqual(WF['deploy']['runs-on'], ['self-hosted', 'nb-deploy-v2'])
         self.assertIsNone(L.class_for(WF['deploy']['runs-on'], CLASSES))

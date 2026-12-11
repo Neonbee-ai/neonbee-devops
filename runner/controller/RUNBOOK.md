@@ -143,7 +143,7 @@ push, workflow_job, workflow_run). **No owner step: nothing to change on the App
 Check `gate.actor_login` (`nb-ci[bot]`) against the `actor.login` of the first live gate run after the first merge to main; if it
 differs, fix the policy value (no code change). Rollback: the old per-repo workflows were never removed.
 
-## nb-deploy runner (Phase 6, `nbci-deploy-1`)
+## nb-deploy runner (Phase 6, `ctl-deploy-1`)
 
 The only runner that holds deploy keys: label `nb-deploy-v2` (renamed `nb-deploy` in design step 7), on this VM, unix
 user `deployer` (no sudo, home 0700, no metadata-server access), `/opt/actions-runner-deploy`, runner group `deploy`.
@@ -166,7 +166,7 @@ bash /opt/nbci/src/runner/controller/provision-deploy-runner.sh      # idempoten
 # rollback (remove token: .../actions/runners/remove-token); without it, delete the runner by id via the API
 read -rs REMOVE_TOKEN; export REMOVE_TOKEN; bash /opt/nbci/src/runner/controller/provision-deploy-runner.sh --uninstall
 ```
-Logs: `sudo journalctl -u actions.runner.Neonbee-ai.nbci-deploy-1 -n 100`. `nbci-stop-all.sh` stops this VM, so it
+Logs: `sudo journalctl -u actions.runner.Neonbee-ai.ctl-deploy-1 -n 100`. `nbci-stop-all.sh` stops this VM, so it
 also stops deploys. The e2-micro has 1 GB RAM: the service runs with CPUWeight/IOWeight 50 and MemoryHigh 400M.
 
 ## Moving parts and their guards
