@@ -37,7 +37,7 @@ CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-ci]", DEPLOY_V2, "[
                   "[self-hosted, nb-ci, nb-size-s]")     # small class: deploy.yml fetch/security (Pulse b4a3b772)
 # nb-pool: label on Contabo runner-vm + burst runners, used only for NB_BURST=batch re-runs (either lane).
 # Both NB_CI_MODE branches resolve to nb-ci (step 4); the switch itself goes in step 8.
-LANES = {'["self-hosted","nb-ci"]', '["self-hosted","nb-ci","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]'}
+LANES = {'["self-hosted","nb-ci"]', '["self-hosted","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]'}
 # Jobs that still hold deploy keys off nb-deploy-v2, or still build in the same job: legacy files, allowed until
 # step 5/6 (split into build on nb-ci + ship on nb-deploy-v2). Shrink this list, never grow it.
 LEGACY_KEY_JOBS = {
@@ -137,7 +137,7 @@ class GivenTheOrgWorkflows(unittest.TestCase):
             with self.subTest(workflow=os.path.basename(path)):
                 self.assertIn('elif [ "$ATTEMPT" != 1 ]; then why="re-run attempt $ATTEMPT"', text)
                 self.assertIn('failure) why="previous run of this workflow on $BRANCH failed"', text)
-                self.assertIn("lane='[\"self-hosted\",\"nb-ci\",\"runner-vm\"]'; why=\"NB_BURST", text)   # legacy default
+                self.assertIn("lane='[\"self-hosted\",\"runner-vm\"]'; why=\"NB_BURST", text)   # legacy default
                 self.assertIn("lane='[\"self-hosted\",\"nb-ci\"]'; why=\"NB_CI_MODE=auto", text)             # auto
 
     def test_given_nb_burst_batch_then_first_runs_go_to_burst_and_reruns_to_the_shared_pool(self):
@@ -267,7 +267,7 @@ class GivenLegacyOverflowCost(unittest.TestCase):
 
     def test_given_the_legacy_default_lane_then_the_route_action_emits_exactly_that_label_set(self):
         action = open(os.path.join(ROOT, ".github", "actions", "nb-route", "action.yml")).read()
-        self.assertIn("""lane='["self-hosted","nb-ci","runner-vm"]'; why="NB_BURST""", action)
+        self.assertIn("""lane='["self-hosted","runner-vm"]'; why="NB_BURST""", action)
 
     def test_given_the_legacy_class_then_it_is_packed_spot_and_not_the_gate_machine(self):
         legacy = next(c for c in self.CLASSES if c["name"] == "legacy")
