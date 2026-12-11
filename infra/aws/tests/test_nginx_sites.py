@@ -171,6 +171,13 @@ class NginxSitesTest(unittest.TestCase):
         self.assertIn("proxy_pass http://127.0.0.1:%d;" % CAT["storefront-web-prod"]["port"], store)
         self.assertIn("location /v1/ {\n        proxy_pass http://127.0.0.1:%d;" % CAT["storefront-api-prod"]["port"], store)
 
+    def test_given_store_neonbee_app_when_generated_then_301_to_canonical_store_host_on_cf_cert(self):
+        alias = FILES["store.neonbee.app.conf"]
+        self.assertIn("server_name store.neonbee.app;", alias)
+        self.assertIn("return 301 https://neonbee.store$request_uri;", alias)
+        self.assertIn(gen_sites.CF_CERT[0], alias)
+        self.assertNotIn("default_server", alias)
+
     def test_given_tenant_custom_domain_when_no_server_name_matches_then_store_is_the_443_default(self):
         # Given a CF-for-SaaS custom host (shop.cacooon.com) with no explicit server_name
         # When nginx picks the :443 server  Then the store block is the only default_server
