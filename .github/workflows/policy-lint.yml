@@ -4,9 +4,9 @@ name: policy-lint
 # Fails on a hard-coded knob outside it and on any forbidden runs-on / GATE_HOSTS macmini default.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   push:
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   contents: read

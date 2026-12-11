@@ -69,7 +69,10 @@ class FakeGh:
         if path.startswith('orgs/'):
             return [{'name': 'neonbee-devops', 'full_name': 'O/neonbee-devops', 'archived': False, 'pushed_at': self.pushed}]
         if '/jobs?' in path:
-            return {'jobs': self.jobs.get(int(path.split('/runs/')[1].split('/')[0]), [])}
+            v = self.jobs.get(int(path.split('/runs/')[1].split('/')[0]), [])
+            if isinstance(v, Exception):
+                raise v
+            return {'jobs': v}
         return {'workflow_runs': self.lists[path.split('?', 1)[1]]}
 
 
@@ -111,6 +114,16 @@ class QueuedJobs(unittest.TestCase):
     def test_given_the_repo_is_outside_the_poll_window_and_not_recent_then_it_is_not_polled(self):
         gh = FakeGh(unfiltered=[run(1, 'queued')], jobs={1: [gjob(2)]}, pushed='2000-01-01T00:00:00Z')
         self.assertEqual(nbci.queued_jobs(gh, {}), {})
+
+    def test_given_a_listed_run_was_deleted_when_its_jobs_answer_404_then_it_is_dropped_and_the_other_runs_still_count(self):
+        gone = RuntimeError('GET https://api.github.com/repos/O/neonbee-devops/actions/runs/5/jobs -> 404 {"message":"Not Found"}')
+        gh = FakeGh(unfiltered=[run(5, 'queued'), run(6, 'queued')], jobs={5: gone, 6: [gjob(9)]})
+        self.assertEqual(sorted(nbci.queued_jobs(gh, {})), [9])
+
+    def test_given_a_jobs_read_fails_with_another_error_then_the_poll_still_fails_and_is_retried(self):
+        gh = FakeGh(unfiltered=[run(5, 'queued')], jobs={5: RuntimeError('GET .../jobs -> 502 bad gateway')})
+        with self.assertRaises(RuntimeError):
+            nbci.queued_jobs(gh, {})
 
 
 if __name__ == '__main__':
