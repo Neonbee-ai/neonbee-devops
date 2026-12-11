@@ -1375,7 +1375,7 @@ class ContaboFirst(unittest.TestCase):
         self.assertEqual(self.vms([self.job(1, ['self-hosted', 'nb-auto'], self.WAIT + 1)], [r]), ['gate'])
 
     def test_given_the_policy_then_the_overflow_wait_and_prefix_defaults_apply(self):
-        self.assertEqual((L.OVERFLOW_WAIT_S, L.EXTERNAL_PREFIXES), (120, ('contabo-ci-',)))
+        self.assertEqual((L.OVERFLOW_WAIT_S, L.EXTERNAL_PREFIXES), (120, ('contabo-ci-', 'contabo-deploy-')))
 
     def test_given_aqa_and_the_org_scaler_when_overflow_is_applied_then_both_keep_their_own_path(self):
         src = open(os.path.join(ROOT, 'runner', 'controller', 'nbci.py')).read()
