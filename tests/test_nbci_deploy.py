@@ -868,6 +868,14 @@ class ExtraEnv(unittest.TestCase):
     def test_given_the_vm_has_an_env_then_ci_keys_win_and_vm_only_keys_are_kept(self):
         self.assertEqual(D.merge_env('A=new\nB=2\n', 'A=old\nVM_ONLY=keep\n# c\n'), 'A=new\nB=2\nVM_ONLY=keep\n')
 
+    def test_merge_env_drops_junk_line_in_existing_vm_env(self):
+        # given a VM .env with a non KEY=value line (neura-be dev, run 48807041792), when merged, then it is dropped and the deploy proceeds
+        self.assertEqual(D.merge_env('A=new\n', 'Neonbee-ai/x-neura-be\nVM_ONLY=keep\n'), 'A=new\nVM_ONLY=keep\n')
+
+    def test_merge_env_still_refuses_junk_in_ci_text(self):
+        with self.assertRaises(SystemExit):
+            D.merge_env('junk\n', '')
+
     def test_given_the_shipped_backends_then_extra_env_comes_from_the_old_caller(self):
         s = POLICY['deploy']['services'][BE]
         self.assertIn('CORE_BE_URL=http://127.0.0.1:6000', s['develop']['extra_env'])
