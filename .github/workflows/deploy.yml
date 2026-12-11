@@ -214,6 +214,7 @@ jobs:
             [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
             npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
           done
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" inject-stubs . "$GITHUB_WORKSPACE"      # no shell checkout: repo .ci-stubs @so360 packages (sso-fe)
           npm test --if-present
 
   security:
@@ -282,6 +283,7 @@ jobs:
             [ "$i" = "$att" ] && { echo "::error::npm ci failed on every attempt"; exit 1; }
             npm cache clean --force >/dev/null 2>&1 || true; sleep $((i * bo))
           done
+          python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" inject-stubs . "$GITHUB_WORKSPACE"      # no shell checkout: repo .ci-stubs @so360 packages (sso-fe)
           if [ -d "$GITHUB_WORKSPACE/so360-shell-fe" ]; then      # plain node resolution needs the real packages in node_modules
             mkdir -p node_modules/@so360
             for p in shell-context design-system event-bus formatters cross-link theme; do

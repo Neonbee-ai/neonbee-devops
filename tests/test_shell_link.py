@@ -68,6 +68,75 @@ class LinkShell(unittest.TestCase):
             self.assertFalse(os.path.lexists(os.path.join(os.path.dirname(ws), 'so360-shell-fe')))
 
 
+class InjectCiStubs(unittest.TestCase):
+    def stub(self, ws, name='theme'):
+        d = os.path.join(ws, 'app', '.ci-stubs', '@so360', name)
+        os.makedirs(d)
+        open(os.path.join(d, 'package.json'), 'w').write('{"name":"@so360/%s","version":"0.0.0-stub"}' % name)
+
+    def scope(self, ws):
+        d = os.path.join(ws, 'app', 'node_modules', '@so360')
+        os.makedirs(d)
+        return d
+
+    def test_given_a_stub_and_no_shell_when_injected_then_the_dangling_theme_link_becomes_the_stub_dir(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws = workspace(t, shell=False)
+            self.stub(ws)
+            link = os.path.join(self.scope(ws), 'theme')
+            os.symlink('../so360-shell-fe/packages/theme', link)
+            self.assertFalse(os.path.exists(link))       # dangling, as after the install
+            self.assertEqual(D.inject_ci_stubs(os.path.join(ws, 'app'), ws), ['@so360/theme'])
+            self.assertFalse(os.path.islink(link))
+            self.assertIn('0.0.0-stub', open(os.path.join(link, 'package.json')).read())
+
+    def test_given_a_real_stale_dir_when_injected_then_it_is_replaced_by_the_stub(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws = workspace(t, shell=False)
+            self.stub(ws)
+            old = os.path.join(self.scope(ws), 'theme')
+            os.makedirs(old)
+            open(os.path.join(old, 'old.txt'), 'w').write('x')
+            D.inject_ci_stubs(os.path.join(ws, 'app'), ws)
+            self.assertFalse(os.path.exists(os.path.join(old, 'old.txt')))
+            self.assertTrue(os.path.isfile(os.path.join(old, 'package.json')))
+
+    def test_given_a_shell_checkout_when_injected_then_nothing_changes(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws = workspace(t, shell=True)
+            self.stub(ws)
+            link = os.path.join(self.scope(ws), 'theme')
+            os.symlink('../so360-shell-fe/packages/theme', link)
+            self.assertEqual(D.inject_ci_stubs(os.path.join(ws, 'app'), ws), [])
+            self.assertTrue(os.path.islink(link))
+
+    def test_given_no_ci_stubs_when_injected_then_nothing_changes(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws = workspace(t, shell=False)
+            link = os.path.join(self.scope(ws), 'theme')
+            os.symlink('../so360-shell-fe/packages/theme', link)
+            self.assertEqual(D.inject_ci_stubs(os.path.join(ws, 'app'), ws), [])
+            self.assertTrue(os.path.islink(link))
+
+    def test_given_other_installed_so360_packages_when_injected_then_only_the_stub_name_is_touched(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws = workspace(t, shell=False)
+            self.stub(ws)
+            scope = self.scope(ws)
+            other = os.path.join(scope, 'formatters')
+            os.makedirs(other)
+            open(os.path.join(other, 'keep.txt'), 'w').write('x')
+            self.assertEqual(D.inject_ci_stubs(os.path.join(ws, 'app'), ws), ['@so360/theme'])
+            self.assertTrue(os.path.isfile(os.path.join(other, 'keep.txt')))
+
+    def test_given_a_hostile_stub_name_when_injected_then_it_is_refused(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws = workspace(t, shell=False)
+            self.stub(ws, '..evil')
+            with self.assertRaises(RuntimeError):
+                D.inject_ci_stubs(os.path.join(ws, 'app'), ws)
+
+
 class Workflow(unittest.TestCase):
     def test_given_deploy_yml_then_unit_and_build_link_the_shell_before_installing(self):
         import yaml
