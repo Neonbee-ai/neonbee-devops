@@ -1,0 +1,14 @@
+# runs-on guard (plan item 2.3): the calling repo's workflows may not ask for a bare self-hosted runner, a
+# GitHub-hosted image or a label no runner carries. Logic + rules: ci/runs_on_guard.py (tests/test_runs_on_guard.py).
+# Called by the Security job of neonbee-pr-gate.yml after it checks out the caller; reads only that checkout and this
+# action's own copy of neonbee-devops (ci/runner-labels.json, ci/policy.json). No extra checkout, no API call.
+# Mode = ci/policy.json runs_on_guard.mode: warn (annotations, never fails; rollout default) | enforce (fails) | off.
+name: nb-runs-on-guard
+description: Flag bad runs-on values in the calling repository's workflows
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        if ! command -v python3 >/dev/null; then echo "::warning::runs-on guard skipped: python3 missing on this runner"; exit 0; fi
+        python3 "$GITHUB_ACTION_PATH/../../../ci/runs_on_guard.py" --root "$GITHUB_WORKSPACE"

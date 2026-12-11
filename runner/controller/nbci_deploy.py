@@ -181,13 +181,44 @@ def fresh(seen, pl, now, window_s):
     return True
 
 
-def handle_pushes(gh, pushes, policy, seen, now, dry, log):
+def last_key(repo, branch):
+    return '%s@%s' % (repo, branch)
+
+
+def stale_push(gh, org, pl, push, last_sha):
+    """True when a webhook push must NOT be deployed because a newer head of its repo@branch was already dispatched
+    (a late or out-of-order delivery, e.g. after the catch-up deployed the head). No API call when nothing was
+    dispatched yet, the sha is the one dispatched, the push builds on it (`before` == last) or the push is a branch head
+    read by the catch-up (`_head`). Otherwise ONE compare call last...sha: 'behind'/'identical' (sha is an ancestor of
+    what is live) -> stale; 'ahead' or 'diverged' (force-push / rewritten history) -> deploy. Raises on an API error."""
+    if not last_sha or last_sha == pl['sha'] or push.get('before') == last_sha or push.get('_head'):
+        return False
+    st = (gh('repos/%s/%s/compare/%s...%s?per_page=1' % (org, pl['repo'], last_sha, pl['sha'])) or {}).get('status')
+    if st not in ('ahead', 'behind', 'identical', 'diverged'):
+        raise ValueError('compare status %r' % (st,))
+    return st in ('behind', 'identical')
+
+
+def handle_pushes(gh, pushes, policy, seen, now, dry, log, last=None):
     """Dispatch the central deploy for each pilot push. Never raises (a failed dispatch must not stall the controller;
-    the old per-repo workflow still deploys). Returns the plans acted on."""
+    the old per-repo workflow still deploys). Returns the plans acted on. `last` (controller state deploy_last) records
+    the sha dispatched per repo@branch so the push catch-up never dispatches it a second time."""
     done = []
+    last = {} if last is None else last
     for p in pushes:
         pl = plan(p, policy)
         if not pl or not fresh(seen, pl, now, _deploy(policy)['dedupe_s']):
+            continue
+        k = last_key(pl['repo'], pl['branch'])
+        try:
+            if stale_push(gh, _deploy(policy)['devops_repo'].split('/')[0], pl, p, last.get(k)):
+                log('central deploy skipped: older than the head already dispatched', pl, last[k][:7])
+                continue
+        except Exception as e:
+            # fail safe = no deploy: a skipped head is dispatched by the next push catch-up (head != last), while a
+            # wrongly deployed older sha would roll back live code until the dedupe window expires
+            log('central deploy skipped: ancestry check failed, catch-up will deploy the head', pl, str(e)[:200])
+            seen.pop('%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), None)
             continue
         path, body = dispatch_request(pl, policy)
         if dry:
@@ -200,8 +231,161 @@ def handle_pushes(gh, pushes, policy, seen, now, dry, log):
                 log('central deploy dispatch failed', pl, e)
                 seen.pop('%s@%s@%s' % (pl['repo'], pl['branch'], pl['sha']), None)   # a retry may dispatch it again
                 continue
+        last[k] = pl['sha']
         done.append(pl)
     return done
+
+
+# ── push catch-up ───────────────────────────────────────────────────────────────────────────────────
+# The webhook is the only trigger for a push (push is not redelivered: old pushes would raise false BYPASS alerts).
+# 2026-12-10 the receiver was down 06:17-17:09 UTC and a merge to so360-accounting-be develop was never deployed. The
+# catch-up compares each live repo@branch head with the last sha dispatched and dispatches a missed head once.
+
+def catchup_targets(policy):
+    """(repo, branch) pairs a push would deploy LIVE. Dry-run pairs are not reconciled (a missed dry run deploys nothing)."""
+    d = _deploy(policy)
+    return [(r, b) for r in d['central_pilot'] for b in d['central_branches'] if effective_mode(policy, r, b) == 'live']
+
+
+def catchup_action(last_sha, head):
+    """'baseline' (first sight: record the head, never dispatch), 'none' (head already dispatched) or 'dispatch'."""
+    if not last_sha:
+        return 'baseline'
+    return 'none' if last_sha == head else 'dispatch'
+
+
+def head_sha(gh, org, repo, branch):
+    """Branch head sha: one API call. Raises on an API error or an unexpected answer."""
+    sha = ((gh('repos/%s/%s/git/ref/heads/%s' % (org, repo, branch)) or {}).get('object') or {}).get('sha') or ''
+    if not RE_SHA.match(sha):
+        raise ValueError('no head sha for %s@%s' % (repo, branch))
+    return sha
+
+
+def catchup(gh, policy, org, last, seen, now, dry, log):
+    """Reconcile every live repo@branch head against `last`; dispatch a missed head through handle_pushes (same plan,
+    same `seen` dedupe as a webhook push). Never raises per repo: one API error does not stop the others.
+    Returns the plans dispatched for missed pushes (each one is a push the webhook lost)."""
+    missed = []
+    for repo, branch in catchup_targets(policy):
+        k = last_key(repo, branch)
+        try:
+            head = head_sha(gh, org, repo, branch)
+        except Exception as e:
+            log('push catch-up: head lookup failed', k, str(e)[:200])
+            continue
+        act = catchup_action(last.get(k), head)
+        if act == 'baseline':
+            last[k] = head
+            log('push catch-up: baseline', k, head[:7])
+        elif act == 'dispatch':
+            missed += handle_pushes(gh, [{'_repo': repo, 'ref': 'refs/heads/' + branch, 'after': head, '_head': True}], policy, seen, now, dry, log, last)
+    return missed
+
+
+def missed_text(pl):
+    return 'missed push deployed by catch-up: %s %s %s (webhook lost; central deploy dispatched now)' % (pl['repo'], pl['branch'], pl['sha'][:7])
+
+
+# ── deploy retry ────────────────────────────────────────────────────────────────────────────────────
+# `last` is written when the dispatch is SENT, so a run that was dispatched but then cancelled before repo code ran
+# looks deployed to the catch-up. 2026-12-10 four central runs lost `route` to its 5-min timeout on the overloaded
+# controller VM; so360-chat-be develop fdbe8a0 (live) was never deployed and nothing retried it. The retry reads the
+# newest central runs ONCE per reconcile (shared by every pair) and re-dispatches the last dispatched sha of a live
+# repo@branch at most deploy.retry_max times when its run did not get past route/fetch (no repo code ran). A red in
+# unit/security/build/deploy is a real failure: it already alerts and is never retried.
+INFRA_JOBS = ('route', 'fetch')         # jobs that run no repo code: a failure/cancel there says nothing about the commit
+
+
+def run_name(policy, repo, branch, sha):
+    """The run-name deploy.yml sets from the dispatch payload (`run-name:`); the retry matches on it."""
+    return '%s %s %s@%s' % (_deploy(policy)['run_name_prefix'], repo, branch, sha)
+
+
+def runs_path(policy):
+    """REST path (actions:read) of the newest central deploy runs started by repository_dispatch: ONE call per reconcile."""
+    d = _deploy(policy)
+    return 'repos/%s/actions/workflows/%s/runs?event=repository_dispatch&per_page=100' % (d['devops_repo'], d['central_workflow'])
+
+
+def latest_run(runs, policy, repo, branch, sha):
+    """Newest run of exactly repo@branch@sha started by the nbci App, or None (a run without the exact name never counts)."""
+    name, actor = run_name(policy, repo, branch, sha), _deploy(policy)['actor_login']
+    mine = [r for r in runs if (r.get('display_title') or '') == name and r.get('event') == 'repository_dispatch'
+            and (r.get('actor') or {}).get('login') == actor]
+    return max(mine, key=lambda r: r.get('id', 0)) if mine else None
+
+
+def infra_only(jobs):
+    """True when the run failed or was cancelled ONLY in route/fetch (no repo code ran). A run with no failed job is not."""
+    bad = [j.get('name') for j in jobs if j.get('conclusion') not in ('success', 'skipped', None)]
+    return bool(bad) and all(n in INFRA_JOBS for n in bad)
+
+
+def retry_failed(gh, policy, last, tries, seen, now, dry, log):
+    """For each live repo@branch, re-dispatch the last dispatched sha once its newest run ended without success in
+    route/fetch only. `tries` (controller state deploy_retry) is {repo@branch@sha: {'n': retries sent, 'run': last run
+    id judged}}: a run is judged once (one jobs call), so a real red or a give-up costs nothing on later reconciles.
+    API calls: 1 list call when a live pair has a dispatched sha, + 1 jobs call per newly finished non-success run,
+    + 1 POST per retry. Never raises. Returns (retried plans, given-up plans)."""
+    pairs = [(r, b) for r, b in catchup_targets(policy) if last.get(last_key(r, b))]
+    if not pairs:
+        return [], []
+    try:
+        runs = (gh(runs_path(policy)) or {}).get('workflow_runs') or []
+    except Exception as e:
+        log('deploy retry: run list failed', str(e)[:200])
+        return [], []
+    cap, retried, gaveup = _deploy(policy)['retry_max'], [], []
+    for repo, branch in pairs:
+        sha = last[last_key(repo, branch)]
+        key = '%s@%s@%s' % (repo, branch, sha)
+        r = latest_run(runs, policy, repo, branch, sha)
+        if not r or r.get('status') != 'completed' or r.get('conclusion') == 'success':
+            continue
+        t = tries.get(key) or {'n': 0, 'run': 0}
+        if t['run'] == r.get('id'):
+            continue                                    # judged already (retried, real red or given up)
+        try:
+            jobs = (gh('repos/%s/actions/runs/%d/jobs?filter=latest&per_page=100' % (_deploy(policy)['devops_repo'], r['id'])) or {}).get('jobs') or []
+        except Exception as e:
+            log('deploy retry: job list failed', key, str(e)[:200])
+            continue
+        pl = {'repo': repo, 'branch': branch, 'sha': sha, 'mode': 'live', 'run': r['id'], 'conclusion': r.get('conclusion'), 'n': t['n']}
+        if not infra_only(jobs):
+            tries[key] = {'n': t['n'], 'run': r['id']}  # real red: it alerts already, never retried
+            continue
+        if t['n'] >= cap:
+            tries[key] = {'n': t['n'], 'run': r['id']}
+            log('deploy retry: cap reached, not retried', key, r['id'])
+            gaveup.append(pl)
+            continue
+        path, body = dispatch_request(pl, policy)
+        if dry:
+            log('DRY deploy retry', key, '->', path, body['event_type'])
+        else:
+            try:
+                gh(path, 'POST', body)
+            except Exception as e:
+                log('deploy retry: dispatch failed', key, str(e)[:200])
+                continue                                # not judged: the next reconcile tries again
+        tries[key] = {'n': t['n'] + 1, 'run': r['id']}
+        seen[key] = now                                 # a late webhook redelivery of this sha stays deduped
+        log('deploy retry dispatched', key, 'after run', r['id'], r.get('conclusion'))
+        retried.append(dict(pl, n=t['n'] + 1))
+    for k in [k for k in tries if k.rsplit('@', 1)[0] not in last or last[k.rsplit('@', 1)[0]] != k.rsplit('@', 1)[1]]:
+        del tries[k]                                    # a newer head was dispatched: forget the older sha
+    return retried, gaveup
+
+
+def retry_text(pl):
+    return 'central deploy retried: %s %s %s (run %s ended %s before repo code ran; retry %d)' % (
+        pl['repo'], pl['branch'], pl['sha'][:7], pl['run'], pl['conclusion'], pl['n'])
+
+
+def gaveup_text(pl):
+    return 'central deploy NOT deployed: %s %s %s (run %s ended %s before repo code ran again after %d retry; not retried, needs a look)' % (
+        pl['repo'], pl['branch'], pl['sha'][:7], pl['run'], pl['conclusion'], pl['n'])
 
 
 # ── artifact layout ─────────────────────────────────────────────────────────────────────────────────
