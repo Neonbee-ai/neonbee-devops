@@ -1,7 +1,7 @@
 # nb-ci controller (design v3)
 
 Always-on free-tier e2-micro `nbci-controller` (us-central1-a) running systemd `nbci` + Caddy. One VM per
-job from image family `nb-ci-runner`; Spot for tests, standard for `nb-deploy`; 90-min DELETE limit; deleted
+job from image family `nb-ci-runner`; Spot for every class (no standard class since Phase 6 step 7; deploys ship from the one `nb-deploy-v2` runner); 90-min DELETE limit; deleted
 at job end / 5 min without a job; stopped VMs and orphan disks swept. route/notify run on 2 local runners.
 
 | File | Role |
@@ -28,7 +28,7 @@ metadata (read), contents, pull requests, issues (write). The central gate/deplo
 contents:write, pull_requests:write (see RUNBOOK "Central gate, deploy and AQA GitHub auth"); checks:write is not used. Events: workflow_job, push, pull_request,
 check_suite, workflow_run. Measured: a reconcile pass costs 29 calls cold, 1 call warm (+28 free 304s).
 
-Isolation (v3.1): `NB_CI_MODE` per repo (repo variable overrides org). Auto repos route to `nb-auto` / `nb-deploy` /
+Isolation (v3.1): `NB_CI_MODE` per repo (repo variable overrides org). Auto repos route to `nb-auto` / `nb-ci` /
 `nb-ctl`, labels no legacy runner has; legacy repos keep `runner-vm` / `nb-route` on today's runners, so a controller
 crash or GCP outage cannot touch them. No fallback runner: nb-ci never hands labels to a Mac Mini. One train per repo+base:
 failing PRs are ejected, the rest carry on. Flaky infra (runner lost, preemption, network) is re-run once and never

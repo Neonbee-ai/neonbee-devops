@@ -1,5 +1,6 @@
 """Phase 4 drift detector (runner/controller/nbci_drift.py): BDD scenarios, all probes faked (no network/GCP/systemd)."""
 import fcntl, json, os, re, subprocess, sys, tempfile, unittest
+from unittest import mock
 CTL = os.path.join(os.path.dirname(__file__), '..', 'runner', 'controller')
 sys.path.insert(0, CTL)
 import nbci_drift as D  # noqa: E402
@@ -213,16 +214,25 @@ class CronEnvMetadata(unittest.TestCase):
 
 
 class VmDrift(unittest.TestCase):
-    def test_given_non_spot_burst_vm_then_reported_but_standard_class_exempt(self):
+    def test_given_the_policy_then_no_standard_vm_class_is_configured_since_phase_6_step_7(self):
+        self.assertEqual(VM['standard_classes'], [])
+
+    def test_given_non_spot_burst_vm_then_reported_but_a_configured_standard_class_is_exempt(self):
         f = Fake(); f.insts = [vmx('nbci-1', spot=False), vmx('nbci-2', cls='deploy', spot=False)]; f.busy = {'nbci-1', 'nbci-2'}
-        st, cmds, _ = go(f)
+        with mock.patch.dict(VM, {'standard_classes': ['deploy', 'deploy-s', 'legacy-prod', 'legacy-prod-s']}):
+            st, cmds, _ = go(f)
         self.assertEqual(ids(st), {'vm:nbci-1:nonspot'}); self.assertEqual(cmds, [])
+
+    def test_given_no_standard_class_configured_then_every_non_spot_vm_is_reported(self):
+        f = Fake(); f.insts = [vmx('nbci-1', spot=False), vmx('nbci-2', cls='deploy', spot=False)]; f.busy = {'nbci-1', 'nbci-2'}
+        self.assertEqual(ids(go(f)[0]), {'vm:nbci-1:nonspot', 'vm:nbci-2:nonspot'})
 
     def test_given_small_variants_of_the_standard_classes_then_they_are_not_reported_as_non_spot(self):
         f = Fake(); f.insts = [vmx('nbci-1', cls='legacy-prod-s', spot=False), vmx('nbci-2', cls='deploy-s', spot=False),
                                vmx('nbci-3', cls='legacy-s', spot=False)]
         f.busy = {'nbci-1', 'nbci-2', 'nbci-3'}
-        self.assertEqual(ids(go(f)[0]), {'vm:nbci-3:nonspot'})
+        with mock.patch.dict(VM, {'standard_classes': ['deploy', 'deploy-s', 'legacy-prod', 'legacy-prod-s']}):
+            self.assertEqual(ids(go(f)[0]), {'vm:nbci-3:nonspot'})
 
     def test_given_vm_past_max_life_plus_backstop_then_reported(self):
         f = Fake(); f.busy = {'nbci-1'}

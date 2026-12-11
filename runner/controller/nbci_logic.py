@@ -594,7 +594,7 @@ def untrusted_violations(classes, label, fallback_labels=()):
     other class or the fallback runner may carry `label`. A missing class is not a violation (no VM, the job just waits)."""
     carrying = [c for c in classes if label in c['labels']]
     bad = [c['name'] for c in carrying if packed(c) or c.get('sa') or c.get('host') == 'controller'
-           or {x.lower() for x in c['labels']} & {'nb-auto', 'nb-ci', 'nb-deploy', 'nb-deploy-v2', 'nb-ctl', 'runner-vm', 'nb-pool', 'nb-route'}]
+           or {x.lower() for x in c['labels']} & {'nb-auto', 'nb-ci', 'nb-deploy-v2', 'nb-ctl', 'runner-vm', 'nb-pool', 'nb-route'}]
     if len(carrying) > 1:
         bad += [c['name'] for c in carrying]
     if label in fallback_labels:

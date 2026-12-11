@@ -35,7 +35,7 @@ class MoonhiveClasses(unittest.TestCase):
         self.assertTrue({'self-hosted', 'Linux', 'X64', 'ci', 'moonhive'} <= set(c['labels']))
 
     def test_given_a_neonbee_job_when_matched_then_the_moonhive_config_never_serves_it(self):
-        for labels in (['self-hosted', 'nb-auto'], ['self-hosted', 'runner-vm'], ['self-hosted', 'nb-deploy']):
+        for labels in (['self-hosted', 'nb-auto'], ['self-hosted', 'runner-vm'], ['self-hosted', 'nb-deploy-v2']):
             self.assertIsNone(L.class_for(labels, MH['classes']))
 
     def test_given_a_moonhive_job_when_matched_against_the_main_config_then_no_neonbee_class_serves_it(self):

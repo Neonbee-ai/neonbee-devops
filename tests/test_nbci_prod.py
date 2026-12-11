@@ -76,12 +76,12 @@ class Caps(unittest.TestCase):
     def test_given_a_zero_cap_then_the_minutes_gate_is_off(self):
         self.assertTrue(L.minutes_gate(10 ** 6, 0))
 
-    def test_given_the_runner_classes_then_every_non_deploy_vm_class_is_spot(self):
+    def test_given_the_runner_classes_then_every_vm_class_is_spot_since_no_standard_class_is_configured(self):
         cfg = json.loads(read('ci', 'runner-labels.json'))
         for c in cfg['classes']:
             if c.get('host') == 'controller':
                 continue
-            self.assertEqual(c['spot'], c['name'] not in ('deploy', 'legacy-prod'), c['name'])
+            self.assertTrue(c['spot'], c['name'])   # Phase 6 step 7: no standard class is configured any more
 
     def test_given_an_aqa_vm_body_then_it_is_spot_with_a_delete_backstop(self):
         b = A.vm_body({'machine': 'e2-standard-2', 'startup_script': 'x', 'service_account': 'sa'}, 'aqa-x', 'z', [], 'nbci')
@@ -663,7 +663,7 @@ class PollSeesReruns(unittest.TestCase):
             if 'status=in_progress' in path: return {'workflow_runs': []}
             if path.endswith('/actions/runs?per_page=30'): return {'workflow_runs': []}    # unfiltered newest page
             if '/jobs?' in path:
-                return {'jobs': [{'id': 1, 'status': 'queued', 'labels': ['self-hosted', 'nb-deploy'], 'name': 'build-deploy',
+                return {'jobs': [{'id': 1, 'status': 'queued', 'labels': ['self-hosted', 'nb-ci'], 'name': 'build-deploy',
                                   'created_at': iso(time.time() - 30)}]}
             raise RuntimeError(path)
         return gh

@@ -1,0 +1,62 @@
+{
+  "deploy": {
+    "name": "deploy",
+    "machine": "e2-standard-8",
+    "vcpu": 8,
+    "ram_gb": 32,
+    "slots": 4,
+    "spot": false,
+    "priority": 0,
+    "disk_gb": 40,
+    "labels": [
+      "self-hosted",
+      "Linux",
+      "X64",
+      "nb-test-std-a"
+    ],
+    "_doc": "TEST FIXTURE: the standard (non-Spot) deploy class that ci/runner-labels.json carried until Phase 6 step 7; the controller logic for standard classes is still covered.",
+    "sa": "rw",
+    "small": {
+      "machine": "e2-standard-4",
+      "vcpu": 4,
+      "ram_gb": 16,
+      "slots": 2,
+      "disk_gb": 30,
+      "max_jobs": 2,
+      "max_vms": 2,
+      "_doc": "Right-sizing (2026-11-27, Pulse 652ffcd8): 1-2 unmet deploy jobs get this standard (non-Spot) e2-standard-4, 2 slots = the same 2 vCPU + 8 GB a slot as the big VM, at $0.143/h vs $0.280/h; 3+ unmet jobs (or 2 small VMs already live) buy the big VM. Measured peak 25 GB on a 4-slot big VM = ~6 GB a deploy job."
+    }
+  },
+  "legacy-prod": {
+    "name": "legacy-prod",
+    "machine": "e2-standard-8",
+    "vcpu": 8,
+    "ram_gb": 32,
+    "slots": 4,
+    "spot": false,
+    "priority": 0,
+    "disk_gb": 50,
+    "labels": [
+      "self-hosted",
+      "Linux",
+      "X64",
+      "runner-vm",
+      "nb-pool",
+      "contabo",
+      "browsers",
+      "aqa-coord",
+      "nb-test-std-b"
+    ],
+    "_doc": "TEST FIXTURE: the packed standard class (was legacy-prod) of ci/runner-labels.json until Phase 6 step 7.",
+    "small": {
+      "machine": "e2-standard-4",
+      "vcpu": 4,
+      "ram_gb": 16,
+      "slots": 2,
+      "disk_gb": 30,
+      "max_jobs": 2,
+      "max_vms": 2,
+      "_doc": "Right-sizing (2026-11-27, Pulse 652ffcd8): 1-2 unmet deploy jobs get this standard (non-Spot) e2-standard-4, 2 slots = the same 2 vCPU + 8 GB a slot as the big VM, at $0.143/h vs $0.280/h; 3+ unmet jobs (or 2 small VMs already live) buy the big VM. Measured peak 25 GB on a 4-slot big VM = ~6 GB a deploy job."
+    }
+  }
+}

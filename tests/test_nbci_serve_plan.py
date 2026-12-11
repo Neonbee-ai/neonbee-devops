@@ -10,13 +10,15 @@ import json, os, re, sys, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'runner', 'controller'))
 import nbci_logic as L  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from std_classes import with_std, DEPLOY, PROD as STD_PROD, DEPLOY_LABELS, PROD_LABELS  # noqa: E402
 
 CFG = json.load(open(os.path.join(ROOT, 'ci', 'runner-labels.json')))
-CLS = [{k: v for k, v in c.items() if k != 'small'} for c in CFG['classes']]
+CLS = [{k: v for k, v in c.items() if k != 'small'} for c in with_std(CFG['classes'])]
 BY = {c['name']: c for c in CLS}
 NOW = 1_800_000_000
 GATE = ['self-hosted', 'nb-auto']
-PROD = ['self-hosted', 'runner-vm', 'lane-prod']
+PROD = PROD_LABELS    # synthetic standard class (tests/std_classes.py): Phase 6 step 7 removed lane-prod
 ROUTE = ['self-hosted', 'nb-route']
 
 

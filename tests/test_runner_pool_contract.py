@@ -35,9 +35,9 @@ DEPLOY = "${{ fromJSON(needs.route.outputs.deploy_runs_on) }}"
 DEPLOY_V2 = "[self-hosted, nb-deploy-v2]"
 CENTRAL_PINNED = ("[self-hosted, nb-ctl]", "[self-hosted, nb-ci]", DEPLOY_V2, "[self-hosted, nb-untrusted]",
                   "[self-hosted, nb-ci, nb-size-s]")     # small class: deploy.yml fetch/security (Pulse b4a3b772)
-# nb-pool: label on Contabo runner-vm + burst runners, used only for NB_BURST=batch re-runs (either lane).
+# nb-pool: label on Contabo runner-vm + burst runners; the only burst lane since Phase 6 step 7 dropped lane-burst.
 # Both NB_CI_MODE branches resolve to nb-ci (step 4); the switch itself goes in step 8.
-LANES = {'["self-hosted","nb-ci"]', '["self-hosted","runner-vm"]', '["self-hosted","lane-burst"]', '["self-hosted","nb-pool"]'}
+LANES = {'["self-hosted","nb-ci"]', '["self-hosted","runner-vm"]', '["self-hosted","nb-pool"]'}
 # Jobs that still hold deploy keys off nb-deploy-v2, or still build in the same job: legacy files, allowed until
 # step 5/6 (split into build on nb-ci + ship on nb-deploy-v2). Shrink this list, never grow it.
 LEGACY_KEY_JOBS = {
@@ -140,16 +140,17 @@ class GivenTheOrgWorkflows(unittest.TestCase):
                 self.assertIn("lane='[\"self-hosted\",\"runner-vm\"]'; why=\"NB_BURST", text)   # legacy default
                 self.assertIn("lane='[\"self-hosted\",\"nb-ci\"]'; why=\"NB_CI_MODE=auto", text)             # auto
 
-    def test_given_nb_burst_batch_then_first_runs_go_to_burst_and_reruns_to_the_shared_pool(self):
+    def test_given_nb_burst_batch_then_every_run_goes_to_the_shared_pool_and_lane_burst_is_gone(self):
         for path in WORKFLOWS:
             text = route_text(path)
             if ROUTED not in text:
                 continue
             with self.subTest(workflow=os.path.basename(path)):
-                first = text.index('if [ "${MODE:-off}" = batch ] && [ "$ATTEMPT" = 1 ]; then lane=\'["self-hosted","lane-burst"]\'')
-                rerun = text.index('elif [ "${MODE:-off}" = batch ]; then lane=\'["self-hosted","nb-pool"]\'')
-                self.assertLess(first, rerun)
-                self.assertLess(rerun, text.index('elif [ "$ATTEMPT" != 1 ]'))
+                batch = text.index('elif [ "${MODE:-off}" = batch ]; then lane=\'["self-hosted","nb-pool"]\'')
+                self.assertLess(batch, text.index('elif [ "$ATTEMPT" != 1 ]'))
+                self.assertNotIn('lane-burst', text)
+                self.assertNotIn('lane-dev', text)
+                self.assertNotIn('lane-prod', text)
 
     def test_given_the_run_history_cannot_be_read_then_the_router_keeps_contabo(self):
         for path in WORKFLOWS:

@@ -4,7 +4,7 @@ as systemd `nbci` behind Caddy (HTTPS for the GitHub App webhook at https://<ip>
 
 Per job, one VM: a queued workflow_job (webhook, reconciled by slow polling) whose labels match a
 class in ci/runner-labels.json gets one VM from image family nb-ci-runner with a one-job JIT runner:
-Spot for gate/test classes, standard for `nb-deploy` (a preemption cannot leave a partial deploy).
+Spot for gate/test classes, no VM class for the ship runner (nb-deploy-v2 is the one controller-VM runner).
 Every VM: max-run-duration 90 min with DELETE, no service account, ephemeral IP, auto-delete disk.
 Deleted when its job completes, when no job started 5 min after boot, or when stopped (a guest
 shutdown only STOPS a VM and its disk keeps billing). Orphan nb-ci disks are swept every pass.
@@ -1165,7 +1165,7 @@ def tick(gh, gcp, st, mode='scale'):
         print('mode=%s want=%s spend=$%.3f (%s) fallback=%s rate_left=%s' % (
             ci_mode, [c['name'] for c in want], day['usd'], spend, st['fallback'], gh.remaining))
         return
-    # VMs only ever serve auto-lane labels (nb-auto / nb-deploy): legacy repos' jobs match no class.
+    # VMs only ever serve auto-lane labels (nb-auto / nb-ci): legacy repos' jobs match no class.
     insts = None
     if want and gce_ok:
         try:

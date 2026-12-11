@@ -145,7 +145,7 @@ differs, fix the policy value (no code change). Rollback: the old per-repo workf
 
 ## nb-deploy runner (Phase 6, `ctl-deploy-1`)
 
-The only runner that holds deploy keys: label `nb-deploy-v2` (renamed `nb-deploy` in design step 7), on this VM, unix
+The only runner that holds deploy keys: label `nb-deploy-v2` (the old `nb-deploy` label and `lane-*` labels were dropped in design step 7), on this VM, unix
 user `deployer` (no sudo, home 0700, no metadata-server access), `/opt/actions-runner-deploy`, runner group `deploy`.
 It runs NO repo code: only the ship job of central `deploy.yml` (tests/test_runner_pool_contract.py enforces it).
 Design: `documents/ci-cd/phase6-runner-labels-design-2026-12-10.md` (SO360 V.2 repo).
