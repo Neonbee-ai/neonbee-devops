@@ -5,10 +5,12 @@ import json, os, re, sys, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'runner', 'controller'))
 import nbci_logic as L  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from std_classes import with_std, DEPLOY, PROD as STD_PROD, DEPLOY_LABELS, PROD_LABELS  # noqa: E402
 
 CFG = json.load(open(os.path.join(ROOT, 'ci', 'runner-labels.json')))
 MAN = json.load(open(os.path.join(ROOT, 'ci', 'release-manifest.json')))
-CLS = CFG['classes']; BY = {c['name']: c for c in CLS}; PRICES = CFG['prices_usd']
+CLS = with_std(CFG['classes']); BY = {c['name']: c for c in CLS}; PRICES = CFG['prices_usd']
 NOW = 1_800_000_000
 
 
@@ -23,8 +25,17 @@ class Classes(unittest.TestCase):
         self.assertEqual((c['name'], c['spot']), ('gate', True))
 
     def test_given_a_deploy_job_then_it_gets_a_standard_non_spot_vm(self):
-        c = L.class_for(['self-hosted', 'nb-deploy'], CLS)
+        c = L.class_for(DEPLOY_LABELS, CLS)      # synthetic standard class: the real config has none since Phase 6 step 7
         self.assertEqual((c['name'], c['spot']), ('deploy', False))
+
+    def test_given_the_real_config_then_no_class_is_standard_and_none_carries_a_removed_label(self):
+        for c in CFG['classes']:
+            with self.subTest(cls=c['name']):
+                if c.get('host') != 'controller':
+                    self.assertTrue(c['spot'])
+                self.assertEqual({'nb-deploy', 'lane-dev', 'lane-prod', 'lane-burst'} & set(c['labels']), set())
+        self.assertEqual({'nb-deploy', 'lane-dev', 'lane-prod', 'lane-burst'} & set(CFG['ci_labels']), set())
+        self.assertNotIn('nb-deploy', CFG['fallback']['labels'])
 
     def test_given_a_route_job_then_it_runs_on_the_controller_not_a_vm(self):
         self.assertEqual(L.class_for(['self-hosted', 'nb-ctl'], CLS)['host'], 'controller')
@@ -40,10 +51,10 @@ class Classes(unittest.TestCase):
     def test_no_spot_class_carries_the_deploy_label(self):
         for c in CLS:
             if c.get('spot'):
-                self.assertNotIn('nb-deploy', c['labels'])
+                self.assertNotIn('nb-deploy-v2', c['labels'])
 
     def test_every_auto_lane_in_the_workflows_has_a_class_and_no_legacy_lane_does(self):
-        auto = {'nb-auto', 'nb-deploy', 'nb-ctl'}
+        auto = {'nb-auto', 'nb-ci', 'nb-ctl'}
         for f in os.listdir(os.path.join(ROOT, '.github', 'workflows')):
             for lane in re.findall(r"'(\[\"self-hosted\"[^']*\])'", wf(f)):
                 with self.subTest(f=f, lane=lane):
@@ -58,7 +69,7 @@ class Minis(unittest.TestCase):
 
     def test_given_the_user_order_then_no_mac_mini_is_a_fallback_runner(self):
         self.assertIsNone(CFG['fallback']['runner'])
-        self.assertEqual(set(CFG['fallback']['labels']), {'nb-auto', 'nb-deploy', 'nb-ctl', 'nb-size-l', 'nb-size-s'})
+        self.assertEqual(set(CFG['fallback']['labels']), {'nb-auto', 'nb-ctl', 'nb-size-l', 'nb-size-s'})
 
 
 class Cost(unittest.TestCase):
@@ -90,7 +101,7 @@ class Plan(unittest.TestCase):
         return {'labels': labels}
 
     def test_one_vm_per_waiting_job_deploy_first(self):
-        out = L.plan([self.job(['self-hosted', 'nb-auto'])] * 2 + [self.job(['self-hosted', 'nb-deploy'])], {}, CLS)
+        out = L.plan([self.job(['self-hosted', 'nb-auto'])] * 2 + [self.job(DEPLOY_LABELS)], {}, CLS)
         self.assertEqual([c['name'] for c in out], ['deploy', 'gate', 'gate'])
 
     def test_vms_already_booting_count_as_capacity(self):
@@ -359,15 +370,20 @@ class IsolationModes(unittest.TestCase):
 
 class IsolationLegacy(unittest.TestCase):
     def test_given_no_mac_mini_then_every_legacy_lane_gets_a_spot_vm(self):
-        for lane in (['self-hosted', 'runner-vm'], ['self-hosted', 'lane-burst'], ['self-hosted', 'nb-pool'],
+        for lane in (['self-hosted', 'runner-vm'], ['self-hosted', 'nb-pool'],
                      ['self-hosted', 'contabo', 'browsers'], ['self-hosted', 'aqa-coord']):
             with self.subTest(lane=lane):
                 c = L.class_for(lane, CLS)
                 self.assertEqual((c['name'], c['spot']), ('legacy', True))
 
     def test_given_a_legacy_deploy_lane_then_a_standard_vm(self):
-        c = L.class_for(['self-hosted', 'contabo', 'lane-prod'], CLS)
+        c = L.class_for(['self-hosted', 'contabo'] + PROD_LABELS[1:], CLS)    # synthetic standard class (tests/std_classes.py)
         self.assertEqual((c['name'], c['spot']), ('legacy-prod', False))
+
+    def test_given_a_removed_lane_label_then_no_class_serves_the_job(self):
+        for lane in (['self-hosted', 'lane-burst'], ['self-hosted', 'lane-dev'], ['self-hosted', 'contabo', 'lane-prod'], ['self-hosted', 'nb-deploy']):
+            with self.subTest(lane=lane):
+                self.assertIsNone(L.class_for(lane, CLS))
 
     def test_given_nb_route_then_the_controller_runners_serve_it(self):
         self.assertEqual(L.class_for(['self-hosted', 'nb-route'], CLS).get('host'), 'controller')
@@ -717,7 +733,7 @@ class Speed(unittest.TestCase):
     def test_given_a_gate_vm_then_its_cache_token_is_read_only_and_a_deploy_vm_read_write(self):
         self.assertTrue(L.service_accounts(self.gate(), 'p')[0]['email'].startswith('nbci-cache-ro@p.'))
         self.assertIn('read_only', L.service_accounts(self.gate(), 'p')[0]['scopes'][0])
-        d = L.class_for(['self-hosted', 'nb-deploy'], CLS)
+        d = L.class_for(DEPLOY_LABELS, CLS)
         self.assertIn('read_write', L.service_accounts(d, 'p')[0]['scopes'][0])
 
     def test_given_a_class_without_sa_then_no_service_account_is_attached(self):
@@ -1305,8 +1321,8 @@ class TestTickJobMerge(unittest.TestCase):
 class ContaboFirst(unittest.TestCase):
     """GCP is overflow only (2026-12-10): persistent contabo-ci-* runners take jobs first; a VM is bought for a job only
     after routing.overflow_wait_s with no idle contabo runner carrying all its labels."""
-    CONTABO = ['self-hosted', 'Linux', 'X64', 'nb-route', 'nb-auto', 'nb-deploy', 'runner-vm', 'nb-pool', 'lane-burst',
-               'contabo', 'browsers', 'lane-prod', 'lane-dev']
+    CONTABO = ['self-hosted', 'Linux', 'X64', 'nb-route', 'nb-auto', 'nb-ci', 'runner-vm', 'nb-pool',
+               'contabo', 'browsers']
     WAIT = 120
 
     def runner(self, n, busy=False, status='online'):
@@ -1338,11 +1354,11 @@ class ContaboFirst(unittest.TestCase):
         self.assertEqual(self.vms([j], [self.runner(1)]), [])
 
     def test_given_two_jobs_past_the_wait_and_one_idle_contabo_runner_when_planning_then_one_job_overflows(self):
-        js = [self.job(1, ['self-hosted', 'nb-deploy'], 300), self.job(2, ['self-hosted', 'nb-deploy'], 200)]
+        js = [self.job(1, ['self-hosted', 'nb-ci'], 300), self.job(2, ['self-hosted', 'nb-ci'], 200)]
         self.assertEqual([j['id'] for j in L.overflow_jobs(js, [self.runner(1)], NOW, self.WAIT)], [2])
 
     def test_given_an_offline_contabo_runner_when_a_job_is_past_the_wait_then_a_vm_is_bought(self):
-        j = self.job(1, ['self-hosted', 'runner-vm', 'lane-burst'], self.WAIT + 1)
+        j = self.job(1, ['self-hosted', 'runner-vm', 'nb-pool'], self.WAIT + 1)
         self.assertEqual(self.vms([j], [self.runner(1, status='offline')]), ['legacy-s'])   # one job: the small variant
 
     def test_given_an_idle_runner_without_the_external_prefix_when_planning_then_it_is_not_counted_as_capacity(self):

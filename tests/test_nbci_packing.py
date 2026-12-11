@@ -5,18 +5,20 @@ import json, os, re, subprocess, sys, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'runner', 'controller'))
 import nbci_logic as L  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from std_classes import with_std, DEPLOY, PROD as STD_PROD, DEPLOY_LABELS, PROD_LABELS  # noqa: E402
 
 CFG = json.load(open(os.path.join(ROOT, 'ci', 'runner-labels.json')))
-BY = {c['name']: c for c in CFG['classes']}
-LIVE_LEGACY = BY['legacy']; PROD = BY['legacy-prod']
+BY = {c['name']: c for c in with_std(CFG['classes'])}
+LIVE_LEGACY = BY['legacy']; PROD = BY['legacy-prod']   # legacy-prod: synthetic standard class (tests/std_classes.py)
 # slot math below is generic: it runs on a 4-slot class; the live class (8 slots) is pinned in Config/Quota
 # and with right-sizing off (no 'small' block): the Sizing class below covers the live small variants
 LEGACY = {k: v for k, v in dict(LIVE_LEGACY, machine='e2-standard-4', vcpu=4, ram_gb=16, slots=4).items() if k != 'small'}
-CLS = [LEGACY if c['name'] == 'legacy' else {k: v for k, v in c.items() if k != 'small'} for c in CFG['classes']]
+CLS = [LEGACY if c['name'] == 'legacy' else {k: v for k, v in c.items() if k != 'small'} for c in with_std(CFG['classes'])]
 BY = {c['name']: c for c in CLS}
 NOW = 1_800_000_000
 LJOB = ['self-hosted', 'runner-vm']
-PJOB = ['self-hosted', 'runner-vm', 'lane-prod']
+PJOB = PROD_LABELS
 MAX_S, JOB_S = 4 * 3600, 5400
 # live quota today: controller (e2-micro) holds 1 IP + 2 vCPU of the 32 / 8
 QUOTA = {'CPUS_ALL_REGIONS': (32, 2), 'CPUS': (200, 2), 'E2_CPUS': (24, 0), 'IN_USE_ADDRESSES': (8, 1),
@@ -152,21 +154,23 @@ class DeployIsolation(unittest.TestCase):
     """Deploy secrets never land on a shared packed slot; a Spot preemption never cuts a deploy (review 2026-11-27)."""
     FILES = ('backend', 'vite-mfe', 'nextjs', 'preview', 'prod')
 
-    def legacy_lane(self, f):
+    def lane(self, f):
         w = open(os.path.join(ROOT, '.github', 'workflows', 'neonbee-deploy-%s.yml' % f)).read()
-        m = re.search(r"deploy_runs_on: \$\{\{ vars.NB_CI_MODE == 'auto' && '(\[[^']+\])' \|\| '(\[[^']+\])' \}\}", w)
+        m = re.search(r"deploy_runs_on: '(\[[^']+\])'", w)
         self.assertTrue(m, f)
-        return json.loads(m.group(1)), json.loads(m.group(2))
+        return json.loads(m.group(1))
 
-    def test_given_a_legacy_repo_deploy_then_it_gets_a_single_job_standard_vm(self):
+    def test_given_the_preview_deploy_then_it_runs_on_the_legacy_runner_vm_lane_without_a_switch(self):
         for f in self.FILES:
-            c = L.class_for(self.legacy_lane(f)[1], CLS)
-            self.assertEqual((c['name'], c['spot'], L.slots_of(c)), ('legacy-prod', False, 4), f)
+            self.assertEqual(self.lane(f), ['self-hosted', 'runner-vm'], f)
+            self.assertNotIn('NB_CI_MODE', open(os.path.join(ROOT, '.github', 'workflows', 'neonbee-deploy-%s.yml' % f)).read().split('deploy_runs_on')[1].split('\n')[0])
 
-    def test_given_an_auto_repo_deploy_then_it_gets_the_standard_deploy_class(self):
+    def test_given_the_preview_deploy_lane_then_no_removed_deploy_or_lane_label_is_asked_for(self):
         for f in self.FILES:
-            c = L.class_for(self.legacy_lane(f)[0], CLS)
-            self.assertEqual((c['name'], c['spot']), ('deploy', False), f)
+            for gone in ('nb-deploy', 'lane-dev', 'lane-prod', 'lane-burst'):
+                self.assertNotIn(gone, self.lane(f), f)
+            c = L.class_for(self.lane(f), CLS)
+            self.assertEqual((c['name'], c['spot']), ('legacy', True), f)
 
     def test_given_a_gate_job_on_runner_vm_then_it_still_packs(self):
         self.assertEqual(L.class_for(['self-hosted', 'runner-vm'], CLS)['name'], 'legacy')
@@ -582,8 +586,8 @@ if __name__ == '__main__':
 class Sizing(unittest.TestCase):
     """Right-sizing (Pulse 652ffcd8, 2026-11-27): a trickle of 1-few jobs gets a small VM; big packed VMs are bought
     only when the queue fills them. Runs on the LIVE config (ci/runner-labels.json)."""
-    LIVE = CFG['classes']
-    LB = {c['name']: c for c in CFG['classes'] + L.size_variants(CFG['classes'])}
+    LIVE = with_std(CFG['classes'])
+    LB = {c['name']: c for c in LIVE + L.size_variants(LIVE)}
     P = CFG['prices_usd']
 
     def names(self, waiting, supply=None, live=None):
@@ -602,7 +606,7 @@ class Sizing(unittest.TestCase):
         self.assertEqual((self.LB['legacy-s']['machine'], self.LB['legacy-prod-s']['machine']), ('e2-standard-2', 'e2-standard-4'))
 
     def test_given_a_job_then_class_for_never_picks_a_small_variant(self):
-        for labels in (LJOB, PJOB, ['self-hosted', 'nb-deploy']):
+        for labels in (LJOB, PJOB, DEPLOY_LABELS):
             self.assertFalse(L.class_for(labels, self.LIVE)['name'].endswith('-s'))
 
     def test_given_one_waiting_legacy_job_then_one_small_spot_vm_is_bought(self):

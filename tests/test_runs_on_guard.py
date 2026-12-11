@@ -49,8 +49,8 @@ class Rules(unittest.TestCase):
 
 class Passes(unittest.TestCase):
     def test_given_served_labels_when_scanned_then_nothing_is_flagged(self):
-        for v in ('[self-hosted, nb-auto]', '[self-hosted, nb-ctl]', '[self-hosted, runner-vm, lane-prod]',
-                  '[self-hosted, nb-auto, nb-size-s]', '"nb-deploy"', '[self-hosted, contabo, browsers]'):
+        for v in ('[self-hosted, nb-auto]', '[self-hosted, nb-ctl]', '[self-hosted, runner-vm]', '[self-hosted, nb-ci]',
+                  '[self-hosted, nb-auto, nb-size-s]', '"nb-deploy-v2"', '[self-hosted, contabo, browsers]'):
             with self.subTest(v=v):
                 self.assertEqual(rules(wf('    runs-on: %s\n' % v)), [])
 
@@ -75,9 +75,17 @@ class Passes(unittest.TestCase):
         self.assertEqual(G.runs_on_entries('env:\n  runs-on: ubuntu-latest\non: push\n'), [])
 
     def test_given_the_controller_and_contabo_labels_when_the_allow_list_is_derived_then_all_are_served(self):
-        for x in ('nb-ctl', 'nb-auto', 'nb-deploy', 'nb-size-s', 'runner-vm', 'nb-route', 'lane-dev', 'lane-prod',
-                  'lane-burst', 'nb-pool', 'contabo', 'browsers'):
+        for x in ('nb-ctl', 'nb-auto', 'nb-ci', 'nb-deploy-v2', 'nb-size-s', 'runner-vm', 'nb-route', 'nb-pool', 'contabo', 'browsers'):
             self.assertIn(x, ALLOW)
+
+    def test_given_the_removed_legacy_labels_when_the_allow_list_is_derived_then_none_is_served(self):
+        for x in ('nb-deploy', 'lane-dev', 'lane-prod', 'lane-burst'):
+            self.assertNotIn(x, ALLOW)
+
+    def test_given_a_workflow_asking_for_a_removed_label_when_scanned_then_it_is_flagged(self):
+        for v in ('[self-hosted, nb-deploy]', '[self-hosted, runner-vm, lane-prod]', '[self-hosted, lane-burst]', '[self-hosted, lane-dev]'):
+            with self.subTest(v=v):
+                self.assertEqual(rules(wf('    runs-on: %s\n' % v)), ['unknown-label'])
 
     def test_given_the_contabo_provision_script_then_every_label_it_registers_is_allowed(self):
         line = [l for l in open(os.path.join(ROOT, 'runner', 'contabo', 'provision.sh')) if l.startswith('LABELS=')][0]

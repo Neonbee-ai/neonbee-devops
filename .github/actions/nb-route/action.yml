@@ -56,8 +56,7 @@ runs:
           blabel=${bsrc%% *}
         fi
         if [ -n "$blabel" ]; then lane='["self-hosted","nb-pool"]'; why="burst label $blabel ($bsrc) - first free Contabo or GCP burst runner"
-        elif [ "${MODE:-off}" = batch ] && [ "$ATTEMPT" = 1 ]; then lane='["self-hosted","lane-burst"]'; why="NB_BURST=batch - first run on burst"
-        elif [ "${MODE:-off}" = batch ]; then lane='["self-hosted","nb-pool"]'; why="NB_BURST=batch - re-run $ATTEMPT on first free Contabo or burst runner"
+        elif [ "${MODE:-off}" = batch ]; then lane='["self-hosted","nb-pool"]'; why="NB_BURST=batch - first free Contabo or burst runner"
         elif [ "$ATTEMPT" != 1 ]; then why="re-run attempt $ATTEMPT"
         elif [ "${MODE:-off}" != off ]; then
           api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
@@ -74,11 +73,11 @@ runs:
           case "$last" in
             failure) why="previous run of this workflow on $BRANCH failed" ;;
             unknown) why="run history unavailable - staying on Contabo" ;;
-            *)       lane='["self-hosted","lane-burst"]' ;;
+            *)       lane='["self-hosted","nb-pool"]' ;;
           esac
         fi
         # Phase 6 step 4: repo code runs on nb-ci (contabo-ci-1..5, GCP gate/small/large overflow) in both modes; the
-        # NB_CI_MODE switch stays until step 8. Never nb-deploy*: those runners hold deploy keys.
+        # NB_CI_MODE switch stays until step 8. Never nb-deploy-v2: that runner hold deploy keys.
         if [ "${CI_MODE:-}" = auto ]; then lane='["self-hosted","nb-ci"]'; why="NB_CI_MODE=auto - nb-ci runner"; fi
         echo "runs_on=$lane" >> "$GITHUB_OUTPUT"
         echo "lane: $lane ($why)" >> "$GITHUB_STEP_SUMMARY"
