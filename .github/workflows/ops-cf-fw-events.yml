@@ -1,0 +1,45 @@
+# Read-only: Cloudflare firewall events (GraphQL firewallEventsAdaptive) for our own Dev zone in a time window.
+# Prints counts by action/source/host and by ip/UA, plus the first events. Writes nothing. Pulse c37bea05.
+name: ops-cf-fw-events
+on:
+  workflow_dispatch:
+    inputs:
+      zone:
+        default: skyoffice360.com
+      since:
+        description: 'ISO UTC start, e.g. 2026-11-29T14:00:00Z'
+        required: true
+      until:
+        description: 'ISO UTC end'
+        required: true
+permissions: {}
+jobs:
+  events:
+    runs-on: [self-hosted, runner-vm]
+    steps:
+      - name: Query
+        env:
+          T1: ${{ secrets.CF_SAAS_API_TOKEN }}
+          T2: ${{ secrets.CF_PREVIEW_API_TOKEN }}
+          T3: ${{ secrets.CF_LB_API_TOKEN }}
+          ZONE_NAME: ${{ inputs.zone }}
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+        run: |
+          set -uo pipefail
+          API=https://api.cloudflare.com/client/v4
+          for T in "$T1" "$T2" "$T3"; do
+            [ -n "$T" ] || continue
+            H=(-H "Authorization: Bearer $T" -H "Content-Type: application/json")
+            Z=$(curl -s "${H[@]}" "$API/zones?name=$ZONE_NAME" | jq -r '.result[0].id // empty'); [ -n "$Z" ] || continue
+            Q=$(jq -nc --arg z "$Z" --arg s "$SINCE" --arg u "$UNTIL" '{query:"query($z:String!,$s:Time!,$u:Time!){viewer{zones(filter:{zoneTag:$z}){firewallEventsAdaptive(limit:200,orderBy:[datetime_ASC],filter:{datetime_geq:$s,datetime_leq:$u}){datetime action source ruleId clientIP clientRequestHTTPHost clientRequestPath clientRequestHTTPMethodName userAgent}}}}",variables:{z:$z,s:$s,u:$u}}')
+            R=$(curl -s "${H[@]}" "$API/graphql" -d "$Q")
+            echo "errors: $(echo "$R" | jq -c '.errors')"
+            E=$(echo "$R" | jq -c '.data.viewer.zones[0].firewallEventsAdaptive // []')
+            echo "events: $(echo "$E" | jq 'length')"
+            echo "by action/source/host: $(echo "$E" | jq -c 'group_by([.action,.source,.clientRequestHTTPHost])|map({k:[.[0].action,.[0].source,.[0].clientRequestHTTPHost],n:length})')"
+            echo "by ip/ua: $(echo "$E" | jq -c 'group_by([.clientIP,.userAgent])|map({k:[.[0].clientIP,(.[0].userAgent[0:60])],n:length})|.[0:15]')"
+            echo "first: $(echo "$E" | jq -c '.[0:12]')"
+            exit 0
+          done
+          echo "no token could read events for $ZONE_NAME"; exit 1
