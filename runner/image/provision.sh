@@ -6,7 +6,8 @@
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq git rsync jq curl unzip zip build-essential openssh-client python3 python3-pip python3-venv iptables ca-certificates
+# gh: nb-route jobs (route/notify/Gate summary) spill to legacy slots and call `gh api` (PR-gate Pulse trailer step: exit 127 without it)
+apt-get install -yq git rsync jq curl unzip zip build-essential openssh-client python3 python3-pip python3-venv iptables ca-certificates gh
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -yq nodejs
 NODEV=$(node -v | tr -d v)
 id runner >/dev/null 2>&1 || useradd -m -s /bin/bash runner
