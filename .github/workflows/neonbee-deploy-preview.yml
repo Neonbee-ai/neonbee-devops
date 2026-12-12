@@ -320,9 +320,34 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          deadline=$((SECONDS + 1380)); seen=0
+          # Print the gh client + API reachability up front (never the token), so a broken gh on
+          # this runner shows in the log instead of as a silent 23-min wait.
+          echo "runner: ${RUNNER_NAME:-?} | gh: $(command -v gh >/dev/null 2>&1 && gh --version | head -1 || echo 'not installed - using curl')"
+          deadline=$((SECONDS + 1380)); seen=0; errs=0
           while [ $SECONDS -lt $deadline ]; do
-            row=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '[.check_runs[]|select(.name=="gate / Gate" or .name=="Gate")]|sort_by(.id)|last|"\(.status) \(.conclusion // "")"' 2>/dev/null || true)
+            rc=0
+            if command -v gh >/dev/null 2>&1; then
+              row=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '[.check_runs[]|select(.name=="gate / Gate" or .name=="Gate")]|sort_by(.id)|last|"\(.status) \(.conclusion // "")"' 2>"$RUNNER_TEMP/gate-ok.err") || rc=$?
+            else
+              # Some runners (nbci-legacy-*) have no gh: an empty reply used to read as "no PR Gate"
+              # and deploy unchecked. Same query over curl + python3 instead.
+              row=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                      "https://api.github.com/repos/$REPO/commits/$SHA/check-runs?per_page=100" 2>"$RUNNER_TEMP/gate-ok.err" \
+                    | python3 -c 'import json,sys; r=sorted([c for c in json.load(sys.stdin)["check_runs"] if c["name"] in ("gate / Gate","Gate")],key=lambda c:c["id"]); print("%s %s" % (r[-1]["status"], r[-1]["conclusion"] or "") if r else "null ")' 2>>"$RUNNER_TEMP/gate-ok.err") || rc=$?
+            fi
+            if [ $rc -ne 0 ]; then
+              # A failing gh call used to be swallowed (|| true) and its error body fell into the
+              # "still running" branch, so the job waited the full 23 min. Show it and fail fast.
+              errs=$((errs + 1))
+              echo "::warning::gh api exit $rc (attempt $errs): $(head -c 400 "$RUNNER_TEMP/gate-ok.err" | tr '\n' ' ') | stdout: $(printf '%s' "$row" | head -c 300 | tr '\n' ' ')"
+              if [ $errs -ge 3 ]; then
+                echo "::error::gh api failed $errs times in a row on runner ${RUNNER_NAME:-?} (exit $rc) - cannot read the PR Gate status for $SHA. Check GH_TOKEN/PAT_TOKEN and gh on this runner (HTTP 403 \"not accessible by integration\" = no PAT_TOKEN secret reaches this repo and the caller job lacks permissions checks: read)."
+                exit 1
+              fi
+              sleep 15; continue
+            fi
+            errs=0
+            echo "gate check-run for $SHA: '${row}'"
             case "$row" in
               "completed success") echo "PR Gate passed for $SHA"; exit 0;;
               completed*) echo "::error::PR Gate for $SHA ended '$row' - the preview does not deploy a commit whose gate failed"; exit 1;;
@@ -400,7 +425,7 @@ jobs:
           RUNNER_PARENT="$(dirname "$(dirname "$GITHUB_WORKSPACE")")"
           STALE_PKG="$RUNNER_PARENT/so360-shell-fe"
           [ -L "$STALE_PKG" ] && rm -f "$STALE_PKG"
-          if { [ "$KIND" = fe ] || [ "$KIND" = shell ] || [ "$KIND" = site ]; } && [ "${{ inputs.needs_shell_packages }}" = "true" ] && [ "${{ inputs.is_shell }}" != "true" ]; then
+          if { [ "$KIND" = fe ] || [ "$KIND" = shell ] || [ "$KIND" = site ] || [ "$KIND" = next ]; } && [ "${{ inputs.needs_shell_packages }}" = "true" ] && [ "${{ inputs.is_shell }}" != "true" ]; then
             rm -rf _shell-fe
             # Build against the same-named so360-shell-fe branch when it exists,
             # so a branch that changes @so360/* in the shell previews together.
@@ -545,6 +570,23 @@ jobs:
               mkdir -p node_modules/@so360
               rm -rf node_modules/@so360/* && cp -r .ci-stubs/@so360/* node_modules/@so360/
             fi
+          fi
+          # Next.js apps with file:../so360-shell-fe/... deps (opt-in via needs_shell_packages):
+          # npm ci left dangling links, so copy the rebuilt packages in. Peer deps are pruned from
+          # the copies so the app resolves ONE react/react-dom (and their types), and _shell-fe is
+          # removed because `next build` type-checks every .ts under the app directory.
+          if [ "$KIND" = next ] && [ -d _shell-fe ]; then
+            mkdir -p node_modules/@so360
+            for p in shell-context design-system event-bus formatters cross-link theme; do
+              if [ -d "_shell-fe/packages/$p" ]; then
+                rm -rf "node_modules/@so360/$p"
+                cp -r "_shell-fe/packages/$p" "node_modules/@so360/$p"
+                for d in react react-dom lucide-react tailwindcss @types/react @types/react-dom; do
+                  rm -rf "node_modules/@so360/$p/node_modules/$d"
+                done
+              fi
+            done
+            rm -rf _shell-fe
           fi
 
       - name: Build

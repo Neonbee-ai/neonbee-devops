@@ -49,6 +49,11 @@ on:
         required: false
         type: string
         default: ''
+      needs_shell_packages:
+        description: 'Opt-in: build @so360/* from so360-shell-fe and copy them into node_modules (apps with file:../so360-shell-fe deps)'
+        required: false
+        type: boolean
+        default: false
     secrets:
       NB_BURST_DISPATCH_TOKEN:      { required: false }  # neonbee-devops actions:write; burst-label VM request
       CONTABO_SSH_KEY:      { required: true }
@@ -613,6 +618,40 @@ jobs:
               echo "::error::next package STILL incomplete after clean reinstall — runner disk/filesystem is corrupting installs on this slot. Rerun to land on another slot."
               exit 1
             fi
+          fi
+          if [ "${{ inputs.needs_shell_packages }}" = "true" ]; then
+            # Opt-in for Next.js apps whose @so360/* deps are file:../so360-shell-fe/... links:
+            # that sibling is not on the runner, so npm ci leaves them dangling ("Can't resolve
+            # '@so360/design-system'"). Build the packages from so360-shell-fe and copy them into
+            # node_modules. The clone lives outside the workspace because `next build` type-checks
+            # every .ts under the app; peer deps are pruned from the copies so the app resolves ONE
+            # react/react-dom (and their types).
+            NB_SHELL="$RUNNER_TEMP/nb-shell-fe"
+            SHELL_URL="https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/Neonbee-ai/so360-shell-fe.git"
+            rm -rf "$NB_SHELL"
+            SHELL_BRANCH="${{ github.ref_name }}"
+            git clone --depth 1 --filter=blob:none --sparse --branch "$SHELL_BRANCH" "$SHELL_URL" "$NB_SHELL" 2>/dev/null \
+              || { SHELL_BRANCH=develop; git clone --depth 1 --filter=blob:none --sparse --branch develop "$SHELL_URL" "$NB_SHELL"; } \
+              || { echo "::error::could not clone so360-shell-fe for @so360/* packages"; exit 1; }
+            echo "@so360/* packages from so360-shell-fe@${SHELL_BRANCH:-default}"
+            (cd "$NB_SHELL" && git sparse-checkout set packages) || { echo "::error::so360-shell-fe sparse checkout failed"; exit 1; }
+            for p in shell-context design-system event-bus formatters; do
+              [ -d "$NB_SHELL/packages/$p" ] || continue
+              ( cd "$NB_SHELL/packages/$p" \
+                && npm install --legacy-peer-deps --include=dev --no-audit --no-fund --prefer-offline >/dev/null 2>&1 \
+                && npm run build ) \
+                || { echo "::error::could not rebuild @so360/$p from so360-shell-fe source — refusing to build against its stale committed dist"; exit 1; }
+            done
+            mkdir -p node_modules/@so360
+            for p in shell-context design-system event-bus formatters cross-link theme; do
+              [ -d "$NB_SHELL/packages/$p" ] || continue
+              rm -rf "node_modules/@so360/$p"
+              cp -r "$NB_SHELL/packages/$p" "node_modules/@so360/$p"
+              for d in react react-dom lucide-react tailwindcss @types/react @types/react-dom; do
+                rm -rf "node_modules/@so360/$p/node_modules/$d"
+              done
+            done
+            rm -rf "$NB_SHELL"
           fi
           npm run build
 
