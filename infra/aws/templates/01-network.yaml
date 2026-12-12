@@ -141,6 +141,11 @@ Resources:
           ToPort: 443
           SourcePrefixListId: !Ref CloudflarePrefixList
           Description: HTTPS from Cloudflare (Full strict, Origin CA)
+        - IpProtocol: icmp
+          FromPort: 3
+          ToPort: 4
+          CidrIp: 0.0.0.0/0
+          Description: ICMP fragmentation-needed for Path MTU Discovery (nodes run MTU 9001)
       SecurityGroupEgress:
         - IpProtocol: '-1'
           CidrIp: 0.0.0.0/0
