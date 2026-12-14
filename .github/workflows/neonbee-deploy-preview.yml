@@ -128,6 +128,9 @@ on:
       ENCRYPTION_KEY:              { required: false }
       VENDOR_BANK_ENC_KEY:         { required: false }
       PAYROLL_ENCRYPTION_KEY:      { required: false }
+      FULFILLMENT_CREDENTIALS_KEY: { required: false }
+      FULFILLMENT_CREDENTIALS_KEY_V2: { required: false }
+      FULFILLMENT_CREDENTIALS_KEY_VERSION: { required: false }
       STOREFRONT_JWT_SECRET:       { required: false }
       INTERNAL_SERVICE_KEY:        { required: false }
       NOTIFICATION_INTERNAL_KEY:   { required: false }
@@ -605,6 +608,10 @@ jobs:
 
       - name: Package
         id: pkg
+        env:
+          FULFILLMENT_CREDENTIALS_KEY: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY }}
+          FULFILLMENT_CREDENTIALS_KEY_V2: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY_V2 }}
+          FULFILLMENT_CREDENTIALS_KEY_VERSION: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY_VERSION }}
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/preview-out"
@@ -630,6 +637,9 @@ jobs:
               echo "ENCRYPTION_KEY=${{ secrets.ENCRYPTION_KEY }}"
               echo "VENDOR_BANK_ENC_KEY=${{ secrets.VENDOR_BANK_ENC_KEY }}"
               echo "PAYROLL_ENCRYPTION_KEY=${{ secrets.PAYROLL_ENCRYPTION_KEY }}"
+              echo "FULFILLMENT_CREDENTIALS_KEY=$FULFILLMENT_CREDENTIALS_KEY"
+              echo "FULFILLMENT_CREDENTIALS_KEY_V2=$FULFILLMENT_CREDENTIALS_KEY_V2"
+              echo "FULFILLMENT_CREDENTIALS_KEY_VERSION=$FULFILLMENT_CREDENTIALS_KEY_VERSION"
               echo "STOREFRONT_JWT_SECRET=${{ secrets.STOREFRONT_JWT_SECRET }}"
               echo "INTERNAL_SERVICE_KEY=${{ secrets.INTERNAL_SERVICE_KEY }}"
               echo "NOTIFICATION_INTERNAL_KEY=${{ secrets.NOTIFICATION_INTERNAL_KEY }}"
