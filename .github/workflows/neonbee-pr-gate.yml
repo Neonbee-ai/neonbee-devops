@@ -164,6 +164,7 @@ jobs:
           PULSE_MCP_URL: ${{ vars.PULSE_MCP_URL }}
           PULSE_TOKEN: ${{ secrets.NB_PULSE_TOKEN }}
         run: |
+          command -v gh >/dev/null 2>&1 || { echo "::error::gh (GitHub CLI) is not installed on runner ${RUNNER_NAME:-?}; runner images must provide it (runner/image/provision.sh, runner/contabo/provision.sh). Re-run the job."; exit 127; }
           # compare (contents:read) not pulls/N/commits: callers' default token has no pull-requests scope (403)
           gh api --paginate "repos/$REPO/compare/$BASE...$HEAD?per_page=100" --jq '.commits[] | {sha: .sha, msg: .commit.message, email: .commit.author.email}' > "$RUNNER_TEMP/pr-commits.jsonl"
           python3 - "$RUNNER_TEMP/pr-commits.jsonl" <<'PY'

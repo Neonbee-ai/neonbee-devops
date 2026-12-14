@@ -25,6 +25,7 @@ LABELS=nb-auto,nb-ci,nb-size-s,runner-vm,nb-route,nb-pool,contabo,browsers
 ROUTE_SLOTS=${ROUTE_SLOTS:-1}; ROUTE_LABELS=nb-route
 apt-get update -q
 apt-get install -yq git rsync jq curl unzip zip build-essential openssh-client python3 python3-pip python3-venv ca-certificates ufw
+command -v gh >/dev/null || apt-get install -yq gh   # GitHub CLI: gate/preview/aqa-autofix steps on nb-route/runner-vm
 command -v node >/dev/null || { curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -yq nodejs; }
 id runner >/dev/null 2>&1 || useradd -m -s /bin/bash runner
 # no sudoers grant for runner (Phase 6 step 9); tools are preinstalled here as root. Existing hosts: run with --drop-sudo.
