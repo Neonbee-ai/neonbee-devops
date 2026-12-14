@@ -320,7 +320,7 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          command -v gh >/dev/null 2>&1 || { echo "::error::gh (GitHub CLI) is not installed on runner ${RUNNER_NAME:-?}; runner images must provide it (runner/image/provision.sh, runner/contabo/provision.sh). Re-run the job."; exit 127; }
+          command -v gh >/dev/null 2>&1 || { echo "::error::gh (GitHub CLI) is not installed on runner ${RUNNER_NAME:-?}; runner images must provide it (see runner/ provisioning scripts). Re-run the job."; exit 127; }
           deadline=$((SECONDS + 1380)); seen=0
           while [ $SECONDS -lt $deadline ]; do
             row=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '[.check_runs[]|select(.name=="gate / Gate" or .name=="Gate")]|sort_by(.id)|last|"\(.status) \(.conclusion // "")"' 2>/dev/null || true)
