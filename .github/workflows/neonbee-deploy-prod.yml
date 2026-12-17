@@ -157,6 +157,9 @@ on:
       ENCRYPTION_KEY:                { required: false }
       CHANNEL_ENCRYPTION_KEY:        { required: false }
       PAYROLL_ENCRYPTION_KEY:        { required: false }
+      FULFILLMENT_CREDENTIALS_KEY: { required: false }
+      FULFILLMENT_CREDENTIALS_KEY_V2: { required: false }
+      FULFILLMENT_CREDENTIALS_KEY_VERSION: { required: false }
       CF_R2_ACCOUNT_ID:              { required: false }
       CF_R2_ACCESS_KEY_ID:           { required: false }
       CF_R2_SECRET_ACCESS_KEY:       { required: false }
@@ -2210,6 +2213,10 @@ jobs:
             [ -n "${{ secrets.OPENAI_API_KEY }}" ]            && echo "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}"                 >> .env.ci
             [ -n "${{ secrets.ANTHROPIC_API_KEY }}" ]         && echo "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}"           >> .env.ci
             [ -n "${{ secrets.CONNECT_ENCRYPTION_KEY }}" ]    && echo "CONNECT_ENCRYPTION_KEY=${{ secrets.CONNECT_ENCRYPTION_KEY }}" >> .env.ci
+            # Fulfillment carrier-credential cipher (AES-256-GCM, 64 hex); _V2/_VERSION only on rotation.
+            [ -n "${{ secrets.FULFILLMENT_CREDENTIALS_KEY }}" ] && echo "FULFILLMENT_CREDENTIALS_KEY=${{ secrets.FULFILLMENT_CREDENTIALS_KEY }}" >> .env.ci
+            [ -n "${{ secrets.FULFILLMENT_CREDENTIALS_KEY_V2 }}" ] && echo "FULFILLMENT_CREDENTIALS_KEY_V2=${{ secrets.FULFILLMENT_CREDENTIALS_KEY_V2 }}" >> .env.ci
+            [ -n "${{ secrets.FULFILLMENT_CREDENTIALS_KEY_VERSION }}" ] && echo "FULFILLMENT_CREDENTIALS_KEY_VERSION=${{ secrets.FULFILLMENT_CREDENTIALS_KEY_VERSION }}" >> .env.ci
             # Failure→ticket bridge (Core): GitHub token used to file one issue
             # per platform_error_events fingerprint. Absent = bridge stays off.
             [ -n "${{ secrets.FAILURE_TICKETS_GH_TOKEN }}" ]  && echo "FAILURE_TICKETS_GH_TOKEN=${{ secrets.FAILURE_TICKETS_GH_TOKEN }}" >> .env.ci
@@ -2248,6 +2255,9 @@ jobs:
             [ -n "${{ secrets.MARKETING_TRACKING_SECRET }}" ] && echo "MARKETING_TRACKING_SECRET=${{ secrets.MARKETING_TRACKING_SECRET }}"               >> .env.ci
             [ -n "${{ secrets.CRM_SYNC_INTERNAL_KEY }}" ]     && echo "CRM_SYNC_INTERNAL_KEY=${{ secrets.CRM_SYNC_INTERNAL_KEY }}"   >> .env.ci
             [ -n "${{ secrets.SUPPORT_INTERNAL_KEY }}" ]      && echo "SUPPORT_INTERNAL_KEY=${{ secrets.SUPPORT_INTERNAL_KEY }}"     >> .env.ci
+            # Product support (Contact Support MFE): Core relays to ticketing-api with this key. Absent = "Product support is not available on this deployment." (404).
+            [ -n "${{ secrets.TICKETING_API_URL }}" ]         && echo "TICKETING_API_URL=${{ secrets.TICKETING_API_URL }}"           >> .env.ci
+            [ -n "${{ secrets.TICKETING_INTERNAL_KEY }}" ]    && echo "TICKETING_INTERNAL_KEY=${{ secrets.TICKETING_INTERNAL_KEY }}" >> .env.ci
             # Channel Program: HS256 secret Core signs partner delegated-access session tokens with. Absent = /access/session returns 503 and no partner can enter a client tenant.
             [ -n "${{ secrets.CHANNEL_DELEGATION_SECRET }}" ] && echo "CHANNEL_DELEGATION_SECRET=${{ secrets.CHANNEL_DELEGATION_SECRET }}" >> .env.ci
             # Channel Program: AES-256-GCM key Subscription encrypts channel payout bank details with. Absent = payout-profile writes are refused (fail-closed).

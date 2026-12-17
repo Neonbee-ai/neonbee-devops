@@ -1582,6 +1582,24 @@ class LiveOnDevBatch11(unittest.TestCase):
             self.assertIn(n, self.D_['services']['so360-inventory-be']['extra_env_secrets'], n)
 
 
+class LiveOnDevBatch12(unittest.TestCase):
+    """Batch 12 (Phase 4 last repo: sso-fe): live on Dev (develop) only through the central deploy."""
+    D_ = POLICY['deploy']
+
+    def test_given_batch_twelve_then_it_is_a_live_pilot_with_its_old_deploy_disabled(self):
+        for r in BATCH12:
+            self.assertIn(r, self.D_['central_pilot'], r)
+            self.assertIn(r, self.D_['live_repos'], r)
+            self.assertIs(self.D_['services'][r]['old_deploy_disabled'], True, r)
+            self.assertTrue(D.old_deploy_disabled(POLICY, r), r)
+
+    def test_given_batch_twelve_then_live_on_develop_and_dry_run_on_qa_and_main(self):
+        for r in BATCH12:
+            self.assertEqual(D.effective_mode(POLICY, r, 'develop'), 'live', r)
+            for b in ('qa', 'main'):
+                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
+            self.assertEqual(D.plan(push(repo=r, ref='refs/heads/develop'), POLICY)['mode'], 'live', r)
+
 class TestShipJobKnownHostsIsPerJob(unittest.TestCase):
     """Phase 6 review: the long-lived deploy runner must not accumulate host keys in ~/.ssh/known_hosts (a VM rebuild
     would then fail with 'host identification changed')."""
@@ -1605,22 +1623,3 @@ class TestShipJobKnownHostsIsPerJob(unittest.TestCase):
 
     def test_given_the_shim_then_it_is_installed_before_the_first_keyscan(self):
         self.assertLess(self.text.index('nb-ssh-bin'), self.text.index('ssh-keyscan -H'))
-
-
-class LiveOnDevBatch12(unittest.TestCase):
-    """Batch 12 (Phase 4 last repo: sso-fe): live on Dev (develop) only through the central deploy."""
-    D_ = POLICY['deploy']
-
-    def test_given_batch_twelve_then_it_is_a_live_pilot_with_its_old_deploy_disabled(self):
-        for r in BATCH12:
-            self.assertIn(r, self.D_['central_pilot'], r)
-            self.assertIn(r, self.D_['live_repos'], r)
-            self.assertIs(self.D_['services'][r]['old_deploy_disabled'], True, r)
-            self.assertTrue(D.old_deploy_disabled(POLICY, r), r)
-
-    def test_given_batch_twelve_then_live_on_develop_and_dry_run_on_qa_and_main(self):
-        for r in BATCH12:
-            self.assertEqual(D.effective_mode(POLICY, r, 'develop'), 'live', r)
-            for b in ('qa', 'main'):
-                self.assertEqual(D.effective_mode(POLICY, r, b), 'dry-run', (r, b))
-            self.assertEqual(D.plan(push(repo=r, ref='refs/heads/develop'), POLICY)['mode'], 'live', r)

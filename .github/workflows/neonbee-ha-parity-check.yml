@@ -17,9 +17,11 @@
 
 name: "HA Standby — Nightly Parity Check"
 
+# RETIRED 2026-12-17: prod moved to AWS (nb-prod-asg, 2 nodes) on 2026-11-22 and the
+# HA VM left every prod LB. This check compared the dead DigitalOcean VM
+# (68.183.86.248) with HA and failed every night since 2026-10-24, so the nightly
+# schedule is removed. Kept as manual-dispatch only, for history.
 on:
-  schedule:
-    - cron: '30 21 * * *'   # 03:00 IST
   workflow_dispatch:
 
 env:

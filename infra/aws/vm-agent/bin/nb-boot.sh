@@ -14,6 +14,20 @@ NB_COMPONENT=nb-boot
 rm -f "$NB_STATE/boot.done" "$NB_STATE/www/__lb_health"
 # useradd --create-home gives /opt/neonbee mode 750; nginx (www-data) must traverse it to serve FE dist roots.
 chmod 711 /opt/neonbee 2>/dev/null || true
+# PM2 logs grow without bound (filled the prod disk 2026-12-10): rotate daily / at 50 MB, keep 7.
+cat > /etc/logrotate.d/nb-pm2 <<EOF
+$PM2_HOME/logs/*.log {
+  su $NB_USER $NB_USER
+  daily
+  maxsize 50M
+  rotate 7
+  compress
+  delaycompress
+  missingok
+  notifempty
+  copytruncate
+}
+EOF
 : "${NB_RELEASE_BUCKET:?NB_RELEASE_BUCKET missing in $NB_CONF}"
 
 # Claim a pool Elastic IP, serving ones (tag nb-serving=true, what Cloudflare points at) first.

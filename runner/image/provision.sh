@@ -1,12 +1,15 @@
 #!/bin/bash
 # Image family nb-ci-runner: provisioning, run ONCE on a stock ubuntu-2404 builder VM by
 # `nbci.py build-image` (weekly). The controller turns the powered-off builder disk into the image.
-# Contents: Node 22, the latest Actions runner, Playwright Chromium + deps, gitleaks, semgrep, a warm
+# Contents: Node 22, gh, the latest Actions runner, Playwright Chromium + deps, gitleaks, semgrep, a warm
 # npm cache, and the one-job boot unit. No credentials of any kind are baked in.
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq git rsync jq curl unzip zip build-essential openssh-client python3 python3-pip python3-venv iptables ca-certificates
+# gh (GitHub CLI, Ubuntu archive, same as the controller's bootstrap.sh): the gate route job's Pulse-trailer step,
+# the preview gate-ok poll and aqa-autofix call it on nb-route/runner-vm, which the packed `legacy` class carries
+# (2026-12-12: gate run 48965505459 failed `gh: command not found` on nbci-legacy-*).
+apt-get install -yq git rsync jq curl unzip zip build-essential openssh-client python3 python3-pip python3-venv iptables ca-certificates gh
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -yq nodejs
 NODEV=$(node -v | tr -d v)
 id runner >/dev/null 2>&1 || useradd -m -s /bin/bash runner

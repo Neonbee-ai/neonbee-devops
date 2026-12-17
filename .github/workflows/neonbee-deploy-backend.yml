@@ -117,6 +117,9 @@ on:
       CORS_ORIGINS_STAGING:         { required: false }
       ENCRYPTION_KEY:               { required: false }
       PAYROLL_ENCRYPTION_KEY:       { required: false }
+      FULFILLMENT_CREDENTIALS_KEY: { required: false }
+      FULFILLMENT_CREDENTIALS_KEY_V2: { required: false }
+      FULFILLMENT_CREDENTIALS_KEY_VERSION: { required: false }
       PAT_TOKEN:                    { required: false }
       # Bunny CDN (media uploads — projects, people-connect, etc.)
       BUNNY_STORAGE_HOSTNAME:       { required: false }
@@ -187,6 +190,8 @@ on:
       CRM_SYNC_INTERNAL_KEY:        { required: false }
       MAINTENANCE_INTERNAL_KEY:        { required: false }
       SUPPORT_INTERNAL_KEY:         { required: false }
+      TICKETING_API_URL:            { required: false }
+      TICKETING_INTERNAL_KEY:       { required: false }
       PLATFORM_OPS_INTERNAL_KEY:    { required: false }
       PROJECTS_INTERNAL_KEY:        { required: false }
       MANUFACTURING_INTERNAL_KEY:   { required: false }
@@ -1249,6 +1254,13 @@ jobs:
           SERVICE_NAME: ${{ inputs.service_name }}-dev
           PORT: ${{ inputs.port_dev }}
           HEALTH: ${{ inputs.health_path }}
+          # Fulfillment carrier-credential cipher: via env, not run-block interpolation.
+          FULFILLMENT_CREDENTIALS_KEY: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY }}
+          FULFILLMENT_CREDENTIALS_KEY_V2: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY_V2 }}
+          FULFILLMENT_CREDENTIALS_KEY_VERSION: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY_VERSION }}
+          # Product support relay (so360-core): via env, not run-block interpolation.
+          TICKETING_API_URL: ${{ secrets.TICKETING_API_URL }}
+          TICKETING_INTERNAL_KEY: ${{ secrets.TICKETING_INTERNAL_KEY }}
         run: |
           ssh-keyscan -H $SERVER_IP >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
           if [ -z "${{ secrets.SUPABASE_URL_DEV }}" ]; then
@@ -1325,6 +1337,9 @@ jobs:
             [ -n "${{ secrets.NEURA_INTERNAL_KEY_2 }}" ]  && echo "NEURA_INTERNAL_KEY_2=${{ secrets.NEURA_INTERNAL_KEY_2 }}"                    >> .env.ci
             [ -n "${{ secrets.CONNECT_INTERNAL_KEY }}" ]  && echo "CONNECT_INTERNAL_KEY=${{ secrets.CONNECT_INTERNAL_KEY }}"                    >> .env.ci
             [ -n "${{ secrets.CONNECT_INTERNAL_KEYS }}" ] && echo "CONNECT_INTERNAL_KEYS=${{ secrets.CONNECT_INTERNAL_KEYS }}"                   >> .env.ci
+            [ -n "$FULFILLMENT_CREDENTIALS_KEY" ] && echo "FULFILLMENT_CREDENTIALS_KEY=$FULFILLMENT_CREDENTIALS_KEY" >> .env.ci
+            [ -n "$FULFILLMENT_CREDENTIALS_KEY_V2" ] && echo "FULFILLMENT_CREDENTIALS_KEY_V2=$FULFILLMENT_CREDENTIALS_KEY_V2" >> .env.ci
+            [ -n "$FULFILLMENT_CREDENTIALS_KEY_VERSION" ] && echo "FULFILLMENT_CREDENTIALS_KEY_VERSION=$FULFILLMENT_CREDENTIALS_KEY_VERSION" >> .env.ci
             [ -n "${{ secrets.CONTENTFORGE_INTEGRATION_KEY }}" ] && echo "CONTENTFORGE_INTEGRATION_KEY=${{ secrets.CONTENTFORGE_INTEGRATION_KEY }}" >> .env.ci
             [ -n "${{ secrets.LUMEN_INTEGRATION_KEY }}" ] && echo "LUMEN_INTEGRATION_KEY=${{ secrets.LUMEN_INTEGRATION_KEY }}" >> .env.ci
             [ -n "${{ secrets.INNGEST_EVENT_KEY }}" ] && echo "INNGEST_EVENT_KEY=${{ secrets.INNGEST_EVENT_KEY }}" >> .env.ci
@@ -1365,6 +1380,9 @@ jobs:
             [ -n "${{ secrets.CHAT_INTERNAL_KEY }}" ]           && echo "CHAT_INTERNAL_KEY=${{ secrets.CHAT_INTERNAL_KEY }}"                     >> .env.ci
             [ -n "${{ secrets.DOCS_INTERNAL_SERVICE_KEY }}" ]   && echo "DOCS_INTERNAL_SERVICE_KEY=${{ secrets.DOCS_INTERNAL_SERVICE_KEY }}"     >> .env.ci
             [ -n "${{ secrets.CRM_SYNC_INTERNAL_KEY }}" ]       && echo "CRM_SYNC_INTERNAL_KEY=${{ secrets.CRM_SYNC_INTERNAL_KEY }}"             >> .env.ci
+            # Product support (Contact Support MFE): Core relays to ticketing-api with this key. Absent = "Product support is not available on this deployment." (404).
+            [ -n "$TICKETING_API_URL" ]         && echo "TICKETING_API_URL=$TICKETING_API_URL"           >> .env.ci
+            [ -n "$TICKETING_INTERNAL_KEY" ]    && echo "TICKETING_INTERNAL_KEY=$TICKETING_INTERNAL_KEY" >> .env.ci
             [ -n "${{ secrets.MAINTENANCE_INTERNAL_KEY }}" ]       && echo "MAINTENANCE_INTERNAL_KEY=${{ secrets.MAINTENANCE_INTERNAL_KEY }}"             >> .env.ci
             [ -n "${{ secrets.SUPPORT_INTERNAL_KEY }}" ]           && echo "SUPPORT_INTERNAL_KEY=${{ secrets.SUPPORT_INTERNAL_KEY }}"                     >> .env.ci
             [ -n "${{ secrets.CHANNEL_DELEGATION_SECRET }}" ] && echo "CHANNEL_DELEGATION_SECRET=${{ secrets.CHANNEL_DELEGATION_SECRET }}" >> .env.ci
@@ -1499,6 +1517,13 @@ jobs:
           SERVICE_NAME: ${{ inputs.service_name }}-staging
           PORT: ${{ inputs.port_staging }}
           HEALTH: ${{ inputs.health_path }}
+          # Fulfillment carrier-credential cipher: via env, not run-block interpolation.
+          FULFILLMENT_CREDENTIALS_KEY: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY }}
+          FULFILLMENT_CREDENTIALS_KEY_V2: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY_V2 }}
+          FULFILLMENT_CREDENTIALS_KEY_VERSION: ${{ secrets.FULFILLMENT_CREDENTIALS_KEY_VERSION }}
+          # Product support relay (so360-core): via env, not run-block interpolation.
+          TICKETING_API_URL: ${{ secrets.TICKETING_API_URL }}
+          TICKETING_INTERNAL_KEY: ${{ secrets.TICKETING_INTERNAL_KEY }}
         run: |
           ssh-keyscan -H $SERVER_IP >> "$RUNNER_TEMP/known_hosts" 2>/dev/null
 
@@ -1564,6 +1589,9 @@ jobs:
             [ -n "${{ secrets.NEURA_INTERNAL_KEY_2 }}" ]  && echo "NEURA_INTERNAL_KEY_2=${{ secrets.NEURA_INTERNAL_KEY_2 }}"                    >> .env.ci
             [ -n "${{ secrets.CONNECT_INTERNAL_KEY }}" ]  && echo "CONNECT_INTERNAL_KEY=${{ secrets.CONNECT_INTERNAL_KEY }}"                    >> .env.ci
             [ -n "${{ secrets.CONNECT_INTERNAL_KEYS }}" ] && echo "CONNECT_INTERNAL_KEYS=${{ secrets.CONNECT_INTERNAL_KEYS }}"                   >> .env.ci
+            [ -n "$FULFILLMENT_CREDENTIALS_KEY" ] && echo "FULFILLMENT_CREDENTIALS_KEY=$FULFILLMENT_CREDENTIALS_KEY" >> .env.ci
+            [ -n "$FULFILLMENT_CREDENTIALS_KEY_V2" ] && echo "FULFILLMENT_CREDENTIALS_KEY_V2=$FULFILLMENT_CREDENTIALS_KEY_V2" >> .env.ci
+            [ -n "$FULFILLMENT_CREDENTIALS_KEY_VERSION" ] && echo "FULFILLMENT_CREDENTIALS_KEY_VERSION=$FULFILLMENT_CREDENTIALS_KEY_VERSION" >> .env.ci
             [ -n "${{ secrets.CONTENTFORGE_INTEGRATION_KEY }}" ] && echo "CONTENTFORGE_INTEGRATION_KEY=${{ secrets.CONTENTFORGE_INTEGRATION_KEY }}" >> .env.ci
             [ -n "${{ secrets.LUMEN_INTEGRATION_KEY }}" ] && echo "LUMEN_INTEGRATION_KEY=${{ secrets.LUMEN_INTEGRATION_KEY }}" >> .env.ci
             [ -n "${{ secrets.INNGEST_EVENT_KEY }}" ] && echo "INNGEST_EVENT_KEY=${{ secrets.INNGEST_EVENT_KEY }}" >> .env.ci
@@ -1604,6 +1632,9 @@ jobs:
             [ -n "${{ secrets.VAPID_PUBLIC_KEY }}" ]            && echo "VAPID_PUBLIC_KEY=${{ secrets.VAPID_PUBLIC_KEY }}"                       >> .env.ci
             [ -n "${{ secrets.VAPID_PRIVATE_KEY }}" ]           && echo "VAPID_PRIVATE_KEY=${{ secrets.VAPID_PRIVATE_KEY }}"                     >> .env.ci
             [ -n "${{ secrets.CRM_SYNC_INTERNAL_KEY }}" ]       && echo "CRM_SYNC_INTERNAL_KEY=${{ secrets.CRM_SYNC_INTERNAL_KEY }}"             >> .env.ci
+            # Product support (Contact Support MFE): Core relays to ticketing-api with this key. Absent = "Product support is not available on this deployment." (404).
+            [ -n "$TICKETING_API_URL" ]         && echo "TICKETING_API_URL=$TICKETING_API_URL"           >> .env.ci
+            [ -n "$TICKETING_INTERNAL_KEY" ]    && echo "TICKETING_INTERNAL_KEY=$TICKETING_INTERNAL_KEY" >> .env.ci
             [ -n "${{ secrets.MAINTENANCE_INTERNAL_KEY }}" ]       && echo "MAINTENANCE_INTERNAL_KEY=${{ secrets.MAINTENANCE_INTERNAL_KEY }}"             >> .env.ci
             [ -n "${{ secrets.SUPPORT_INTERNAL_KEY }}" ]           && echo "SUPPORT_INTERNAL_KEY=${{ secrets.SUPPORT_INTERNAL_KEY }}"                     >> .env.ci
             [ -n "${{ secrets.CHANNEL_DELEGATION_SECRET }}" ] && echo "CHANNEL_DELEGATION_SECRET=${{ secrets.CHANNEL_DELEGATION_SECRET }}" >> .env.ci
