@@ -37,6 +37,9 @@ Generated from `gh api` secret NAMES only (no values read) for the 29 backends: 
 | `FIRECRAWL_API_KEY` | 1 | lumen-be |
 | `FLOW_INTERNAL_KEY` | 15 | accounting-be, core, crm-be, dailystore-admin-be, flow-be, forms-be, fulfillment-be, inbox-be, inventory-be, manufacturing-be, marketing-be, people-connect-be, projects-be, support-be, timesheet-be |
 | `FORMS_INTERNAL_KEY` | 3 | crm-be, forms-be, inbox-be |
+| `FULFILLMENT_CREDENTIALS_KEY` | 1 | fulfillment-be (new, Pulse 636f0963) |
+| `FULFILLMENT_CREDENTIALS_KEY_V2` | 1 | fulfillment-be (new, Pulse 636f0963; rotation only) |
+| `FULFILLMENT_CREDENTIALS_KEY_VERSION` | 1 | fulfillment-be (new, Pulse 636f0963; rotation only) |
 | `FULFILLMENT_INTERNAL_KEY` | 2 | fulfillment-be, inbox-be |
 | `GEMINI_API_KEY` | 3 | contentforge-be, lumen-be, neura-be |
 | `GOOGLE_CLIENT_ID` | 1 | connect-be |
