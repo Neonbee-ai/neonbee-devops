@@ -385,5 +385,34 @@ class WorkflowRetries(unittest.TestCase):
             self.assertEqual(int(m.group(1)), r['health_checks'])
 
 
+class GivenARepoThatOptsIntoTheGateTypecheck(unittest.TestCase):
+    """`npm run typecheck --if-present || npm run type-check --if-present` skipped the check
+    for repos defining only `type-check` (the first call exits 0) and let a passing
+    `type-check` mask a failing `typecheck` (dailystore-admin-fe, 2026-12-18: 4x TS2322
+    reached the prod build). The step's own line runs here against a fake npm."""
+
+    def _run(self, scripts):
+        body = open(os.path.join(ROOT, '.github', 'workflows', 'neonbee-pr-gate.yml')).read()
+        m = re.search(r"^\s*(if npm run \| grep -qE '\^  typecheck\$'; then .*; fi)$", body, re.M)
+        self.assertIsNotNone(m, 'the Typecheck step must pick exactly one script')
+        listing = ''.join('  %s\\n    cmd\\n' % n for n in scripts)
+        cases = ''.join('  %s) exit %d;;\n' % (n, c) for n, c in scripts.items())
+        fake = ('npm() { [ "$1" = run ] || return 2; [ -z "$2" ] && { printf "' + listing + '"; return 0; }\n'
+                'case "$2" in\n' + cases + '  *) echo "missing script: $2" >&2; exit 1;;\nesac; }\n')
+        return subprocess.run(['bash', '-c', fake + m.group(1)], capture_output=True).returncode
+
+    def test_when_only_type_check_exists_and_fails_then_the_step_fails(self):
+        self.assertNotEqual(self._run({'type-check': 2}), 0)
+
+    def test_when_typecheck_fails_and_type_check_passes_then_the_step_fails(self):
+        self.assertNotEqual(self._run({'typecheck': 2, 'type-check': 0}), 0)
+
+    def test_when_typecheck_passes_then_the_step_passes(self):
+        self.assertEqual(self._run({'typecheck': 0, 'type-check': 2}), 0)
+
+    def test_when_only_type_check_exists_and_passes_then_the_step_passes(self):
+        self.assertEqual(self._run({'type-check': 0}), 0)
+
+
 if __name__ == '__main__':
     unittest.main()

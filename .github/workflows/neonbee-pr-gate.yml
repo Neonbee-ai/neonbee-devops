@@ -476,7 +476,10 @@ jobs:
             exit 0
           fi
           if [ "${{ inputs.typecheck }}" = "true" ] && npm run | grep -qE '^  (typecheck|type-check)$'; then
-            npm run typecheck --if-present || npm run type-check --if-present
+            # Run exactly one script: typecheck if the repo defines it, else type-check.
+            # (`typecheck --if-present || type-check` skipped type-check when typecheck was
+            # absent, and let a passing type-check mask a failing typecheck.)
+            if npm run | grep -qE '^  typecheck$'; then npm run typecheck; else npm run type-check; fi
             exit $?
           fi
           TSC_PROJECT=$(node -e "try{const p=require('./nest-cli.json').compilerOptions?.tsConfigPath;if(p)console.log(p)}catch{}" 2>/dev/null || true)
