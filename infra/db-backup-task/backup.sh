@@ -12,6 +12,13 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 DAY=$(date -u +%F); Y=$(date -u +%Y); M=$(date -u +%m); D=$(date -u +%d)
 BASE="prod-${DAY}"; DUMP="$WORK/$BASE.dump"; MAN="$WORK/$BASE.manifest.json"; SUM="$WORK/$BASE.sha256"
 
+# Row counts BEFORE the dump: the CLI temp login password expires within minutes,
+# so a new psql login after a long pg_dump fails authentication.
+COUNTS=$(q "SELECT json_object_agg(t, n) FROM (
+  SELECT t, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s', t), false, true, '')))[1]::text::bigint AS n
+  FROM unnest(ARRAY['public.tenants','public.organizations','auth.users','public.invoices','public.journal_entries',
+                    'accounting.invoices','accounting.journal_entries']) AS t
+  WHERE to_regclass(t) IS NOT NULL) s;")
 pg_dump --role=postgres -Fc -Z 6 -N pgbouncer -f "$DUMP"
 SIZE=$(wc -c < "$DUMP" | tr -d ' '); echo "dump size: $SIZE bytes"
 pg_restore --list "$DUMP" > "$WORK/toc.txt"
@@ -20,11 +27,6 @@ OBJS=$(grep -cv '^;' "$WORK/toc.txt" || true); echo "toc entries: $OBJS"
 grep -qE 'TABLE DATA auth users ' "$WORK/toc.txt"     || fail "auth.users data missing"
 grep -qE 'TABLE DATA public tenants ' "$WORK/toc.txt" || fail "public.tenants data missing"
 
-COUNTS=$(q "SELECT json_object_agg(t, n) FROM (
-  SELECT t, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s', t), false, true, '')))[1]::text::bigint AS n
-  FROM unnest(ARRAY['public.tenants','public.organizations','auth.users','public.invoices','public.journal_entries',
-                    'accounting.invoices','accounting.journal_entries']) AS t
-  WHERE to_regclass(t) IS NOT NULL) s;")
 SHA=$(sha256sum "$DUMP" | awk '{print $1}')
 printf '%s  %s\n' "$SHA" "$BASE.dump" > "$SUM"
 jq -n --arg ref "${SB_REF: -4}" --arg dump "$BASE.dump" --arg sha "$SHA" --arg pg "$(pg_dump --version)" \

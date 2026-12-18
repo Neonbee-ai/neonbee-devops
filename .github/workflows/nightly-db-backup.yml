@@ -230,6 +230,21 @@ jobs:
           BASE="prod-${DAY}"
           DUMP="$WORK/$BASE.dump"; MAN="$WORK/$BASE.manifest.json"; SUM="$WORK/$BASE.sha256"
 
+          # 2a. Row-count manifest of key tables, read BEFORE the dump: the CLI temp login
+          #     role password expires within minutes, so a psql login after a long
+          #     pg_dump fails (FATAL password authentication failed, run 50185758183).
+          COUNTS=$(psql -X -q -v ON_ERROR_STOP=1 -At <<'SQL'
+          SET ROLE postgres;
+          SELECT json_object_agg(t, n) FROM (
+            SELECT t, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s', t), false, true, '')))[1]::text::bigint AS n
+            FROM unnest(ARRAY['public.tenants','public.organizations','auth.users',
+                              'public.invoices','public.journal_entries',
+                              'accounting.invoices','accounting.journal_entries']) AS t
+            WHERE to_regclass(t) IS NOT NULL
+          ) s;
+          SQL
+          )
+
           # 2. Dump (custom format, compressed; pgbouncer schema is Supabase-managed).
           pg_dump --role=postgres -Fc -Z 6 -N pgbouncer -f "$DUMP"
           SIZE=$(wc -c < "$DUMP" | tr -d ' ')
@@ -243,18 +258,6 @@ jobs:
           grep -qE 'TABLE DATA auth users ' "$WORK/toc.txt"     || { echo "::error::auth.users data missing from dump"; exit 1; }
           grep -qE 'TABLE DATA public tenants ' "$WORK/toc.txt" || { echo "::error::public.tenants data missing from dump"; exit 1; }
 
-          # 4. Row-count manifest of key tables (live counts at dump time).
-          COUNTS=$(psql -X -q -v ON_ERROR_STOP=1 -At <<'SQL'
-          SET ROLE postgres;
-          SELECT json_object_agg(t, n) FROM (
-            SELECT t, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s', t), false, true, '')))[1]::text::bigint AS n
-            FROM unnest(ARRAY['public.tenants','public.organizations','auth.users',
-                              'public.invoices','public.journal_entries',
-                              'accounting.invoices','accounting.journal_entries']) AS t
-            WHERE to_regclass(t) IS NOT NULL
-          ) s;
-          SQL
-          )
           SHA=$( (command -v sha256sum >/dev/null && sha256sum "$DUMP" || shasum -a 256 "$DUMP") | awk '{print $1}')
           printf '%s  %s\n' "$SHA" "$BASE.dump" > "$SUM"
           cat > "$MAN" <<JSON
