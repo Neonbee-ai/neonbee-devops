@@ -444,6 +444,52 @@ jobs:
             echo "Injected @so360 ci-stubs for test phase"
           fi
 
+      # Front ends that opt into the Typecheck (typecheck: true, non-backend) must
+      # type-check against the REAL @so360 packages, as the prod build does — not
+      # the hand-written .ci-stubs injected above for the unit tests (stale stubs
+      # turned dailystore-admin-fe's PR red on code prod built green, 2026-12-18).
+      # Same mechanism as neonbee-deploy-prod.yml "Checkout shell-fe packages" +
+      # "Rebuild shared shell packages" + its node_modules/@so360 copy: so360-shell-fe
+      # default branch, sparse `packages`, rebuild from source, fail on a stale dist.
+      # Differences, on purpose: the clone goes to $RUNNER_TEMP (not the workspace,
+      # so tests/lint never see it) and no _work/so360-shell-fe symlink is made
+      # (tsc resolves through node_modules; the symlink is a cross-repo side effect).
+      # What was in node_modules/@so360 (stubs or the npm install) is moved aside
+      # and put back by "Restore node_modules/@so360 for the unit tests" below, so
+      # the unit tests see exactly what they saw before. Backends and repos that
+      # do not opt in skip both steps.
+      - name: Resolve real @so360 packages for the typecheck
+        if: inputs.typecheck && inputs.deploy_type != 'backend'
+        env:
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          SHELL_FE="$RUNNER_TEMP/_shell-fe"
+          rm -rf "$SHELL_FE" "$RUNNER_TEMP/nb-so360-before-typecheck"
+          git clone --depth 1 --filter=blob:none --sparse \
+            "https://x-access-token:${PAT_TOKEN}@github.com/Neonbee-ai/so360-shell-fe.git" \
+            "$SHELL_FE" \
+            || { echo "::error::could not check out so360-shell-fe — the typecheck needs the real @so360 packages and will not fall back to the ci-stubs"; exit 1; }
+          ( cd "$SHELL_FE" && git sparse-checkout set packages ) \
+            || { echo "::error::sparse checkout of so360-shell-fe/packages failed"; exit 1; }
+          PKGS="$SHELL_FE/packages"
+          for p in shell-context design-system event-bus formatters; do
+            [ -d "$PKGS/$p" ] || { echo "::error::so360-shell-fe/packages/$p missing"; exit 1; }
+            ( cd "$PKGS/$p" \
+              && npm install --legacy-peer-deps --include=dev --prefer-offline --no-audit --no-fund \
+              && npm run build ) || { echo "::error::@so360/$p build failed — refusing to type-check against a stale dist"; exit 1; }
+          done
+          ( cd "$PKGS/design-system" && node scripts/src-hash.cjs --check ) \
+            || { echo "::error::@so360/design-system dist is stale after rebuild"; exit 1; }
+          if [ -e node_modules/@so360 ]; then mv node_modules/@so360 "$RUNNER_TEMP/nb-so360-before-typecheck"; fi
+          for pkg in shell-context design-system event-bus formatters cross-link theme; do
+            mkdir -p node_modules/@so360
+            rm -rf "node_modules/@so360/$pkg"
+            cp -r "$PKGS/$pkg" "node_modules/@so360/$pkg" \
+              || { echo "::error::could not copy @so360/$pkg from so360-shell-fe"; exit 1; }
+            (cd "node_modules/@so360/$pkg" && npm install --legacy-peer-deps --prefer-offline --no-audit --no-fund 2>/dev/null || true)
+          done
+          echo "Typecheck will use the REAL @so360 packages from so360-shell-fe@$(git -C "$SHELL_FE" rev-parse --short HEAD) (not .ci-stubs)"
+
       # Why this tier exists.
       #
       # jest and vitest TRANSPILE without type checking, so a type-only error
@@ -497,6 +543,18 @@ jobs:
             echo "::error::TypeScript compile errors in ${{ inputs.service_name }} — the deploy build would fail on these too."
             exit 1
           fi
+
+      - name: Restore node_modules/@so360 for the unit tests
+        # Puts back what the typecheck moved aside (the ci-stubs, or the npm
+        # install for a repo without stubs), so the tests run exactly as before.
+        if: inputs.typecheck && inputs.deploy_type != 'backend'
+        run: |
+          rm -rf node_modules/@so360
+          if [ -e "$RUNNER_TEMP/nb-so360-before-typecheck" ]; then
+            mv "$RUNNER_TEMP/nb-so360-before-typecheck" node_modules/@so360
+          fi
+          rm -rf "$RUNNER_TEMP/_shell-fe"
+          echo "Restored node_modules/@so360 for the unit tests"
 
       - name: Choose test scope
         # Affected-only (Pulse 73478df2, opt-in repo/org var NB_AFFECTED_TESTS=on): first attempt of a PR run whose
