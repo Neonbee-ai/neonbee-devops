@@ -471,6 +471,8 @@ jobs:
             || { echo "::error::could not check out so360-shell-fe — the typecheck needs the real @so360 packages and will not fall back to the ci-stubs"; exit 1; }
           ( cd "$SHELL_FE" && git sparse-checkout set packages ) \
             || { echo "::error::sparse checkout of so360-shell-fe/packages failed"; exit 1; }
+          # Drop the token from the clone's config (after the sparse fetch): later steps run PR code.
+          git -C "$SHELL_FE" remote set-url origin https://github.com/Neonbee-ai/so360-shell-fe.git
           PKGS="$SHELL_FE/packages"
           for p in shell-context design-system event-bus formatters; do
             [ -d "$PKGS/$p" ] || { echo "::error::so360-shell-fe/packages/$p missing"; exit 1; }
