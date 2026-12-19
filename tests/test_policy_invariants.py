@@ -385,5 +385,117 @@ class WorkflowRetries(unittest.TestCase):
             self.assertEqual(int(m.group(1)), r['health_checks'])
 
 
+class GivenARepoThatOptsIntoTheGateTypecheck(unittest.TestCase):
+    """`npm run typecheck --if-present || npm run type-check --if-present` skipped the check
+    for repos defining only `type-check` (the first call exits 0) and let a passing
+    `type-check` mask a failing `typecheck` (dailystore-admin-fe, 2026-12-18: 4x TS2322
+    reached the prod build). The step's own line runs here against a fake npm."""
+
+    def _run(self, scripts):
+        body = open(os.path.join(ROOT, '.github', 'workflows', 'neonbee-pr-gate.yml')).read()
+        m = re.search(r"^\s*(if npm run \| grep -qE '\^  typecheck\$'; then .*; fi)$", body, re.M)
+        self.assertIsNotNone(m, 'the Typecheck step must pick exactly one script')
+        listing = ''.join('  %s\\n    cmd\\n' % n for n in scripts)
+        cases = ''.join('  %s) exit %d;;\n' % (n, c) for n, c in scripts.items())
+        fake = ('npm() { [ "$1" = run ] || return 2; [ -z "$2" ] && { printf "' + listing + '"; return 0; }\n'
+                'case "$2" in\n' + cases + '  *) echo "missing script: $2" >&2; exit 1;;\nesac; }\n')
+        return subprocess.run(['bash', '-c', fake + m.group(1)], capture_output=True).returncode
+
+    def test_when_only_type_check_exists_and_fails_then_the_step_fails(self):
+        self.assertNotEqual(self._run({'type-check': 2}), 0)
+
+    def test_when_typecheck_fails_and_type_check_passes_then_the_step_fails(self):
+        self.assertNotEqual(self._run({'typecheck': 2, 'type-check': 0}), 0)
+
+    def test_when_typecheck_passes_then_the_step_passes(self):
+        self.assertEqual(self._run({'typecheck': 0, 'type-check': 2}), 0)
+
+    def test_when_only_type_check_exists_and_passes_then_the_step_passes(self):
+        self.assertEqual(self._run({'type-check': 0}), 0)
+
+
+FE_OPT_IN = "if: inputs.typecheck && inputs.deploy_type != 'backend'"
+RESOLVE = 'Resolve real @so360 packages for the typecheck'
+RESTORE = 'Restore node_modules/@so360 for the unit tests'
+
+
+def _unit_steps():
+    """Step name -> raw step text, in order, for the gate's `unit` job (no yaml dependency)."""
+    body = open(os.path.join(ROOT, '.github', 'workflows', 'neonbee-pr-gate.yml')).read()
+    job = body.split('\n  unit:\n', 1)[1].split('\n  security:\n', 1)[0]
+    steps = {}
+    for chunk in re.split(r'\n(?=      - )', job)[1:]:
+        m = re.match(r'      - name: (.+)', chunk)
+        if m:
+            steps[m.group(1).strip()] = re.split(r'\n      #', chunk)[0]
+    return steps
+
+
+def _run_body(step):
+    m = re.search(r'\n        run: \|\n((?:          .*\n?|\s*\n)+)', step + '\n')
+    return '\n'.join(ln[10:] for ln in m.group(1).split('\n'))
+
+
+class GivenAFrontEndThatOptsIntoTheGateTypecheck(unittest.TestCase):
+    """dailystore-admin-fe (2026-12-18): the opt-in Typecheck ran against the hand-written
+    .ci-stubs and failed on code the prod build (real so360-shell-fe packages) built green.
+    The typecheck now sees the real packages; the unit tests keep the stubs; backends and
+    repos that do not opt in are untouched."""
+
+    def setUp(self):
+        self.steps = _unit_steps()
+        self.order = list(self.steps)
+
+    def test_when_the_gate_runs_then_the_real_package_checkout_is_gated_to_the_non_backend_opt_in(self):
+        self.assertIn(FE_OPT_IN, self.steps[RESOLVE])
+
+    def test_when_the_gate_runs_then_the_stub_restore_is_gated_to_the_non_backend_opt_in(self):
+        self.assertIn(FE_OPT_IN, self.steps[RESTORE])
+
+    def test_when_a_front_end_opts_in_then_the_typecheck_runs_between_the_real_packages_and_the_restore(self):
+        idx = [self.order.index(n) for n in ('Inject ci-stubs for MFE repos', RESOLVE, 'Typecheck', RESTORE, 'Run unit tests')]
+        self.assertEqual(idx, sorted(idx))
+        self.assertEqual(self.order.index('Typecheck'), self.order.index(RESOLVE) + 1)
+        self.assertEqual(self.order.index(RESTORE), self.order.index('Typecheck') + 1)
+
+    def test_when_a_backend_runs_then_its_typecheck_and_stub_steps_are_unchanged(self):
+        self.assertIn("if: inputs.typecheck || (inputs.deploy_type == 'backend' && !inputs.skip_typecheck)", self.steps['Typecheck'])
+        self.assertNotIn('\n        if:', self.steps['Inject ci-stubs for MFE repos'])
+
+    def test_when_the_shell_fe_checkout_fails_then_the_step_fails_loudly(self):
+        run = _run_body(self.steps[RESOLVE])
+        clone = run.split('git clone', 1)[1].split('\n(', 1)[0]
+        self.assertRegex(clone, r'\|\| \{ echo "::error::[^"]+"; exit 1; \}')
+        self.assertNotIn('|| true', clone)
+        self.assertNotIn('.ci-stubs/', run, 'the typecheck must never fall back to the stubs')
+
+    def test_when_the_real_packages_are_resolved_then_it_is_the_prod_build_mechanism(self):
+        run = _run_body(self.steps[RESOLVE])
+        prod = open(os.path.join(ROOT, '.github', 'workflows', 'neonbee-deploy-prod.yml')).read()
+        for same in ('git clone --depth 1 --filter=blob:none --sparse', 'github.com/Neonbee-ai/so360-shell-fe.git',
+                     'git sparse-checkout set packages', 'for p in shell-context design-system event-bus formatters; do',
+                     'node scripts/src-hash.cjs --check',
+                     'for pkg in shell-context design-system event-bus formatters cross-link theme; do'):
+            self.assertIn(same, prod)
+            self.assertIn(same, run)
+
+    def test_when_the_real_packages_are_resolved_then_nothing_lands_outside_the_job(self):
+        run = _run_body(self.steps[RESOLVE])
+        self.assertIn('SHELL_FE="$RUNNER_TEMP/_shell-fe"', run)
+        self.assertNotIn('ln -s', run)
+
+    def test_when_the_typecheck_is_done_then_the_unit_tests_get_the_stubs_back(self):
+        import tempfile
+        mv_aside = next(ln for ln in _run_body(self.steps[RESOLVE]).split('\n') if 'nb-so360-before-typecheck' in ln and ln.startswith('if '))
+        with tempfile.TemporaryDirectory() as ws:
+            os.makedirs(os.path.join(ws, 'node_modules', '@so360', 'design-system'))
+            open(os.path.join(ws, 'node_modules', '@so360', 'design-system', 'stub'), 'w').close()
+            script = (mv_aside + '\nmkdir -p node_modules/@so360/design-system && touch node_modules/@so360/design-system/real\n'
+                      + _run_body(self.steps[RESTORE]))
+            r = subprocess.run(['bash', '-e', '-c', script], cwd=ws, capture_output=True, env=dict(os.environ, RUNNER_TEMP=ws))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(os.listdir(os.path.join(ws, 'node_modules', '@so360', 'design-system')), ['stub'])
+
+
 if __name__ == '__main__':
     unittest.main()
