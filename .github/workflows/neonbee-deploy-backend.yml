@@ -785,12 +785,15 @@ jobs:
           # backends throw in onModuleInit when an internal key is absent —
           # the same failure the integration tier hit on so360-core. Pass the
           # boot-time set here too.
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          # Integration and contract specs boot the app against a real DB, so they run on the
+          # DEVELOP database, NEVER prod: prod leads set off Flow rules and
+          # notify real users. No fallback to the prod secret on purpose.
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL_DEV }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY_DEV }}
           # subscription-be reads SUPABASE_SERVICE_KEY by that exact name
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY_DEV }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY_DEV }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY_DEV }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
           DOCS_INTERNAL_SERVICE_KEY: ${{ secrets.DOCS_INTERNAL_SERVICE_KEY }}
@@ -982,12 +985,15 @@ jobs:
           NODE_ENV: test
           NODE_OPTIONS: --experimental-vm-modules
           SO360_AUTH_BYPASS: 'true'
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          # Integration specs create and delete real rows, so they run on the
+          # DEVELOP database, NEVER prod: prod leads set off Flow rules and
+          # notify real users. No fallback to the prod secret on purpose.
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL_DEV }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY_DEV }}
           # subscription-be reads SUPABASE_SERVICE_KEY by that exact name
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY_DEV }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY_DEV }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY_DEV }}
           TEST_TENANT_ID: '3cf1c619-c8f6-49ac-9207-447418d5beee'
           TEST_ORG_ID: '8317fe18-6ac4-4ac4-b71d-dc13122a905d'
           TEST_USER_ID: '4a1832f4-f7bb-44bf-ad01-9431d8b14efc'
