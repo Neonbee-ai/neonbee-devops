@@ -18,7 +18,7 @@ class CleanWorkspace(unittest.TestCase):
     def test_given_any_job_with_a_tar_extract_or_checkout_then_it_is_covered(self):
         for name, job in JOBS.items():
             steps = job.get('steps') or []
-            touches = any('tar -xzf' in str(s.get('run', '')) or 'download-artifact' in str(s.get('uses', '')) for s in steps)
+            touches = any('tar -xzf' in str(s.get('run', '')) or 'download-artifact' in str(s.get('uses', '')) or 'cache/restore' in str(s.get('uses', '')) for s in steps)
             if touches:
                 with self.subTest(job=name):
                     self.assertEqual(steps[0].get('run'), CLEAN)

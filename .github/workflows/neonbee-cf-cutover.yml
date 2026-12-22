@@ -76,6 +76,7 @@ jobs:
           python3 -I infra/aws/cloudflare/cf_cutover.py "$ACTION" --host "$HOST" --eips "$EIPS" --ssl-mode "$SSL_MODE" --hosts "$HOSTS" --out cf-out $APPLY
       - name: Upload result
         if: always()
+        continue-on-error: true   # optional report: the org artifact quota must never fail the cutover
         uses: actions/upload-artifact@v4
         with:
           name: cf-cutover-${{ inputs.action }}-${{ github.run_id }}

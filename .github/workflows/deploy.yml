@@ -171,11 +171,11 @@ jobs:
         run: python3 devops/runner/controller/nbci_deploy_kinds.py vite-public-env > app/.nb-vite-public.env
       - name: Archive the sources (no repo code runs here)
         run: tar -czf src.tgz devops app $(test -d so360-shell-fe && echo so360-shell-fe)
-      - uses: actions/upload-artifact@v4.6.2
+      # Actions cache, not artifact storage (the org artifact quota blocked every deploy).
+      - uses: actions/cache/save@v4.3.0
         with:
-          name: src-${{ github.run_id }}
+          key: src-${{ github.run_id }}-${{ github.run_attempt }}
           path: src.tgz
-          retention-days: 1
 
   unit:
     needs: [route, fetch]
@@ -186,9 +186,12 @@ jobs:
     steps:
       - name: Clean the workspace (long-lived runners keep the previous job's files)
         run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: src-${{ github.run_id }}
+          key: src-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: src-${{ github.run_id }}-
+          path: src.tgz
+          fail-on-cache-miss: true
       - name: Extract the sources (shell also served at ../so360-shell-fe for nested-repo paths)
         run: |
           tar -xzf src.tgz
@@ -231,9 +234,12 @@ jobs:
     steps:
       - name: Clean the workspace (long-lived runners keep the previous job's files)
         run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: src-${{ github.run_id }}
+          key: src-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: src-${{ github.run_id }}-
+          path: src.tgz
+          fail-on-cache-miss: true
       - name: Extract the sources
         run: tar -xzf src.tgz
       - uses: actions/setup-node@v4.4.0
@@ -256,9 +262,12 @@ jobs:
     steps:
       - name: Clean the workspace (long-lived runners keep the previous job's files)
         run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: src-${{ github.run_id }}
+          key: src-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: src-${{ github.run_id }}-
+          path: src.tgz
+          fail-on-cache-miss: true
       - name: Extract the sources (shell also served at ../so360-shell-fe for nested-repo paths)
         run: |
           tar -xzf src.tgz
@@ -340,11 +349,11 @@ jobs:
           python3 "$GITHUB_WORKSPACE/devops/runner/controller/nbci_deploy.py" verify "$KIND" artifact
           du -sh artifact | tee -a "$GITHUB_STEP_SUMMARY"
           tar -czf artifact.tgz artifact
-      - uses: actions/upload-artifact@v4.6.2
+      # Actions cache, not artifact storage (the org artifact quota blocked every deploy).
+      - uses: actions/cache/save@v4.3.0
         with:
-          name: dist-${{ github.run_id }}
+          key: dist-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifact.tgz
-          retention-days: 1
 
   deploy:
     needs: [route, build]
@@ -365,9 +374,12 @@ jobs:
         with: { path: devops, persist-credentials: false }
       - uses: actions/setup-node@v4.4.0
         with: { node-version: '22' }
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: dist-${{ github.run_id }}
+          key: dist-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: dist-${{ github.run_id }}-
+          path: artifact.tgz
+          fail-on-cache-miss: true
       - name: Extract the artifact
         run: tar -xzf artifact.tgz
 
