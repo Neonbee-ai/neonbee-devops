@@ -3,7 +3,7 @@ name: Neonbee Deploy — S3 Release Rollout (AWS ASG)
 # ════════════════════════════════════════════════════════════════════════════
 # Reusable workflow (plan item 2.4). Callers wire it as an opt-in deploy-aws
 # job (repo/org var NB_AWS_DEPLOY == 'true', main only, Stage 3.1); the build
-# artifact `nb-release-<service>` comes from neonbee-deploy-prod.yml.
+# bundle `nb-release-<service>` comes from neonbee-deploy-prod.yml through the Actions cache.
 #
 #   artifact (built by the caller's build job — build once, never on a VM)
 #     → package: tar(dist | package_paths + extra files + nb-release.json) → zstd (gzip fallback)
@@ -32,7 +32,7 @@ on:
         required: true
         type: string
       artifact_name:
-        description: 'actions/upload-artifact name holding the built output'
+        description: 'Name of the built output handed over by neonbee-deploy-prod.yml (Actions cache key prefix <name>-<run_id>-)'
         required: false
         type: string
         default: 'dist'
@@ -207,11 +207,24 @@ jobs:
           fi
           echo "service=$SERVICE sha=$SHA bucket=${BUCKET:-<none>} region=$AWS_REGION asg=$ASG mode=$MODE"
 
+      # The build comes through the Actions cache, not artifact storage (the org artifact quota blocked every
+      # deploy). Key <artifact_name>-<run_id>-<attempt>; the prefix fallback serves 're-run failed jobs'.
       - name: Download build artifact
-        uses: actions/download-artifact@v4
+        uses: actions/cache/restore@v4.3.0
         with:
-          name: ${{ inputs.artifact_name }}
-          path: ${{ inputs.dist_path }}
+          key: ${{ inputs.artifact_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ inputs.artifact_name }}-${{ github.run_id }}-
+          path: .nb-handoff/nb-release.tgz
+          fail-on-cache-miss: true
+      - name: Extract build artifact
+        shell: bash
+        env:
+          DIST_PATH: ${{ inputs.dist_path }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$DIST_PATH"
+          tar -xzf "$GITHUB_WORKSPACE/.nb-handoff/nb-release.tgz" -C "$DIST_PATH"
+          rm -rf "$GITHUB_WORKSPACE/.nb-handoff"
 
       - name: Package release bundle
         id: pkg

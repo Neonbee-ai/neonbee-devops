@@ -365,9 +365,13 @@ class GivenTheSplitLegacyDeploys(unittest.TestCase):
             path = os.path.join(ROOT, ".github", "workflows", name)
             build, ship = job_named(path, "build-deploy"), job_named(path, "ship")
             with self.subTest(workflow=name):
-                up = re.search(r"uses: actions/upload-artifact@[^\n]*\n(?:        .*\n)*?          name: (nb-ship-\S+)", build)
-                down = re.search(r"uses: actions/download-artifact@[^\n]*\n(?:        .*\n)*?          name: (\S+)", ship)
+                # Handoff = Actions cache (artifact storage quota), same key, workspace-relative path, run-scoped key
+                up = re.search(r"uses: actions/cache/save@[^\n]*\n(?:        .*\n)*?          key: (nb-ship-.+)", build)
+                down = re.search(r"uses: actions/cache/restore@[^\n]*\n(?:        .*\n)*?          key: (.+)", ship)
                 self.assertEqual(up.group(1), down.group(1))
+                self.assertIn("${{ github.run_id }}-${{ github.run_attempt }}", up.group(1))
+                self.assertIn("fail-on-cache-miss: true", ship)
+                self.assertNotRegex(build + ship, r"actions/(upload|download)-artifact")
                 self.assertEqual(re.findall(r"\n    runs-on: (.*)", ship), [DEPLOY_V2])
                 self.assertRegex(ship, r"\n    needs: \[build-deploy\]\n")
                 self.assertIn("needs.build-deploy.result == 'success'", ship)
