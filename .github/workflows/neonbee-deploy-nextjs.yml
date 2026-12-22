@@ -427,6 +427,8 @@ jobs:
   build-deploy:
     timeout-minutes: 25
     outputs:
+      ship_key: ${{ steps.ho_ship.outputs.key }}
+      ship_sha: ${{ steps.ho_ship.outputs.sha }}
       start: ${{ steps.timing.outputs.start }}
     needs: [route, gate, security]
     # Phase 6 step 5/6: builds repo code on the routed nb-ci lane and uploads the built output; holds NO deploy
@@ -616,7 +618,7 @@ jobs:
           fi
           npm run build
 
-      # ── Ship artifact (Phase 6 step 5/6) ─────────────────────────────────
+      # ── Ship hand-off (Phase 6 step 5/6) ─────────────────────────────────
       # Exactly the paths the ship job rsyncs, so the deploy runner needs no checkout and runs no repo code.
       - name: Stage the ship artifact (built output only)
         if: (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/qa')
@@ -635,16 +637,34 @@ jobs:
           paths=""
           for p in $want; do [ -e "$p" ] && paths="$paths $p"; done
           # .next/cache is the build cache, never served; it would only bloat the artifact on the 1 GB deploy runner
-          tar --exclude=.next/cache -czf "$RUNNER_TEMP/nb-ship.tgz" $paths
-          du -h "$RUNNER_TEMP/nb-ship.tgz"
-      - uses: actions/upload-artifact@v4.6.2
+          tar --exclude=.next/cache -czf nb-ship.tgz $paths
+          du -h nb-ship.tgz
+      # Hand-off through the Actions cache, NOT artifact storage (org Free plan: 500 MB artifact quota, a hit quota
+      # failed every deploy; the cache is a separate free 10 GB per repo). Key = prefix-run-attempt-sha256 and the
+      # consumer re-checks the sha256 from this job's outputs, so no other run can substitute the file. zstd is hidden
+      # so both ends use gzip (the cache version includes the compression method + the literal relative path).
+      - name: Cache hand-off key (sha256 of nb-ship.tgz)
+        id: ho_ship
         if: (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/qa')
+        shell: bash
+        env:
+          NB_HO_PREFIX: nb-ship-next-${{ inputs.service_name }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum nb-ship.tgz | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "hand-off sha256=$sha"
+          echo "key=$NB_HO_PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4.3.0
+        if: steps.ho_ship.outcome == 'success'
         with:
-          name: nb-ship-next-${{ inputs.service_name }}
-          path: ${{ runner.temp }}/nb-ship.tgz
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
+          path: nb-ship.tgz
+          key: ${{ steps.ho_ship.outputs.key }}
+      - name: Un-hide zstd after the cache hand-off
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
 
   # ── Ship (Phase 6 step 5/6): deploy the artifact built above ────────────
   # Holds the deploy secrets (SSH keys, server IPs) and runs NO repo code: no checkout, no npm/npx/node on the
@@ -662,12 +682,26 @@ jobs:
     steps:
       - name: Clean the workspace (long-lived runner keeps the previous job's files)
         run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-      - uses: actions/download-artifact@v4.3.0
+      - name: Hide zstd (gzip cache hand-off, matches the producer)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: nb-ship-next-${{ inputs.service_name }}
-          path: ${{ runner.temp }}/nb-ship
-      - name: Extract the artifact into the workspace
-        run: tar -xzf "$RUNNER_TEMP/nb-ship/nb-ship.tgz" -C "$GITHUB_WORKSPACE"
+          path: nb-ship.tgz
+          key: ${{ needs.build-deploy.outputs.ship_key }}
+          fail-on-cache-miss: true
+      - name: Verify the hand-off (sha256 from the producer job) and unpack it
+        shell: bash
+        env:
+          NB_HO_SHA: ${{ needs.build-deploy.outputs.ship_sha }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$NB_HO_SHA  nb-ship.tgz" | sha256sum -c -
+          tar -xzf nb-ship.tgz -C "$GITHUB_WORKSPACE"
+          rm -f nb-ship.tgz
       - name: SSH agent (per-job known_hosts, same shim as deploy.yml)
         env:
           NB_SSH_KEY_1: ${{ secrets.CONTABO_SSH_KEY }}

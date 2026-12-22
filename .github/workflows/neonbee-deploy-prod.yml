@@ -1222,6 +1222,8 @@ jobs:
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     timeout-minutes: 25
     outputs:
+      ship_key: ${{ steps.ho_ship.outputs.key }}
+      ship_sha: ${{ steps.ho_ship.outputs.sha }}
       start: ${{ steps.timing.outputs.start }}
       build_backend: ${{ steps.build_backend.outcome }}
     env:
@@ -1968,15 +1970,13 @@ jobs:
             rm -f "$LINK"
           fi
 
-      # ── Opt-in AWS release artifact (Stage 3.1) ─────────────────────────────
-      # Only when the caller repo/org var NB_AWS_DEPLOY == 'true' on main: the
-      # caller's deploy-aws job (neonbee-deploy-s3-release.yml) bundles this exact
-      # build — build once, never on a VM. Unset var = both steps skipped, so
-      # today's deploy is unchanged; continue-on-error so it can never fail it.
-      # package.json is always listed so the artifact root stays the workspace
-      # (upload-artifact roots at the paths' common ancestor). Vite = dist only
-      # (artifact root = dist, the release workflow's legacy layout).
-      - name: AWS release artifact paths
+      # ── Opt-in AWS release bundle (Stage 3.1) ───────────────────────────────
+      # Only when the caller repo/org var NB_AWS_DEPLOY == 'true' on main: the caller's deploy-aws job
+      # (neonbee-deploy-s3-release.yml) bundles this exact build - build once, never on a VM. Unset var = all
+      # steps skipped, so today's deploy is unchanged; continue-on-error so it can never fail it. nb-release.tgz
+      # keeps the old artifact layout (paths relative to the workspace; Vite = the dist contents at the root) and
+      # goes through the Actions cache (prefix nb-release-<service>-<run_id>-), never artifact storage.
+      - name: AWS release bundle (nb-release.tgz)
         id: nb_aws_paths
         if: success() && vars.NB_AWS_DEPLOY == 'true' && github.ref == 'refs/heads/main'
         continue-on-error: true
@@ -1986,33 +1986,59 @@ jobs:
           STANDALONE: ${{ inputs.standalone }}
         run: |
           set -euo pipefail
+          rm -f nb-release.tgz
+          have() { for p in "$@"; do [ -e "$p" ] && printf '%s\n' "$p"; done; return 0; }
           case "$KIND" in
-            backend)  P=$'dist\npackage.json\npackage-lock.json' ;;
-            vite-mfe) P='dist' ;;
+            backend)  [ -d dist ] || { echo "::warning::dist/ missing"; exit 1; }
+                      mapfile -t P < <(have dist package.json package-lock.json); tar -czf nb-release.tgz "${P[@]}" ;;
+            vite-mfe) [ -d dist ] || { echo "::warning::dist/ missing"; exit 1; }
+                      tar -czf nb-release.tgz -C dist . ;;
             nextjs)
               if [ "$STANDALONE" = true ]; then
-                P=$'.next/standalone\n.next/static\npublic\npackage.json\n!.next/standalone/.env*'
+                [ -d .next/standalone ] || { echo "::warning::.next/standalone missing"; exit 1; }
+                mapfile -t P < <(have .next/standalone .next/static public package.json)
+                tar --exclude='.next/standalone/.env*' -czf nb-release.tgz "${P[@]}"
               else
                 # Whole .next (an output:'standalone' app deployed the npm-start way,
                 # e.g. storefront-web, still needs .next/standalone on AWS).
-                P=$'.next\npublic\npackage.json\npackage-lock.json\nnext.config.*\n!.next/cache\n!.next/standalone/.env*'
+                [ -d .next ] || { echo "::warning::.next missing"; exit 1; }
+                mapfile -t P < <(have .next public package.json package-lock.json next.config.*)
+                tar --exclude=.next/cache --exclude='.next/standalone/.env*' -czf nb-release.tgz "${P[@]}"
               fi ;;
             *) echo "::warning::no AWS release layout for deploy_type=$KIND"; exit 1 ;;
           esac
-          { echo 'paths<<NB_PATHS_EOF'; printf '%s\n' "$P"; echo 'NB_PATHS_EOF'; } >> "$GITHUB_OUTPUT"
+          du -h nb-release.tgz
 
-      - name: Upload AWS release artifact
-        if: success() && steps.nb_aws_paths.outcome == 'success' && steps.nb_aws_paths.outputs.paths != ''
+      # Hand-off through the Actions cache, NOT artifact storage (org Free plan: 500 MB artifact quota; the cache is a
+      # separate free 10 GB per repo). Key = nb-release-<service>-run-attempt-sha256; the caller's deploy-aws job
+      # restores the newest entry of this run (only main-branch jobs of the caller repo can write that scope). zstd is
+      # hidden so both ends use gzip (the cache version includes the compression method + the literal relative path).
+      - name: Cache hand-off key (sha256 of nb-release.tgz)
+        id: ho_release
+        if: success() && steps.nb_aws_paths.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        shell: bash
+        env:
+          NB_HO_PREFIX: nb-release-${{ inputs.service_name }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum nb-release.tgz | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "hand-off sha256=$sha"
+          echo "key=$NB_HO_PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4.3.0
+        if: steps.ho_release.outcome == 'success'
+        continue-on-error: true
         with:
-          name: nb-release-${{ inputs.service_name }}
-          path: ${{ steps.nb_aws_paths.outputs.paths }}
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
+          path: nb-release.tgz
+          key: ${{ steps.ho_release.outputs.key }}
+      - name: Un-hide zstd after the cache hand-off
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
 
-      # ── Ship artifact (Phase 6 step 5/6) ─────────────────────────────────
+      # ── Ship hand-off (Phase 6 step 5/6) ─────────────────────────────────
       # Exactly the paths the ship job rsyncs, so the deploy runner needs no checkout and runs no repo code.
       - name: Stage the ship artifact (built output only)
         if: env.NB_TARGETS != 'aws'
@@ -2031,16 +2057,34 @@ jobs:
           paths=""
           for p in $want; do [ -e "$p" ] && paths="$paths $p"; done
           # .next/cache is the build cache, never served; it would only bloat the artifact on the 1 GB deploy runner
-          tar --exclude=.next/cache -czf "$RUNNER_TEMP/nb-ship.tgz" $paths
-          du -h "$RUNNER_TEMP/nb-ship.tgz"
-      - uses: actions/upload-artifact@v4.6.2
+          tar --exclude=.next/cache -czf nb-ship.tgz $paths
+          du -h nb-ship.tgz
+      # Hand-off through the Actions cache, NOT artifact storage (org Free plan: 500 MB artifact quota, a hit quota
+      # failed every deploy; the cache is a separate free 10 GB per repo). Key = prefix-run-attempt-sha256 and the
+      # consumer re-checks the sha256 from this job's outputs, so no other run can substitute the file. zstd is hidden
+      # so both ends use gzip (the cache version includes the compression method + the literal relative path).
+      - name: Cache hand-off key (sha256 of nb-ship.tgz)
+        id: ho_ship
         if: env.NB_TARGETS != 'aws'
+        shell: bash
+        env:
+          NB_HO_PREFIX: nb-ship-prod-${{ inputs.service_name }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum nb-ship.tgz | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "hand-off sha256=$sha"
+          echo "key=$NB_HO_PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4.3.0
+        if: steps.ho_ship.outcome == 'success'
         with:
-          name: nb-ship-prod-${{ inputs.service_name }}
-          path: ${{ runner.temp }}/nb-ship.tgz
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
+          path: nb-ship.tgz
+          key: ${{ steps.ho_ship.outputs.key }}
+      - name: Un-hide zstd after the cache hand-off
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
 
   # ── Ship (Phase 6 step 5/6): deploy the artifact built above ────────────
   # Holds the deploy secrets (SSH keys, server IPs) and runs NO repo code: no checkout, no npm/npx/node on the
@@ -2062,12 +2106,26 @@ jobs:
     steps:
       - name: Clean the workspace (long-lived runner keeps the previous job's files)
         run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-      - uses: actions/download-artifact@v4.3.0
+      - name: Hide zstd (gzip cache hand-off, matches the producer)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: nb-ship-prod-${{ inputs.service_name }}
-          path: ${{ runner.temp }}/nb-ship
-      - name: Extract the artifact into the workspace
-        run: tar -xzf "$RUNNER_TEMP/nb-ship/nb-ship.tgz" -C "$GITHUB_WORKSPACE"
+          path: nb-ship.tgz
+          key: ${{ needs.build-deploy.outputs.ship_key }}
+          fail-on-cache-miss: true
+      - name: Verify the hand-off (sha256 from the producer job) and unpack it
+        shell: bash
+        env:
+          NB_HO_SHA: ${{ needs.build-deploy.outputs.ship_sha }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$NB_HO_SHA  nb-ship.tgz" | sha256sum -c -
+          tar -xzf nb-ship.tgz -C "$GITHUB_WORKSPACE"
+          rm -f nb-ship.tgz
       - name: SSH agent (per-job known_hosts, same shim as deploy.yml)
         env:
           NB_SSH_KEY_1: ${{ secrets.DIGITALOCEAN_SSH_KEY }}

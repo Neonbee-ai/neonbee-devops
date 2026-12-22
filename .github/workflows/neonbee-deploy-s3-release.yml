@@ -3,7 +3,7 @@ name: Neonbee Deploy — S3 Release Rollout (AWS ASG)
 # ════════════════════════════════════════════════════════════════════════════
 # Reusable workflow (plan item 2.4). Callers wire it as an opt-in deploy-aws
 # job (repo/org var NB_AWS_DEPLOY == 'true', main only, Stage 3.1); the build
-# artifact `nb-release-<service>` comes from neonbee-deploy-prod.yml.
+# build `nb-release-<service>` comes from neonbee-deploy-prod.yml via the Actions cache (not artifacts).
 #
 #   artifact (built by the caller's build job — build once, never on a VM)
 #     → package: tar(dist | package_paths + extra files + nb-release.json) → zstd (gzip fallback)
@@ -32,7 +32,7 @@ on:
         required: true
         type: string
       artifact_name:
-        description: 'actions/upload-artifact name holding the built output'
+        description: 'Cache hand-off prefix of the built output (nb-release-<service> from neonbee-deploy-prod.yml; restored from key <name>-<run_id>-*)'
         required: false
         type: string
         default: 'dist'
@@ -207,11 +207,34 @@ jobs:
           fi
           echo "service=$SERVICE sha=$SHA bucket=${BUCKET:-<none>} region=$AWS_REGION asg=$ASG mode=$MODE"
 
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
+      # The build comes through the Actions cache, not artifact storage (org Free plan quota). neonbee-deploy-prod
+      # saved nb-release.tgz under <artifact_name>-<run_id>-<attempt>-<sha256>; the newest entry of this run wins,
+      # so re-running only this job still finds the build. Only main-branch jobs of this repo can write that scope.
+      - name: Hide zstd (gzip cache hand-off, matches the producer)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - name: Restore the build (Actions cache)
+        uses: actions/cache/restore@v4.3.0
         with:
-          name: ${{ inputs.artifact_name }}
-          path: ${{ inputs.dist_path }}
+          path: nb-release.tgz
+          key: ${{ inputs.artifact_name }}-${{ github.run_id }}-${{ github.run_attempt }}-
+          restore-keys: |
+            ${{ inputs.artifact_name }}-${{ github.run_id }}-${{ github.run_attempt }}-
+            ${{ inputs.artifact_name }}-${{ github.run_id }}-
+          fail-on-cache-miss: true
+      - name: Unpack the build into dist_path
+        shell: bash
+        env:
+          DIST_PATH: ${{ inputs.dist_path }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
+          sha256sum nb-release.tgz   # matches the producer's "Cache hand-off key" step log
+          mkdir -p "$DIST_PATH"
+          tar -xzf nb-release.tgz -C "$DIST_PATH"
+          rm -f nb-release.tgz
 
       - name: Package release bundle
         id: pkg

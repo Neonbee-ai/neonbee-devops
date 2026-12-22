@@ -360,14 +360,21 @@ class GivenTheSplitLegacyDeploys(unittest.TestCase):
                 self.assertNotRegex(build, r"secrets\.(SERVER_IP|HA_VM_IP|STOREFRONT_PROD_IP)\b|known_hosts")
                 self.assertNotIn("concurrency:", build)     # the deploy lock lives on ship
 
-    def test_given_a_legacy_deploy_then_ship_deploys_exactly_the_artifact_build_uploaded(self):
+    def test_given_a_legacy_deploy_then_ship_deploys_exactly_the_tarball_build_saved_to_the_cache(self):
+        # Hand-off = Actions cache (free 10 GB/repo), never artifact storage (org Free plan 500 MB quota): build saves
+        # nb-ship.tgz under its own key, ship restores exactly that key and re-checks the sha256 from build's outputs.
         for name in SPLIT:
             path = os.path.join(ROOT, ".github", "workflows", name)
             build, ship = job_named(path, "build-deploy"), job_named(path, "ship")
             with self.subTest(workflow=name):
-                up = re.search(r"uses: actions/upload-artifact@[^\n]*\n(?:        .*\n)*?          name: (nb-ship-\S+)", build)
-                down = re.search(r"uses: actions/download-artifact@[^\n]*\n(?:        .*\n)*?          name: (\S+)", ship)
-                self.assertEqual(up.group(1), down.group(1))
+                self.assertRegex(build, r"uses: actions/cache/save@[^\n]*\n(?:        .*\n)*?          path: nb-ship\.tgz\n          key: \$\{\{ steps\.ho_ship\.outputs\.key \}\}")
+                self.assertIn("ship_key: ${{ steps.ho_ship.outputs.key }}", build)
+                self.assertIn("ship_sha: ${{ steps.ho_ship.outputs.sha }}", build)
+                self.assertRegex(ship, r"uses: actions/cache/restore@[^\n]*\n        with:\n          path: nb-ship\.tgz\n          key: \$\{\{ needs\.build-deploy\.outputs\.ship_key \}\}\n          fail-on-cache-miss: true")
+                self.assertIn("NB_HO_SHA: ${{ needs.build-deploy.outputs.ship_sha }}", ship)
+                self.assertIn('sha256sum -c -', ship)
+                for j in (build, ship):
+                    self.assertNotRegex(j, r"actions/(upload|download)-artifact")
                 self.assertEqual(re.findall(r"\n    runs-on: (.*)", ship), [DEPLOY_V2])
                 self.assertRegex(ship, r"\n    needs: \[build-deploy\]\n")
                 self.assertIn("needs.build-deploy.result == 'success'", ship)

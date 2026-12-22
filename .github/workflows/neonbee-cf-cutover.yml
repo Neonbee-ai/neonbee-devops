@@ -74,11 +74,16 @@ jobs:
           set -euo pipefail
           APPLY=""; [ "$DRY_RUN" = "false" ] && APPLY="--apply"
           python3 -I infra/aws/cloudflare/cf_cutover.py "$ACTION" --host "$HOST" --eips "$EIPS" --ssl-mode "$SSL_MODE" --hosts "$HOSTS" --out cf-out $APPLY
-      - name: Upload result
+      # Result goes to the job summary + log (kept with the run), not artifact storage (org Free plan quota).
+      # cf-out holds <action>.json (prior + after state, the input for pool-restore prior_b64), error.txt and
+      # the public origin certificate - no private key.
+      - name: Publish result (job summary)
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cf-cutover-${{ inputs.action }}-${{ github.run_id }}
-          path: cf-out/
-          if-no-files-found: ignore
-          retention-days: 30
+        shell: bash
+        run: |
+          [ -d cf-out ] || exit 0
+          for f in cf-out/*; do
+            [ -f "$f" ] || continue
+            echo "===== $f"; cat "$f"; echo
+            { echo "### $f"; echo '```'; head -c 200000 "$f"; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done

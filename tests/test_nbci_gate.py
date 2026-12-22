@@ -452,7 +452,8 @@ class SecretsNeverMeetRepoCode(unittest.TestCase):
                     self.assertEqual(d.get('permissions'), {})
                     for bad in ('secrets.', 'NBCI_APP', 'create-github-app-token', 'github.token', 'GH_TOKEN', 'permission-', 'actions/checkout'):
                         self.assertNotIn(bad, txt)
-                    self.assertIn('actions/download-artifact', txt)
+                    self.assertIn('actions/cache/restore', txt)
+                    self.assertNotIn('download-artifact', txt)
 
     def test_given_the_other_jobs_then_none_of_them_runs_repo_code(self):
         for wf in self.WF:
