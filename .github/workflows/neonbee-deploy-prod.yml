@@ -1971,11 +1971,10 @@ jobs:
       # ── Opt-in AWS release artifact (Stage 3.1) ─────────────────────────────
       # Only when the caller repo/org var NB_AWS_DEPLOY == 'true' on main: the
       # caller's deploy-aws job (neonbee-deploy-s3-release.yml) bundles this exact
-      # build — build once, never on a VM. Unset var = both steps skipped, so
-      # today's deploy is unchanged; continue-on-error so it can never fail it.
-      # package.json is always listed so the artifact root stays the workspace
-      # (upload-artifact roots at the paths' common ancestor). Vite = dist only
-      # (artifact root = dist, the release workflow's legacy layout).
+      # build — build once, never on a VM. Unset var = these steps skipped, so
+      # today's deploy is unchanged; continue-on-error so they can never fail it.
+      # The bundle is rooted at the workspace (package.json alongside dist). Vite =
+      # dist only (rooted at dist, the release workflow's legacy layout).
       - name: AWS release artifact paths
         id: nb_aws_paths
         if: success() && vars.NB_AWS_DEPLOY == 'true' && github.ref == 'refs/heads/main'
@@ -2001,16 +2000,40 @@ jobs:
           esac
           { echo 'paths<<NB_PATHS_EOF'; printf '%s\n' "$P"; echo 'NB_PATHS_EOF'; } >> "$GITHUB_OUTPUT"
 
-      - name: Upload AWS release artifact
+      # Handed to neonbee-deploy-s3-release.yml through the Actions cache (artifact storage quota blocked every
+      # deploy): one tarball at a fixed workspace-relative path, key nb-release-<service>-<run_id>-<attempt>.
+      # Same layout as the old artifact: rooted at the workspace, Vite rooted at dist.
+      - name: Stage AWS release bundle
+        id: nb_aws_stage
         if: success() && steps.nb_aws_paths.outcome == 'success' && steps.nb_aws_paths.outputs.paths != ''
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        shell: bash
+        env:
+          KIND: ${{ inputs.deploy_type }}
+          NB_PATHS: ${{ steps.nb_aws_paths.outputs.paths }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"; mkdir -p .nb-handoff; out="$GITHUB_WORKSPACE/.nb-handoff/nb-release.tgz"
+          if [ "$KIND" = vite-mfe ]; then
+            [ -d dist ] || { echo "::error::dist/ was not built"; exit 1; }
+            tar -C dist -czf "$out" .
+          else
+            ex=(--exclude=.nb-handoff); inc=()
+            while IFS= read -r p; do
+              [ -n "$p" ] || continue
+              case "$p" in '!'*) ex+=("--exclude=${p#!}") ;; *) for m in $p; do if [ -e "$m" ]; then inc+=("$m"); fi; done ;; esac
+            done <<<"$NB_PATHS"
+            [ ${#inc[@]} -gt 0 ] || { echo "::error::no AWS release paths were built"; exit 1; }
+            tar "${ex[@]}" -czf "$out" "${inc[@]}"
+          fi
+          du -h "$out"
+      - name: Hand the AWS release bundle to the deploy-aws job
+        if: success() && steps.nb_aws_stage.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v4.3.0
         with:
-          name: nb-release-${{ inputs.service_name }}
-          path: ${{ steps.nb_aws_paths.outputs.paths }}
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
+          key: nb-release-${{ inputs.service_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .nb-handoff/nb-release.tgz
 
       # ── Ship artifact (Phase 6 step 5/6) ─────────────────────────────────
       # Exactly the paths the ship job rsyncs, so the deploy runner needs no checkout and runs no repo code.
@@ -2031,16 +2054,17 @@ jobs:
           paths=""
           for p in $want; do [ -e "$p" ] && paths="$paths $p"; done
           # .next/cache is the build cache, never served; it would only bloat the artifact on the 1 GB deploy runner
-          tar --exclude=.next/cache -czf "$RUNNER_TEMP/nb-ship.tgz" $paths
-          du -h "$RUNNER_TEMP/nb-ship.tgz"
-      - uses: actions/upload-artifact@v4.6.2
+          mkdir -p "$GITHUB_WORKSPACE/.nb-handoff"
+          tar --exclude=.next/cache --exclude=.nb-handoff -czf "$GITHUB_WORKSPACE/.nb-handoff/nb-ship.tgz" $paths
+          du -h "$GITHUB_WORKSPACE/.nb-handoff/nb-ship.tgz"
+      # Handoff through the Actions cache, not artifact storage: the org artifact quota blocked every deploy.
+      # The path is workspace-relative on purpose: the cache version hashes the path text, so an absolute
+      # runner.temp path would differ between runners and miss. ship restores by the run_id prefix (re-runs).
+      - uses: actions/cache/save@v4.3.0
         if: env.NB_TARGETS != 'aws'
         with:
-          name: nb-ship-prod-${{ inputs.service_name }}
-          path: ${{ runner.temp }}/nb-ship.tgz
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
+          key: nb-ship-prod-${{ inputs.service_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .nb-handoff/nb-ship.tgz
 
   # ── Ship (Phase 6 step 5/6): deploy the artifact built above ────────────
   # Holds the deploy secrets (SSH keys, server IPs) and runs NO repo code: no checkout, no npm/npx/node on the
@@ -2062,12 +2086,17 @@ jobs:
     steps:
       - name: Clean the workspace (long-lived runner keeps the previous job's files)
         run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: nb-ship-prod-${{ inputs.service_name }}
-          path: ${{ runner.temp }}/nb-ship
+          key: nb-ship-prod-${{ inputs.service_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nb-ship-prod-${{ inputs.service_name }}-${{ github.run_id }}-
+          path: .nb-handoff/nb-ship.tgz
+          fail-on-cache-miss: true
       - name: Extract the artifact into the workspace
-        run: tar -xzf "$RUNNER_TEMP/nb-ship/nb-ship.tgz" -C "$GITHUB_WORKSPACE"
+        run: |
+          mv "$GITHUB_WORKSPACE/.nb-handoff/nb-ship.tgz" "$RUNNER_TEMP/nb-ship.tgz" && rm -rf "$GITHUB_WORKSPACE/.nb-handoff"
+          tar -xzf "$RUNNER_TEMP/nb-ship.tgz" -C "$GITHUB_WORKSPACE"
+          rm -f "$RUNNER_TEMP/nb-ship.tgz"
       - name: SSH agent (per-job known_hosts, same shim as deploy.yml)
         env:
           NB_SSH_KEY_1: ${{ secrets.DIGITALOCEAN_SSH_KEY }}

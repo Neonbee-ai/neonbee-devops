@@ -635,16 +635,17 @@ jobs:
           paths=""
           for p in $want; do [ -e "$p" ] && paths="$paths $p"; done
           # .next/cache is the build cache, never served; it would only bloat the artifact on the 1 GB deploy runner
-          tar --exclude=.next/cache -czf "$RUNNER_TEMP/nb-ship.tgz" $paths
-          du -h "$RUNNER_TEMP/nb-ship.tgz"
-      - uses: actions/upload-artifact@v4.6.2
+          mkdir -p "$GITHUB_WORKSPACE/.nb-handoff"
+          tar --exclude=.next/cache --exclude=.nb-handoff -czf "$GITHUB_WORKSPACE/.nb-handoff/nb-ship.tgz" $paths
+          du -h "$GITHUB_WORKSPACE/.nb-handoff/nb-ship.tgz"
+      # Handoff through the Actions cache, not artifact storage: the org artifact quota blocked every deploy.
+      # The path is workspace-relative on purpose: the cache version hashes the path text, so an absolute
+      # runner.temp path would differ between runners and miss. ship restores by the run_id prefix (re-runs).
+      - uses: actions/cache/save@v4.3.0
         if: (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/qa')
         with:
-          name: nb-ship-next-${{ inputs.service_name }}
-          path: ${{ runner.temp }}/nb-ship.tgz
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
+          key: nb-ship-next-${{ inputs.service_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .nb-handoff/nb-ship.tgz
 
   # ── Ship (Phase 6 step 5/6): deploy the artifact built above ────────────
   # Holds the deploy secrets (SSH keys, server IPs) and runs NO repo code: no checkout, no npm/npx/node on the
@@ -662,12 +663,17 @@ jobs:
     steps:
       - name: Clean the workspace (long-lived runner keeps the previous job's files)
         run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: nb-ship-next-${{ inputs.service_name }}
-          path: ${{ runner.temp }}/nb-ship
+          key: nb-ship-next-${{ inputs.service_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nb-ship-next-${{ inputs.service_name }}-${{ github.run_id }}-
+          path: .nb-handoff/nb-ship.tgz
+          fail-on-cache-miss: true
       - name: Extract the artifact into the workspace
-        run: tar -xzf "$RUNNER_TEMP/nb-ship/nb-ship.tgz" -C "$GITHUB_WORKSPACE"
+        run: |
+          mv "$GITHUB_WORKSPACE/.nb-handoff/nb-ship.tgz" "$RUNNER_TEMP/nb-ship.tgz" && rm -rf "$GITHUB_WORKSPACE/.nb-handoff"
+          tar -xzf "$RUNNER_TEMP/nb-ship.tgz" -C "$GITHUB_WORKSPACE"
+          rm -f "$RUNNER_TEMP/nb-ship.tgz"
       - name: SSH agent (per-job known_hosts, same shim as deploy.yml)
         env:
           NB_SSH_KEY_1: ${{ secrets.CONTABO_SSH_KEY }}
