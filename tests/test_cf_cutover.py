@@ -846,7 +846,7 @@ class CacheRuleTest(unittest.TestCase):
         self.assertEqual((m2, body2["description"]), ("POST", "nb:storefront-image-cache"))
         rule = body["rules"][0]
         self.assertEqual((rule["action"], rule["description"]), ("set_cache_settings", "nb:storefront-edge-cache"))
-        self.assertEqual(rule["action_parameters"]["edge_ttl"], {"mode": "bypass_by_default"})
+        self.assertEqual(rule["action_parameters"]["edge_ttl"], {"mode": "bypass_by_default", "status_code_ttl": [{"status_code_range": {"from": 400, "to": 599}, "value": -1}]})
         self.assertEqual(rule["action_parameters"]["browser_ttl"], {"mode": "respect_origin"})
         self.assertNotIn("cache_key", rule["action_parameters"])
 
@@ -880,7 +880,7 @@ class CacheRuleTest(unittest.TestCase):
     def test_given_image_rule_when_read_then_it_caches_next_image_and_static_for_30_days_on_store_hosts_only(self):
         body = cc.image_cache_rule_body()
         self.assertEqual(body["description"], "nb:storefront-image-cache")
-        self.assertEqual(body["action_parameters"]["edge_ttl"], {"mode": "override_origin", "default": 2592000})
+        self.assertEqual(body["action_parameters"]["edge_ttl"], {"mode": "override_origin", "default": 2592000, "status_code_ttl": [{"status_code_range": {"from": 400, "to": 599}, "value": -1}]})
         self.assertEqual(body["action_parameters"]["browser_ttl"], {"mode": "respect_origin"})
         self.assertNotIn("cache_key", body["action_parameters"])
         for s in ('"/_next/image"', '"/_next/static/"', 'starts_with(http.host, "dev-")', 'starts_with(http.host, "pr-")',
@@ -888,8 +888,20 @@ class CacheRuleTest(unittest.TestCase):
             self.assertIn(s, cc.IMAGE_CACHE_EXPRESSION)
         self.assertNotIn("headers", cc.IMAGE_CACHE_EXPRESSION)  # one format (webp): no Accept variation
 
+    def test_given_an_error_response_when_either_rule_applies_then_the_edge_never_stores_it(self):
+        # A 404/5xx stamped `public, s-maxage` by the origin (middleware runs before the page)
+        # must not be cached: an unpublished product kept 404ing at the edge after going live.
+        for body in (cc.cache_rule_body(), cc.image_cache_rule_body()):
+            self.assertEqual(body["action_parameters"]["edge_ttl"]["status_code_ttl"],
+                             [{"status_code_range": {"from": 400, "to": 599}, "value": -1}])
+
+    def test_given_a_success_response_when_the_page_rule_applies_then_origin_cache_control_still_decides(self):
+        ap = cc.cache_rule_body()["action_parameters"]
+        self.assertEqual((ap["edge_ttl"]["mode"], ap["origin_cache_control"]), ("bypass_by_default", True))
+        self.assertNotIn("default", ap["edge_ttl"])
+
     def test_given_page_rule_when_read_then_it_is_unchanged_and_still_excludes_next(self):
-        self.assertEqual(cc.cache_rule_body()["action_parameters"]["edge_ttl"], {"mode": "bypass_by_default"})
+        self.assertEqual(cc.cache_rule_body()["action_parameters"]["edge_ttl"], {"mode": "bypass_by_default", "status_code_ttl": [{"status_code_range": {"from": 400, "to": 599}, "value": -1}]})
         self.assertIn('not starts_with(http.request.uri.path, "/_next/")', cc.CACHE_EXPRESSION)
 
     def test_given_dry_run_when_planning_then_nothing_is_written(self):
