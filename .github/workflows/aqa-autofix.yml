@@ -31,6 +31,8 @@ jobs:
     runs-on: [self-hosted, nb-route]
     timeout-minutes: 10
     outputs:
+      af_key: ${{ steps.ho_af.outputs.key }}
+      af_sha: ${{ steps.ho_af.outputs.sha }}
       product: ${{ steps.plan.outputs.product }}
       kit: ${{ steps.plan.outputs.kit }}
       human: ${{ steps.plan.outputs.human }}
@@ -69,8 +71,33 @@ jobs:
         run: |
           src=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('tasks') or [''])[0][:8])" "$RUNNER_TEMP/af/payload.json")
           [ -n "$src" ] && python3 runner/autofix/autofix.py pulse "$src" - "$(cat "$RUNNER_TEMP/af/plan.txt") (run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" || true
-      - uses: actions/upload-artifact@v4
-        with: { name: plan, path: '${{ runner.temp }}/af/', retention-days: 14 }
+      # Hand-off through the Actions cache, NOT artifact storage (org Free plan: 500 MB artifact quota, a hit quota
+      # failed every deploy; the cache is a separate free 10 GB per repo). Key = prefix-run-attempt-sha256 and the
+      # consumer re-checks the sha256 from this job's outputs, so no other run can substitute the file. zstd is hidden
+      # so both ends use gzip (the cache version includes the compression method + the literal relative path).
+      - name: Cache hand-off key (sha256 of af.tgz)
+        id: ho_af
+        shell: bash
+        env:
+          NB_HO_PREFIX: aqa-plan
+        run: |
+          set -euo pipefail
+          cat "$RUNNER_TEMP/af/plan.txt" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          tar -czf af.tgz -C "$RUNNER_TEMP" af
+          sha=$(sha256sum af.tgz | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "hand-off sha256=$sha"
+          echo "key=$NB_HO_PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4.3.0
+        if: steps.ho_af.outcome == 'success'
+        with:
+          path: af.tgz
+          key: ${{ steps.ho_af.outputs.key }}
+      - name: Un-hide zstd after the cache hand-off
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
 
   human:
     needs: plan
@@ -79,8 +106,26 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: plan, path: '${{ runner.temp }}/af' }
+      - name: Hide zstd (gzip cache hand-off, matches the producer)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4.3.0
+        with:
+          path: af.tgz
+          key: ${{ needs.plan.outputs.af_key }}
+          fail-on-cache-miss: true
+      - name: Verify the hand-off (sha256 from the producer job) and unpack it
+        shell: bash
+        env:
+          NB_HO_SHA: ${{ needs.plan.outputs.af_sha }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$NB_HO_SHA  af.tgz" | sha256sum -c -
+          tar -xzf af.tgz -C "$RUNNER_TEMP"
+          rm -f af.tgz
       - name: Teams + Pulse comment on each bug (no agent)
         env:
           PULSE_TOKEN: ${{ secrets.PULSE_TOKEN }}
@@ -105,8 +150,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4.4.0
         with: { node-version: '22' }
-      - uses: actions/download-artifact@v4
-        with: { name: plan, path: '${{ runner.temp }}/af' }
+      - name: Hide zstd (gzip cache hand-off, matches the producer)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4.3.0
+        with:
+          path: af.tgz
+          key: ${{ needs.plan.outputs.af_key }}
+          fail-on-cache-miss: true
+      - name: Verify the hand-off (sha256 from the producer job) and unpack it
+        shell: bash
+        env:
+          NB_HO_SHA: ${{ needs.plan.outputs.af_sha }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$NB_HO_SHA  af.tgz" | sha256sum -c -
+          tar -xzf af.tgz -C "$RUNNER_TEMP"
+          rm -f af.tgz
       - uses: actions/checkout@v4
         with: { repository: Neonbee-ai/neonbee-qa, token: '${{ secrets.PAT_TOKEN }}', path: qa, fetch-depth: 1 }
       - name: Kit agent (Sonnet, kit files only)
@@ -169,8 +232,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4.4.0
         with: { node-version: '22' }
-      - uses: actions/download-artifact@v4
-        with: { name: plan, path: '${{ runner.temp }}/af' }
+      - name: Hide zstd (gzip cache hand-off, matches the producer)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4.3.0
+        with:
+          path: af.tgz
+          key: ${{ needs.plan.outputs.af_key }}
+          fail-on-cache-miss: true
+      - name: Verify the hand-off (sha256 from the producer job) and unpack it
+        shell: bash
+        env:
+          NB_HO_SHA: ${{ needs.plan.outputs.af_sha }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$NB_HO_SHA  af.tgz" | sha256sum -c -
+          tar -xzf af.tgz -C "$RUNNER_TEMP"
+          rm -f af.tgz
       - uses: actions/checkout@v4
         with: { repository: 'Neonbee-ai/${{ matrix.repo }}', ref: develop, token: '${{ secrets.PAT_TOKEN }}', path: target, fetch-depth: 1 }
       - name: Product agent (Opus root cause + fix + BDD UTs)
