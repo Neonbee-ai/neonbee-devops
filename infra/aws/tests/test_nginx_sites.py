@@ -213,6 +213,42 @@ class NginxSitesTest(unittest.TestCase):
             self.assertEqual(body.count("listen 443 ssl"), body.count("ssl_certificate "), name)
             self.assertEqual(body.count("ssl_certificate "), body.count("ssl_certificate_key "), name)
 
+    def test_given_store_cache_map_when_generated_then_4xx_5xx_private_no_store_else_upstream_value(self):
+        http = FILES["00-nb-http.conf"]
+        self.assertIn("map $status $nb_store_cache_control {", http)
+        block = http[http.index("map $status $nb_store_cache_control {"):]
+        block = block[:block.index("}") + 1]
+        self.assertRegex(block, r'~\^\[45\]\s+"private, no-store";')
+        self.assertRegex(block, r"default\s+\$upstream_http_cache_control;")
+        self.assertNotIn("public", block)
+
+    def test_given_store_server_when_generated_then_proxy_locations_replace_cache_control_with_mapped_header(self):
+        store = FILES["neonbee-store.conf"]
+        for loc in ("    location /v1/ {", "    location / {"):
+            body = store[store.index(loc):]
+            body = body[:body.index("\n    }\n") + 1]
+            self.assertIn("proxy_pass http://127.0.0.1:", body, loc)
+            self.assertIn("        proxy_hide_header Cache-Control;\n", body, loc)
+            self.assertIn("        add_header Cache-Control $nb_store_cache_control always;\n", body, loc)
+        self.assertEqual(store.count("$nb_store_cache_control"), 2)
+
+    def test_given_store_server_when_location_adds_header_then_no_server_level_add_header_is_lost(self):
+        # add_header in a location drops every inherited server-level add_header; none may exist
+        store = FILES["neonbee-store.conf"]
+        for srv in store.split("\nserver {")[1:]:
+            depth, top = 0, []
+            for line in srv.splitlines():
+                if depth == 0 and "add_header" in line:
+                    top.append(line)
+                depth += line.count("{") - line.count("}")
+            self.assertEqual(top, [])
+
+    def test_given_store_cache_fix_when_generated_then_no_other_site_uses_the_store_map(self):
+        for name, body in FILES.items():
+            if name in ("neonbee-store.conf", "00-nb-http.conf"):
+                continue
+            self.assertNotIn("nb_store_cache_control", body, name)
+
     def test_given_committed_sites_when_regenerated_then_no_drift(self):
         with tempfile.TemporaryDirectory() as d:
             gen_sites.main(["--out", d])

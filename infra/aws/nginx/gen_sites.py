@@ -67,6 +67,15 @@ ASSET_CC_MAP = ('map $status $nb_asset_cache_control {\n'
                 '    206     "public, max-age=31536000, immutable";\n'
                 '    304     "public, max-age=31536000, immutable";\n'
                 '    default "no-store";\n}\n')
+# Storefront origin responses: storefront-web's Next.js middleware stamps a public s-maxage before the
+# page renders, so it cannot know the status and Cloudflare would cache 404s/5xx. 4xx/5xx -> private,
+# no-store (replaces the upstream header); every other status passes the upstream value unchanged
+# (an empty value = upstream sent none -> nginx emits no header).
+STORE_CC_MAP = ('map $status $nb_store_cache_control {\n'
+                '    ~^[45]  "private, no-store";\n'
+                '    default $upstream_http_cache_control;\n}\n')
+STORE_CC = ("        proxy_hide_header Cache-Control;\n"
+            "        add_header Cache-Control $nb_store_cache_control always;\n")
 IMMUTABLE = "        add_header Cache-Control $nb_asset_cache_control always;\n"
 REVALIDATE = '        add_header Cache-Control "no-cache" always;\n'
 SPA_MANIFESTS = r"index\.html|sw\.js|registerSW\.js|manifest\.json|manifest\.webmanifest"
@@ -105,6 +114,7 @@ def http_conf(cat):
     out += ["set_real_ip_from %s;\n" % r for r in CF_RANGES]
     out.append("real_ip_header CF-Connecting-IP;\n\n")
     out.append(ASSET_CC_MAP + "\n")
+    out.append(STORE_CC_MAP + "\n")
     for mod, svc, _ in GATEWAY:
         if svc in cat:
             out.append("upstream nb_%s { server 127.0.0.1:%d; keepalive 32; }\n" % (svc.replace("-", "_"), cat[svc]["port"]))
@@ -258,12 +268,12 @@ def store_conf(cat):
         "    location /v1/ {\n        proxy_pass http://127.0.0.1:%d;\n        proxy_http_version 1.1;\n"
         "        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n"
         "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto https;\n"
-        "        proxy_read_timeout 60s;\n    }\n\n" % api,
+        "        proxy_read_timeout 60s;\n%s    }\n\n" % (api, STORE_CC),
         "    location / {\n        proxy_pass http://127.0.0.1:%d;\n        proxy_http_version 1.1;\n"
         "        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n"
         "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto https;\n"
         "        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection 'upgrade';\n"
-        "        proxy_cache_bypass $http_upgrade;\n        proxy_read_timeout 60s;\n    }\n}\n" % web])
+        "        proxy_cache_bypass $http_upgrade;\n        proxy_read_timeout 60s;\n%s    }\n}\n" % (web, STORE_CC)])
 
 
 def store_alias_conf(cat):
