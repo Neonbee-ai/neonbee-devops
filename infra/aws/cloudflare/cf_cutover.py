@@ -905,10 +905,18 @@ CACHE_EXPRESSION = (
     ' and http.host ne "www.neonbee.store")')
 
 
+# Error pages are never stored at the edge, whatever Cache-Control the origin sent.
+# The storefront middleware stamps `public, s-maxage` BEFORE the page renders, so a
+# product that 404s (unpublished, a transient API error) was cached and kept 404ing
+# (stale-while-revalidate) after it went live. -1 = no-store (0 would be no-cache).
+ERROR_STATUS_NO_STORE = [{"status_code_range": {"from": 400, "to": 599}, "value": -1}]
+
+
 def cache_rule_body():
     return {"action": "set_cache_settings",
             "action_parameters": {"cache": True,
-                                  "edge_ttl": {"mode": "bypass_by_default"},
+                                  "edge_ttl": {"mode": "bypass_by_default",
+                                               "status_code_ttl": ERROR_STATUS_NO_STORE},
                                   "browser_ttl": {"mode": "respect_origin"},
                                   "serve_stale": {"disable_stale_while_updating": False},
                                   "origin_cache_control": True},
@@ -933,7 +941,8 @@ IMAGE_EDGE_TTL = 30 * 24 * 3600
 def image_cache_rule_body():
     return {"action": "set_cache_settings",
             "action_parameters": {"cache": True,
-                                  "edge_ttl": {"mode": "override_origin", "default": IMAGE_EDGE_TTL},
+                                  "edge_ttl": {"mode": "override_origin", "default": IMAGE_EDGE_TTL,
+                                               "status_code_ttl": ERROR_STATUS_NO_STORE},
                                   "browser_ttl": {"mode": "respect_origin"},
                                   "serve_stale": {"disable_stale_while_updating": False},
                                   "origin_cache_control": True},
