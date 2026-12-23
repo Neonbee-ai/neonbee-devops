@@ -76,7 +76,10 @@ jobs:
     permissions:
       contents: read
     # The ONLY job besides route that holds the app key. It executes NO repo code: it checks the sources out with a
-    # read-only repo-scoped token and archives them. check below downloads the archive and holds no secret.
+    # read-only repo-scoped token and archives them. check below restores the archive and holds no secret.
+    outputs:
+      src_key: ${{ steps.ho_src.outputs.key }}
+      src_sha: ${{ steps.ho_src.outputs.sha }}
     steps:
       - uses: actions/checkout@v4.3.1
         with: { path: devops, persist-credentials: false }
@@ -108,11 +111,31 @@ jobs:
           path: so360-shell-fe
       - name: Archive the sources (no repo code runs here)
         run: tar -czf src.tgz devops app $(test -d so360-shell-fe && echo so360-shell-fe)
-      - uses: actions/upload-artifact@v4.6.2
+      # Hand-off through the Actions cache, NOT artifact storage (org Free plan: 500 MB artifact quota, a hit quota
+      # failed every deploy; the cache is a separate free 10 GB per repo). Key = prefix-run-attempt-sha256 and the
+      # consumer re-checks the sha256 from this job's outputs, so no other run can substitute the file. zstd is hidden
+      # so both ends use gzip (the cache version includes the compression method + the literal relative path).
+      - name: Cache hand-off key (sha256 of src.tgz)
+        id: ho_src
+        shell: bash
+        env:
+          NB_HO_PREFIX: src-gate
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum src.tgz | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "hand-off sha256=$sha"
+          echo "key=$NB_HO_PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4.3.0
+        if: steps.ho_src.outcome == 'success'
         with:
-          name: src-${{ github.run_id }}
           path: src.tgz
-          retention-days: 1
+          key: ${{ steps.ho_src.outputs.key }}
+      - name: Un-hide zstd after the cache hand-off
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
 
   check:
     # unit || security -> build used to be three jobs = three single-use 8-vCPU Spot VMs booted one after another (with the
@@ -127,9 +150,25 @@ jobs:
       CFG: ${{ needs.route.outputs.cfg }}
       KIND: ${{ needs.route.outputs.kind }}
     steps:
-      - uses: actions/download-artifact@v4.3.0
+      - name: Hide zstd (gzip cache hand-off, matches the producer)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-gzip-only" && printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nb-gzip-only/zstd" && chmod 755 "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$RUNNER_TEMP/nb-gzip-only" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4.3.0
         with:
-          name: src-${{ github.run_id }}
+          path: src.tgz
+          key: ${{ needs.fetch.outputs.src_key }}
+          fail-on-cache-miss: true
+      - name: Verify the hand-off (sha256 from the producer job) and unpack it
+        shell: bash
+        env:
+          NB_HO_SHA: ${{ needs.fetch.outputs.src_sha }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/nb-gzip-only/zstd"
+          echo "$NB_HO_SHA  src.tgz" | sha256sum -c -
+
       - name: Extract the sources
         run: tar -xzf src.tgz
       - uses: actions/setup-node@v4.4.0
