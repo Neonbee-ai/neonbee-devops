@@ -224,7 +224,7 @@ class NginxSitesTest(unittest.TestCase):
 
     def test_given_store_server_when_generated_then_proxy_locations_replace_cache_control_with_mapped_header(self):
         store = FILES["neonbee-store.conf"]
-        for loc in ("    location /v1/ {", "    location / {"):
+        for loc in ("    location /v1/ {", "    location / {\n        proxy_pass"):
             body = store[store.index(loc):]
             body = body[:body.index("\n    }\n") + 1]
             self.assertIn("proxy_pass http://127.0.0.1:", body, loc)
