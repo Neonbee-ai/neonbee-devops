@@ -1,0 +1,26 @@
+{
+  "_doc": "db-health job (.github/workflows/db-health.yml). Project refs are public (they are in every API URL); no secrets here.",
+  "projects": {
+    "prod": { "ref": "vnmhsifvskwdbianpjnc", "never_empty": ["edge_logs"] },
+    "dev": { "ref": "durvgwmrojkyfrdfpgiv", "never_empty": [] }
+  },
+  "api": {
+    "_doc": "max_rpm: requests per minute to the Supabase Management API, all threads together. tries: attempts per request on 429, 5xx and network errors.",
+    "max_rpm": 60,
+    "threads": 4,
+    "tries": 5
+  },
+  "export": {
+    "_doc": "Hours. settle_h: a clock hour is exported once it closed this long ago (late log lines). lookback_h: how far back Supabase can still serve logs (6 days, checked 2026-12-25; plan retention is 7 days). recheck_h: exported hours this recent are counted again and rewritten if late lines arrived. max_lag_h: a missing hour older than this fails the run. first_run_h: where an empty bucket prefix starts. run_min: stop starting new hours after this many minutes; the next run continues.",
+    "bucket_prefix": "observe/logs",
+    "sources": ["edge_logs", "postgres_logs", "auth_logs", "auth_audit_logs"],
+    "settle_h": 2,
+    "lookback_h": 144,
+    "recheck_h": 24,
+    "max_lag_h": 24,
+    "first_run_h": 12,
+    "run_min": 45,
+    "page_rows": 1000,
+    "bucket_s": 5
+  }
+}

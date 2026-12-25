@@ -1,0 +1,5 @@
+{
+  "_doc": "Hours that can never be exported any more and were accepted by a reviewed PR, per project: \"2026-12-31T05\" (UTC). Without an entry a lost hour fails every run.",
+  "dev": [],
+  "prod": []
+}
