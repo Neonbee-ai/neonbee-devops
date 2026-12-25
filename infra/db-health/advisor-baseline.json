@@ -1,0 +1,18 @@
+{
+  "_doc": "Accepted Supabase security-advisor WARN findings, read 2026-12-25 (ERROR was 0 on both). db-health fails on any ERROR and when a project's WARN total is above warn_total. Lower these numbers when findings are fixed; raise them only with a reviewed reason.",
+  "dev": {
+    "warn_total": 4,
+    "warn_by_name": {
+      "function_search_path_mutable": 2,
+      "authenticated_security_definer_function_executable": 1,
+      "auth_leaked_password_protection": 1
+    }
+  },
+  "prod": {
+    "warn_total": 3,
+    "warn_by_name": {
+      "function_search_path_mutable": 2,
+      "authenticated_security_definer_function_executable": 1
+    }
+  }
+}
