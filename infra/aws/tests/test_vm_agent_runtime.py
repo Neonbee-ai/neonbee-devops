@@ -196,5 +196,42 @@ class HealthCriticalStaticTest(unittest.TestCase):
         self.assertIn("core-prod", h["down"])
 
 
+class HourlyLogsAndDiskAlarmTest(unittest.TestCase):
+    def boot_logrotate_step(self, systemctl_exit):
+        """Run only the hourly-logrotate lines of nb-boot.sh, in a temp dir with a fake systemctl."""
+        boot = slurp(os.path.join(BIN, "nb-boot.sh"))
+        start = boot.index("mkdir -p /etc/systemd/system/logrotate.timer.d")
+        step = boot[start:boot.index("(continuing)\"", start) + len("(continuing)\"")]
+        with tempfile.TemporaryDirectory() as d:
+            write_exe(os.path.join(d, "systemctl"), f'#!/bin/bash\necho "$@" >> "{d}/calls"\nexit {systemctl_exit}\n')
+            script = "set -euo pipefail\nnb_log() { echo \"$*\"; }\n" + step.replace("/etc/systemd", d) + "\necho booted\n"
+            r = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                               env=dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"]))
+            return r, slurp(os.path.join(d, "system/logrotate.timer.d/nb-hourly.conf")), slurp(os.path.join(d, "calls"))
+
+    def test_given_node_boot_when_starting_then_logrotate_runs_hourly(self):
+        r, conf, calls = self.boot_logrotate_step(0)
+        self.assertEqual(r.stdout.split(), ["booted"], r.stderr)
+        # the empty OnCalendar= clears the stock daily schedule first
+        self.assertIn("[Timer]\nOnCalendar=\nOnCalendar=hourly\n", conf)
+        self.assertEqual(calls.splitlines(), ["daemon-reload", "restart logrotate.timer"])
+        self.assertIn("maxsize 50M", slurp(os.path.join(BIN, "nb-boot.sh")))
+
+    def test_given_logrotate_timer_fails_when_node_boots_then_boot_continues(self):
+        r, _, _ = self.boot_logrotate_step(1)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("hourly logrotate not active", r.stdout)
+        self.assertIn("booted", r.stdout)
+
+    def test_given_compute_template_when_read_then_disk_warns_at_70_and_still_alarms_at_90(self):
+        body = slurp(os.path.join(ROOT, "templates", "04-compute.yaml"))
+        for name, suffix, limit in (("DiskWarningAlarm", "disk-warning", 70), ("DiskHighAlarm", "disk-high", 90)):
+            alarm = body.split(f"  {name}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn(f"-{suffix}'", alarm)
+            self.assertIn(f"Threshold: {limit}\n", alarm)
+            self.assertIn("MetricName: disk_used_percent", alarm)
+            self.assertIn("AlertTopicArn", alarm)
+
+
 if __name__ == "__main__":
     unittest.main()

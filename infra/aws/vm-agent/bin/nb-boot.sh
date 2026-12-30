@@ -28,6 +28,10 @@ $PM2_HOME/logs/*.log {
   copytruncate
 }
 EOF
+# maxsize only counts when logrotate runs; the stock timer runs once a day, so run it hourly.
+mkdir -p /etc/systemd/system/logrotate.timer.d
+printf '[Timer]\nOnCalendar=\nOnCalendar=hourly\nAccuracySec=1min\n' > /etc/systemd/system/logrotate.timer.d/nb-hourly.conf
+{ systemctl daemon-reload && systemctl restart logrotate.timer; } || nb_log "hourly logrotate not active (continuing)"
 : "${NB_RELEASE_BUCKET:?NB_RELEASE_BUCKET missing in $NB_CONF}"
 
 # Claim a pool Elastic IP, serving ones (tag nb-serving=true, what Cloudflare points at) first.
