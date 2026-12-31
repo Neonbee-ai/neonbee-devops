@@ -379,6 +379,24 @@ Resources:
       AlarmActions: [{ 'Fn::ImportValue': !Sub '${EnvName}-AlertTopicArn' }]
       OKActions: [{ 'Fn::ImportValue': !Sub '${EnvName}-AlertTopicArn' }]
 
+  DiskWarningAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${EnvName}-disk-warning'
+      AlarmDescription: Early warning, root disk > 70% on any node.
+      Namespace: CWAgent
+      MetricName: disk_used_percent
+      Dimensions:
+        - { Name: AutoScalingGroupName, Value: !Ref AutoScalingGroup }
+        - { Name: path, Value: / }
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 70
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [{ 'Fn::ImportValue': !Sub '${EnvName}-AlertTopicArn' }]
+
   DiskHighAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
