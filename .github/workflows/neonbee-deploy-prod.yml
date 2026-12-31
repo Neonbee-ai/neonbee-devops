@@ -1013,7 +1013,10 @@ jobs:
 
   integration-tests:
     name: Integration Tests
-    if: inputs.deploy_type == 'backend' && needs.route.outputs.prior_pass != 'true'
+    # One-release exception: the caller repo's variable NB_SKIP_INTEGRATION_SHA names ONE full commit sha whose
+    # integration tier is skipped (owner's approval only, e.g. the test database is down). Unset, or any other
+    # commit = the tier runs and blocks as usual, so the exception ends with the next commit.
+    if: inputs.deploy_type == 'backend' && needs.route.outputs.prior_pass != 'true' && vars.NB_SKIP_INTEGRATION_SHA != github.sha
     needs: [route]
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     concurrency:
@@ -1229,7 +1232,6 @@ jobs:
       # NB_DEPLOY_TARGETS is the dispatch-time switch for callers that have no workflow_dispatch input.
       NB_TARGETS: ${{ inputs.targets || vars.NB_DEPLOY_TARGETS || 'both' }}
     steps:
-
       # ── Remove stale workspace symlink from cross-repo builds ───────────────
       # The "Build (vite-mfe)" step for MFE repos creates a symlink at
       # _work/so360-shell-fe so file: deps resolve. If a prior job left that
@@ -2875,10 +2877,14 @@ jobs:
     # Never gates anything: a failed or lost notify must not turn the run red or skip the caller's
     # deploy-aws job (2026-11-26: accounting-fe + folio-fe kept old CDN files).
     continue-on-error: true
-    needs: [gate, build-deploy, ship]
+    needs: [route, gate, integration-tests, build-deploy, ship]
     if: always()
     runs-on: [self-hosted, nb-route]
     steps:
+      # Here because this job always runs, also on "Re-run failed jobs" and when another check stops the build.
+      - name: Warn that the integration tier was skipped
+        if: inputs.deploy_type == 'backend' && needs.route.outputs.prior_pass != 'true' && needs.integration-tests.result == 'skipped' && vars.NB_SKIP_INTEGRATION_SHA == github.sha
+        run: echo "::warning::Integration tests are SKIPPED for this commit (repo variable NB_SKIP_INTEGRATION_SHA)."
       - name: Post pipeline result to Teams
         env:
           HOOK: ${{ secrets.NOTIFY_WEBHOOK_URL }}
