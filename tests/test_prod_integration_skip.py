@@ -16,7 +16,7 @@ OTHER = "231bac5ae0000000000000000000000000000000"
 
 def holds(condition, **values):
     """Evaluate the small part of GitHub's expression language these conditions use."""
-    expr = " ".join(condition.split()).replace("!cancelled()", "True").replace("always()", "True").replace("&&", " and ").replace("||", " or ")
+    expr = " ".join(condition.split()).replace("!cancelled()", "True").replace("&&", " and ").replace("||", " or ")
     names = {
         "inputs.deploy_type": values.get("deploy_type", "backend"),
         "needs.route.outputs.prior_pass": values.get("prior_pass", "false"),
@@ -42,7 +42,7 @@ def builds(**values):
     return holds(JOBS["build-deploy"]["if"], **values)
 
 
-WARN = JOBS.get("warn-integration-skipped", {"steps": [{"run": ""}], "needs": [], "if": "False"})
+WARN = next((s for s in JOBS["notify"]["steps"] if "NB_SKIP_INTEGRATION_SHA" in str(s.get("if", ""))), {"if": "False", "run": ""})
 
 
 def warns(**values):
@@ -81,13 +81,14 @@ class GivenAProductionDeployOfABackend(unittest.TestCase):
             self.assertNotIn("NB_SKIP_INTEGRATION_SHA", str(JOBS[job]), job)
 
     def test_given_the_named_commit_when_it_is_built_then_the_run_warns_that_the_tier_was_skipped(self):
-        self.assertIn("::warning::Integration tests are SKIPPED", WARN["steps"][0]["run"])
+        self.assertIn("::warning::Integration tests are SKIPPED", WARN["run"])
         self.assertTrue(warns(skip=SHA, integration="skipped"))
 
     def test_given_only_the_failed_jobs_are_run_again_when_the_tier_is_skipped_then_the_build_warns_too(self):
-        # GitHub re-runs a failed job and the jobs that need it: the warning must need the tier, and no other check.
-        self.assertEqual(set(WARN["needs"]), {"route", "integration-tests"})
-        self.assertIn("always()", WARN["if"])
+        # GitHub re-runs a failed job and the jobs that need it, so the job that warns must need the tier.
+        self.assertIn("integration-tests", JOBS["notify"]["needs"])
+        self.assertEqual(JOBS["notify"]["if"], "always()")
+        self.assertIs(JOBS["notify"]["steps"][0], WARN)
         self.assertTrue(warns(skip=SHA, integration="skipped", gate="failure", contract="failure"))
 
     def test_given_the_tier_was_not_skipped_by_the_variable_when_it_deploys_then_there_is_no_warning(self):
