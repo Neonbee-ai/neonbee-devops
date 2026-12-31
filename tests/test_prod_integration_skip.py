@@ -16,7 +16,7 @@ OTHER = "231bac5ae0000000000000000000000000000000"
 
 def holds(condition, **values):
     """Evaluate the small part of GitHub's expression language these conditions use."""
-    expr = " ".join(condition.split()).replace("!cancelled()", "True").replace("&&", " and ").replace("||", " or ")
+    expr = " ".join(condition.split()).replace("!cancelled()", "True").replace("always()", "True").replace("&&", " and ").replace("||", " or ")
     names = {
         "inputs.deploy_type": values.get("deploy_type", "backend"),
         "needs.route.outputs.prior_pass": values.get("prior_pass", "false"),
@@ -40,6 +40,13 @@ def tier_runs(**values):
 
 def builds(**values):
     return holds(JOBS["build-deploy"]["if"], **values)
+
+
+WARN = JOBS.get("warn-integration-skipped", {"steps": [{"run": ""}], "needs": [], "if": "False"})
+
+
+def warns(**values):
+    return holds(WARN["if"], **values)
 
 
 class GivenAProductionDeployOfABackend(unittest.TestCase):
@@ -74,30 +81,22 @@ class GivenAProductionDeployOfABackend(unittest.TestCase):
             self.assertNotIn("NB_SKIP_INTEGRATION_SHA", str(JOBS[job]), job)
 
     def test_given_the_named_commit_when_it_is_built_then_the_run_warns_that_the_tier_was_skipped(self):
-        steps = [s for s in JOBS["route"]["steps"] if "NB_SKIP_INTEGRATION_SHA" in str(s.get("if", ""))]
-        self.assertEqual(len(steps), 1)
-        self.assertNotIn("needs", JOBS["route"])  # runs first, so no failed check can hide the warning
-        self.assertIn("::warning::Integration tests are SKIPPED", steps[0]["run"])
-        self.assertTrue(holds(steps[0]["if"], skip=SHA))
-
-    def test_given_the_tier_was_not_skipped_by_the_variable_when_it_deploys_then_there_is_no_warning(self):
-        step = next(s for s in JOBS["route"]["steps"] if "NB_SKIP_INTEGRATION_SHA" in str(s.get("if", "")))
-        self.assertFalse(holds(step["if"], skip=SHA, sha=OTHER))
-        self.assertFalse(holds(step["if"], skip=""))
-        self.assertFalse(holds(step["if"], skip=SHA, prior_pass="true"))
-        self.assertFalse(holds(step["if"], skip=SHA, deploy_type="vite-mfe"))
+        self.assertIn("::warning::Integration tests are SKIPPED", WARN["steps"][0]["run"])
+        self.assertTrue(warns(skip=SHA, integration="skipped"))
 
     def test_given_only_the_failed_jobs_are_run_again_when_the_tier_is_skipped_then_the_build_warns_too(self):
-        steps = [s for s in JOBS["build-deploy"]["steps"] if "NB_SKIP_INTEGRATION_SHA" in str(s.get("if", ""))]
-        self.assertEqual(len(steps), 1)
-        self.assertIs(steps[0], JOBS["build-deploy"]["steps"][0])  # before any step that can fail
-        self.assertIn("::warning::Integration tests are SKIPPED", steps[0]["run"])
-        self.assertTrue(holds(steps[0]["if"], skip=SHA, integration="skipped"))
-        self.assertFalse(holds(steps[0]["if"], skip=SHA, integration="success"))
-        self.assertFalse(holds(steps[0]["if"], skip=SHA, sha=OTHER, integration="skipped"))
-        self.assertFalse(holds(steps[0]["if"], skip="", integration="skipped"))
-        self.assertFalse(holds(steps[0]["if"], skip=SHA, prior_pass="true", integration="skipped"))
-        self.assertFalse(holds(steps[0]["if"], skip=SHA, deploy_type="vite-mfe", integration="skipped"))
+        # GitHub re-runs a failed job and the jobs that need it: the warning must need the tier, and no other check.
+        self.assertEqual(set(WARN["needs"]), {"route", "integration-tests"})
+        self.assertIn("always()", WARN["if"])
+        self.assertTrue(warns(skip=SHA, integration="skipped", gate="failure", contract="failure"))
+
+    def test_given_the_tier_was_not_skipped_by_the_variable_when_it_deploys_then_there_is_no_warning(self):
+        self.assertFalse(warns(skip=SHA, integration="success"))
+        self.assertFalse(warns(skip=SHA, integration="failure"))
+        self.assertFalse(warns(skip=SHA, sha=OTHER, integration="skipped"))
+        self.assertFalse(warns(skip="", integration="skipped"))
+        self.assertFalse(warns(skip=SHA, prior_pass="true", integration="skipped"))
+        self.assertFalse(warns(skip=SHA, deploy_type="vite-mfe", integration="skipped"))
 
 
 if __name__ == "__main__":
