@@ -20,7 +20,6 @@ def holds(condition, **values):
     names = {
         "inputs.deploy_type": values.get("deploy_type", "backend"),
         "needs.route.outputs.prior_pass": values.get("prior_pass", "false"),
-        "steps.route.outputs.prior_pass": values.get("prior_pass", "false"),
         "vars.NB_SKIP_INTEGRATION_SHA": values.get("skip", ""),
         "github.sha": values.get("sha", SHA),
         "needs.gate.result": values.get("gate", "success"),
