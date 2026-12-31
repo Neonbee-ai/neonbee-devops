@@ -87,6 +87,18 @@ class GivenAProductionDeployOfABackend(unittest.TestCase):
         self.assertFalse(holds(step["if"], skip=SHA, prior_pass="true"))
         self.assertFalse(holds(step["if"], skip=SHA, deploy_type="vite-mfe"))
 
+    def test_given_only_the_failed_jobs_are_run_again_when_the_tier_is_skipped_then_the_build_warns_too(self):
+        steps = [s for s in JOBS["build-deploy"]["steps"] if "NB_SKIP_INTEGRATION_SHA" in str(s.get("if", ""))]
+        self.assertEqual(len(steps), 1)
+        self.assertIs(steps[0], JOBS["build-deploy"]["steps"][0])  # before any step that can fail
+        self.assertIn("::warning::Integration tests are SKIPPED", steps[0]["run"])
+        self.assertTrue(holds(steps[0]["if"], skip=SHA, integration="skipped"))
+        self.assertFalse(holds(steps[0]["if"], skip=SHA, integration="success"))
+        self.assertFalse(holds(steps[0]["if"], skip=SHA, sha=OTHER, integration="skipped"))
+        self.assertFalse(holds(steps[0]["if"], skip="", integration="skipped"))
+        self.assertFalse(holds(steps[0]["if"], skip=SHA, prior_pass="true", integration="skipped"))
+        self.assertFalse(holds(steps[0]["if"], skip=SHA, deploy_type="vite-mfe", integration="skipped"))
+
 
 if __name__ == "__main__":
     unittest.main()

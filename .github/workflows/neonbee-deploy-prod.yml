@@ -1236,6 +1236,11 @@ jobs:
       # NB_DEPLOY_TARGETS is the dispatch-time switch for callers that have no workflow_dispatch input.
       NB_TARGETS: ${{ inputs.targets || vars.NB_DEPLOY_TARGETS || 'both' }}
     steps:
+      # Again here: "Re-run failed jobs" does not run the route job a second time, so its warning would be missing.
+      - name: Warn that this build skipped the integration tier
+        if: inputs.deploy_type == 'backend' && needs.route.outputs.prior_pass != 'true' && needs.integration-tests.result == 'skipped' && vars.NB_SKIP_INTEGRATION_SHA == github.sha
+        run: echo "::warning::Integration tests are SKIPPED for this commit (repo variable NB_SKIP_INTEGRATION_SHA)."
+
       # ── Remove stale workspace symlink from cross-repo builds ───────────────
       # The "Build (vite-mfe)" step for MFE repos creates a symlink at
       # _work/so360-shell-fe so file: deps resolve. If a prior job left that
