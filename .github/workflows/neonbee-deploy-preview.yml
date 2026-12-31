@@ -311,6 +311,9 @@ jobs:
 
   # A failing commit never deploys: the preview waits for the PR Gate of the SAME sha. Gate absent after the grace
   # window (a branch with no PR) = no gate exists to wait for, so the preview proceeds as it always did.
+  # A check-runs call that FAILS is not "absent" and not "running": it never deploys, and 4 in a row end the job with
+  # GitHub's own error. The fallback github.token needs `checks: read` in the caller's permissions (a caller without it
+  # gets 403); do not declare it on this job, a called workflow asking for more than its caller grants fails to start.
   gate-ok:
     needs: [route, check]
     if: needs.check.outputs.run == 'true'
@@ -324,9 +327,15 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           command -v gh >/dev/null 2>&1 || { echo "::error::gh (GitHub CLI) is not installed on runner ${RUNNER_NAME:-?}; runner images must provide it (see runner/ provisioning scripts). Re-run the job."; exit 127; }
-          deadline=$((SECONDS + 1380)); seen=0
+          deadline=$((SECONDS + 1380)); seen=0; failed=0; err=$(mktemp)
           while [ $SECONDS -lt $deadline ]; do
-            row=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '[.check_runs[]|select(.name=="gate / Gate" or .name=="Gate")]|sort_by(.id)|last|"\(.status) \(.conclusion // "")"' 2>/dev/null || true)
+            if ! row=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '[.check_runs[]|select(.name=="gate / Gate" or .name=="Gate")]|sort_by(.id)|last|"\(.status) \(.conclusion // "")"' 2>"$err"); then
+              failed=$((failed + 1)); msg=$(tr '\n' ' ' < "$err")
+              echo "check-runs call failed ($failed/4): $msg"
+              [ $failed -ge 4 ] && { echo "::error::cannot read the PR Gate of $SHA: $msg- the preview does not deploy. On HTTP 401/403/404 give $REPO a valid PAT_TOKEN repo secret, or add 'checks: read' to the preview job permissions in its deploy.yml"; exit 1; }
+              sleep 15; continue
+            fi
+            failed=0
             case "$row" in
               "completed success") echo "PR Gate passed for $SHA"; exit 0;;
               completed*) echo "::error::PR Gate for $SHA ended '$row' - the preview does not deploy a commit whose gate failed"; exit 1;;
