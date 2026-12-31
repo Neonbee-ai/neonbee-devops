@@ -20,6 +20,7 @@ def holds(condition, **values):
     names = {
         "inputs.deploy_type": values.get("deploy_type", "backend"),
         "needs.route.outputs.prior_pass": values.get("prior_pass", "false"),
+        "steps.route.outputs.prior_pass": values.get("prior_pass", "false"),
         "vars.NB_SKIP_INTEGRATION_SHA": values.get("skip", ""),
         "github.sha": values.get("sha", SHA),
         "needs.gate.result": values.get("gate", "success"),
@@ -28,7 +29,7 @@ def holds(condition, **values):
     }
     for name, value in names.items():
         expr = expr.replace(name, repr(value))
-    if re.search(r"\b(inputs|needs|vars|github)\.", expr):
+    if re.search(r"\b(inputs|needs|steps|vars|github)\.", expr):
         raise AssertionError(f"unknown value in the condition: {expr}")
     return bool(eval(expr, {"__builtins__": {}}))  # noqa: S307 - our own workflow text
 
@@ -73,11 +74,18 @@ class GivenAProductionDeployOfABackend(unittest.TestCase):
             self.assertNotIn("NB_SKIP_INTEGRATION_SHA", str(JOBS[job]), job)
 
     def test_given_the_named_commit_when_it_is_built_then_the_run_warns_that_the_tier_was_skipped(self):
-        steps = [s for s in JOBS["build-deploy"]["steps"] if "NB_SKIP_INTEGRATION_SHA" in str(s.get("if", ""))]
+        steps = [s for s in JOBS["route"]["steps"] if "NB_SKIP_INTEGRATION_SHA" in str(s.get("if", ""))]
         self.assertEqual(len(steps), 1)
-        self.assertIn("::warning::Integration tests were SKIPPED", steps[0]["run"])
+        self.assertNotIn("needs", JOBS["route"])  # runs first, so no failed check can hide the warning
+        self.assertIn("::warning::Integration tests are SKIPPED", steps[0]["run"])
         self.assertTrue(holds(steps[0]["if"], skip=SHA))
-        self.assertFalse(holds(steps[0]["if"], skip=SHA, sha=OTHER))
+
+    def test_given_the_tier_was_not_skipped_by_the_variable_when_it_deploys_then_there_is_no_warning(self):
+        step = next(s for s in JOBS["route"]["steps"] if "NB_SKIP_INTEGRATION_SHA" in str(s.get("if", "")))
+        self.assertFalse(holds(step["if"], skip=SHA, sha=OTHER))
+        self.assertFalse(holds(step["if"], skip=""))
+        self.assertFalse(holds(step["if"], skip=SHA, prior_pass="true"))
+        self.assertFalse(holds(step["if"], skip=SHA, deploy_type="vite-mfe"))
 
 
 if __name__ == "__main__":

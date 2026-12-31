@@ -353,6 +353,10 @@ jobs:
           reuse: gate
           reuse_when: ${{ (github.run_attempt == 1 && vars.NB_GATE_REUSE != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main'))) && 'true' || 'false' }}
           kind: ${{ inputs.deploy_type }}
+      # Here, not in build-deploy: the run must say so even when another check fails and nothing is built.
+      - name: Warn that the integration tier is skipped for this commit
+        if: inputs.deploy_type == 'backend' && steps.route.outputs.prior_pass != 'true' && vars.NB_SKIP_INTEGRATION_SHA == github.sha
+        run: echo "::warning::Integration tests are SKIPPED for this commit (repo variable NB_SKIP_INTEGRATION_SHA)."
 
 
   gate:
@@ -1232,11 +1236,6 @@ jobs:
       # NB_DEPLOY_TARGETS is the dispatch-time switch for callers that have no workflow_dispatch input.
       NB_TARGETS: ${{ inputs.targets || vars.NB_DEPLOY_TARGETS || 'both' }}
     steps:
-      - name: Warn that the integration tier was skipped for this commit
-        if: inputs.deploy_type == 'backend' && vars.NB_SKIP_INTEGRATION_SHA == github.sha
-        run: echo "::warning::Integration tests were SKIPPED for this commit (repo variable NB_SKIP_INTEGRATION_SHA)."
-
-
       # ── Remove stale workspace symlink from cross-repo builds ───────────────
       # The "Build (vite-mfe)" step for MFE repos creates a symlink at
       # _work/so360-shell-fe so file: deps resolve. If a prior job left that
