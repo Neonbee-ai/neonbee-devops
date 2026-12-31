@@ -1013,7 +1013,10 @@ jobs:
 
   integration-tests:
     name: Integration Tests
-    if: inputs.deploy_type == 'backend' && needs.route.outputs.prior_pass != 'true'
+    # One-release exception: the caller repo's variable NB_SKIP_INTEGRATION_SHA names ONE full commit sha whose
+    # integration tier is skipped (owner's approval only, e.g. the test database is down). Unset, or any other
+    # commit = the tier runs and blocks as usual, so the exception ends with the next commit.
+    if: inputs.deploy_type == 'backend' && needs.route.outputs.prior_pass != 'true' && vars.NB_SKIP_INTEGRATION_SHA != github.sha
     needs: [route]
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     concurrency:
@@ -1229,6 +1232,10 @@ jobs:
       # NB_DEPLOY_TARGETS is the dispatch-time switch for callers that have no workflow_dispatch input.
       NB_TARGETS: ${{ inputs.targets || vars.NB_DEPLOY_TARGETS || 'both' }}
     steps:
+      - name: Warn that the integration tier was skipped for this commit
+        if: inputs.deploy_type == 'backend' && vars.NB_SKIP_INTEGRATION_SHA == github.sha
+        run: echo "::warning::Integration tests were SKIPPED for this commit (repo variable NB_SKIP_INTEGRATION_SHA)."
+
 
       # ── Remove stale workspace symlink from cross-repo builds ───────────────
       # The "Build (vite-mfe)" step for MFE repos creates a symlink at
